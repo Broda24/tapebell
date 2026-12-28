@@ -1,0 +1,1034 @@
+import type { Context } from "../context";
+import {
+  envValue,
+  fetchJson,
+  finiteNumber,
+  isoDate,
+  parseSymbols,
+  parseTime,
+  positiveInteger,
+  SYMBOL_PATTERN,
+} from "./http";
+import { asRecord } from "./research";
+import type { BarsBatch, DailyBar, Quote, QuoteBatch } from "./types";
+
+const DAY_MS = 86_400_000;
+
+export type AlpacaConfig = {
+  delayed: boolean;
+  key: string;
+  secret: string;
+  base: string;
+  feed: "iex" | "sip" | "delayed_sip" | "otc";
+  adjustment: "raw" | "split" | "dividend" | "all";
+};
+
+export function alpacaConfig(ctx: Context): AlpacaConfig | null {
+  const key = envValue(ctx, "ALPACA_API_KEY");
+  const secret = envValue(ctx, "ALPACA_API_SECRET");
+  if (!key || !secret) return null;
+  const rawBase =
+    envValue(ctx, "ALPACA_DATA_URL", "ALPACA_DATA_BASE_URL") ??
+    "https://data.alpaca.markets";
+  let base: string;
+  try {
+    const url = new URL(rawBase);
+    if (url.href !== "https://data.alpaca.markets/") return null;
+    base = url.origin;
+  } catch {
+    return null;
+  }
+  const rawFeed = (envValue(ctx, "ALPACA_FEED") ?? "iex").toLowerCase();
+  const feed = (
+    ["iex", "sip", "delayed_sip", "otc"].includes(rawFeed) ? rawFeed : "iex"
+  ) as AlpacaConfig["feed"];
+  const rawAdjustment = (
+    envValue(ctx, "ALPACA_ADJUSTMENT") ?? "all"
+  ).toLowerCase();
+  const adjustment = (
+    ["raw", "split", "dividend", "all"].includes(rawAdjustment)
+      ? rawAdjustment
+      : "all"
+  ) as AlpacaConfig["adjustment"];
+  const delayed =
+    feed === "iex"
+      ? envValue(ctx, "ALPACA_IEX_DELAYED") === "true"
+      : feed !== "sip" || envValue(ctx, "ALPACA_SIP_REALTIME") !== "true";
+  return { key, secret, base, feed, adjustment, delayed };
+}
+
+export type MarketSettings = {
+  indexSymbols: string[];
+  volatilitySymbol: string;
+  benchmark: string;
+};
+
+const INDEX_LABELS: Record<string, string> = {
+  SPY: "S&P 500 (SPY)",
+  QQQ: "Nasdaq 100 (QQQ)",
+  DIA: "Dow Jones (DIA)",
+  IWM: "Russell 2000 (IWM)",
+  "^GSPC": "S&P 500",
+  "^NDX": "Nasdaq 100",
+  "^DJI": "Dow Jones",
+  "^RUT": "Russell 2000",
+  "^VIX": "VIX",
+};
+
+export function indexLabel(symbol: string): string {
+  return INDEX_LABELS[symbol] ?? symbol;
+}
+
+export function marketSettings(ctx: Context): MarketSettings {
+  const rawIndexes = envValue(ctx, "INSIGHTS_INDEX_SYMBOLS");
+  let indexSymbols: string[];
+  if (rawIndexes === "none") indexSymbols = [];
+  else indexSymbols = parseSymbols(rawIndexes ?? "SPY,QQQ,DIA,IWM", 8).symbols;
+  const rawVol = (
+    envValue(ctx, "INSIGHTS_VOLATILITY_SYMBOL") ?? "^VIX"
+  ).toUpperCase();
+  const volatilitySymbol = SYMBOL_PATTERN.test(rawVol) ? rawVol : "^VIX";
+  const rawBenchmark = (
+    envValue(ctx, "INSIGHTS_BENCHMARK") ?? "SPY"
+  ).toUpperCase();
+  const benchmark = SYMBOL_PATTERN.test(rawBenchmark) ? rawBenchmark : "SPY";
+  return { indexSymbols, volatilitySymbol, benchmark };
+}
+
+export function internalSymbolLimit(ctx: Context): number {
+  return positiveInteger(
+    envValue(ctx, "INSIGHTS_INTERNAL_SYMBOL_LIMIT"),
+    20,
+    1,
+    40,
+  );
+}
+
+export function internalBarsLimit(ctx: Context): number {
+  return positiveInteger(
+    envValue(ctx, "INSIGHTS_INTERNAL_BARS_LIMIT"),
+    12,
+    1,
+    40,
+  );
+}
+
+/**
+ * Maximum symbols per screener batch that both quote and daily-bar fetching can
+ * actually serve without hitting an internal symbol/bar cap. Alpaca handles 40
+ * (API batch ceiling); without Alpaca the effective capacity is the smaller of
+ * the internal quote and bar limits (default min(20, 12) = 12).
+ */
+export function screenBatchCapacity(ctx: Context): number {
+  if (alpacaConfig(ctx)) return 40;
+  return Math.max(
+    1,
+    Math.min(40, Math.min(internalSymbolLimit(ctx), internalBarsLimit(ctx))),
+  );
+}
+
+export type InternalResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number | null; message: string };
+
+/**
+ * Call another module's API exclusively through the shell's in-process
+ * `ctx.readInternal` route. There is no same-origin network fallback and no
+ * forwarding of auth/JWT headers; missing readInternal fails closed.
+ */
+export async function internalGetJson(
+  ctx: Context,
+  path: string,
+  timeoutMs = 8000,
+): Promise<InternalResult> {
+  if (!ctx.readInternal) {
+    return {
+      ok: false,
+      status: null,
+      message: "Interne Modulroute (ctx.readInternal) ist nicht verfügbar.",
+    };
+  }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const target = new URL(path, ctx.url.origin);
+    if (target.origin !== ctx.url.origin) {
+      return {
+        ok: false,
+        status: null,
+        message: "Interner Pfad verlässt den API-Ursprung.",
+      };
+    }
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("insights-internal-timeout"));
+      }, timeoutMs);
+    });
+    const response = await Promise.race([
+      ctx.readInternal(target, controller.signal),
+      timeout,
+    ]);
+    const text = await response.text();
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        message: `HTTP ${response.status}`,
+      };
+    }
+    if (
+      !(response.headers.get("content-type") ?? "")
+        .toLowerCase()
+        .includes("json")
+    ) {
+      return {
+        ok: false,
+        status: response.status,
+        message: "Interne Antwort ist kein JSON.",
+      };
+    }
+    try {
+      return { ok: true, data: JSON.parse(text) };
+    } catch {
+      return {
+        ok: false,
+        status: response.status,
+        message: "Interne Antwort enthält ungültiges JSON.",
+      };
+    }
+  } catch (error) {
+    const timedOut =
+      error instanceof Error && error.message === "insights-internal-timeout";
+    return {
+      ok: false,
+      status: null,
+      message: timedOut
+        ? "Zeitlimit überschritten."
+        : "Interner Aufruf fehlgeschlagen.",
+    };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function worker() {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await run(items[index]);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
+  );
+  return results;
+}
+
+/* ------------------------------------------------------------------ */
+/* Quotes                                                              */
+/* ------------------------------------------------------------------ */
+
+function parseAlpacaSnapshotQuote(
+  symbol: string,
+  raw: Record<string, unknown>,
+  cfg: AlpacaConfig,
+): Quote | null {
+  const latestTrade = asRecord(raw.latestTrade);
+  const dailyBar = asRecord(raw.dailyBar);
+  const minuteBar = asRecord(raw.minuteBar);
+  const prevDailyBar = asRecord(raw.prevDailyBar);
+  const latestQuote = asRecord(raw.latestQuote);
+  const price =
+    finiteNumber(latestTrade?.p) ??
+    finiteNumber(dailyBar?.c) ??
+    finiteNumber(minuteBar?.c) ??
+    finiteNumber(latestQuote?.ap);
+  if (price === null) return null;
+  const previousClose = finiteNumber(prevDailyBar?.c);
+  const change = previousClose !== null ? price - previousClose : null;
+  const changePercent =
+    change !== null && previousClose !== null && previousClose !== 0
+      ? (change / previousClose) * 100
+      : null;
+  const time =
+    parseTime(latestTrade?.t) ??
+    parseTime(dailyBar?.t) ??
+    parseTime(minuteBar?.t) ??
+    parseTime(latestQuote?.t);
+  return {
+    symbol,
+    price,
+    previousClose,
+    change,
+    changePercent,
+    bid: finiteNumber(latestQuote?.bp),
+    ask: finiteNumber(latestQuote?.ap),
+    time,
+    feed: cfg.feed,
+    delayed: cfg.delayed,
+    currency: "USD",
+    source: `Alpaca (${cfg.feed})`,
+  };
+}
+
+async function alpacaSnapshots(
+  cfg: AlpacaConfig,
+  symbols: string[],
+): Promise<{
+  quotes: Record<string, Quote>;
+  failed: { symbol: string; message: string }[];
+  asOf: number | null;
+}> {
+  const quotes: Record<string, Quote> = {};
+  const failed: { symbol: string; message: string }[] = [];
+  const url = `${cfg.base}/v2/stocks/snapshots?symbols=${encodeURIComponent(symbols.join(","))}&feed=${cfg.feed}`;
+  const result = await fetchJson(url, {
+    headers: {
+      "APCA-Api-Key-Id": cfg.key,
+      "APCA-Api-Secret-Key": cfg.secret,
+    },
+  });
+  if (!result.ok) {
+    for (const symbol of symbols)
+      failed.push({ symbol, message: result.message });
+    return { quotes, failed, asOf: null };
+  }
+  const root = asRecord(result.parsed);
+  const container = asRecord(root?.snapshots) ?? root;
+  if (!container) {
+    for (const symbol of symbols)
+      failed.push({ symbol, message: "Ungültige Snapshot-Antwort." });
+    return { quotes, failed, asOf: null };
+  }
+  let latestTime: number | null = null;
+  for (const symbol of symbols) {
+    const item = asRecord(container[symbol]);
+    if (!item) {
+      failed.push({ symbol, message: "Symbol nicht im Snapshot enthalten." });
+      continue;
+    }
+    const quote = parseAlpacaSnapshotQuote(symbol, item, cfg);
+    if (!quote) {
+      failed.push({
+        symbol,
+        message: "Snapshot enthält keinen gültigen Kurs.",
+      });
+      continue;
+    }
+    quotes[symbol] = quote;
+    if (quote.time !== null) latestTime = Math.max(latestTime ?? 0, quote.time);
+  }
+  return { quotes, failed, asOf: latestTime };
+}
+
+async function internalQuote(
+  ctx: Context,
+  symbol: string,
+): Promise<{ quote: Quote | null; message?: string }> {
+  const result = await internalGetJson(
+    ctx,
+    `/api/market/quote?symbol=${encodeURIComponent(symbol)}`,
+    8000,
+  );
+  if (!result.ok) return { quote: null, message: result.message };
+  const rec = asRecord(result.data);
+  if (!rec) return { quote: null, message: "Ungültige Kursantwort." };
+  const price = finiteNumber(rec.price);
+  if (price === null)
+    return { quote: null, message: "Kursantwort enthält keinen Preis." };
+  const time = parseTime(rec.time);
+  const feed = typeof rec.feed === "string" ? rec.feed.slice(0, 40) : null;
+  const currency =
+    typeof rec.currency === "string"
+      ? rec.currency.toUpperCase().slice(0, 12)
+      : null;
+  return {
+    quote: {
+      symbol,
+      price,
+      previousClose: null,
+      change: null,
+      changePercent: null,
+      bid: finiteNumber(rec.bid),
+      ask: finiteNumber(rec.ask),
+      time,
+      feed,
+      delayed: typeof rec.delayed === "boolean" ? rec.delayed : null,
+      currency,
+      source: `market.quote${feed ? ` (${feed})` : ""}`,
+    },
+  };
+}
+
+/**
+ * Fetch quotes for symbols. If Alpaca credentials exist, snapshots are the primary
+ * source and failures are reported, not silently re-routed. Index-style symbols with
+ * a leading caret are not served by Alpaca snapshots and use the shared market quote
+ * route explicitly. Without Alpaca, the shared market quote route is used with a
+ * bounded symbol count.
+ */
+export async function fetchQuotes(
+  ctx: Context,
+  requestedSymbols: string[],
+  maxSymbols = 100,
+): Promise<QuoteBatch> {
+  const symbols = [...new Set(requestedSymbols.map((s) => s.toUpperCase()))]
+    .filter((s) => SYMBOL_PATTERN.test(s))
+    .slice(0, maxSymbols);
+  const cfg = alpacaConfig(ctx);
+  const quotes: Record<string, Quote> = {};
+  const failed: { symbol: string; message: string }[] = [];
+  const omitted: string[] = [];
+  let asOf: number | null = null;
+
+  if (cfg) {
+    const regular = symbols.filter((s) => !s.startsWith("^"));
+    const special = symbols.filter((s) => s.startsWith("^"));
+    for (let i = 0; i < regular.length; i += 50) {
+      const batch = await alpacaSnapshots(cfg, regular.slice(i, i + 50));
+      Object.assign(quotes, batch.quotes);
+      failed.push(...batch.failed);
+      if (batch.asOf !== null) asOf = Math.max(asOf ?? 0, batch.asOf);
+    }
+    if (special.length) {
+      const results = await mapLimit(special, 4, async (symbol) => ({
+        symbol,
+        ...(await internalQuote(ctx, symbol)),
+      }));
+      for (const item of results) {
+        if (item.quote) {
+          item.quote.source = `${item.quote.source} · Indexroute`;
+          quotes[item.symbol] = item.quote;
+          if (item.quote.time !== null)
+            asOf = Math.max(asOf ?? 0, item.quote.time);
+        } else {
+          failed.push({
+            symbol: item.symbol,
+            message: `Indexsymbol nicht über Alpaca; Marktroute: ${item.message ?? "nicht verfügbar"}`,
+          });
+        }
+      }
+    }
+    return {
+      quotes,
+      failed,
+      omitted,
+      source: `Alpaca (${cfg.feed})`,
+      configured: true,
+      ok: Object.keys(quotes).length > 0,
+      asOf,
+    };
+  }
+
+  const limit = Math.min(maxSymbols, internalSymbolLimit(ctx));
+  const selected = symbols.slice(0, limit);
+  omitted.push(...symbols.slice(limit));
+  const results = await mapLimit(selected, 8, async (symbol) => ({
+    symbol,
+    ...(await internalQuote(ctx, symbol)),
+  }));
+  for (const item of results) {
+    if (item.quote) {
+      quotes[item.symbol] = item.quote;
+      if (item.quote.time !== null) asOf = Math.max(asOf ?? 0, item.quote.time);
+    } else {
+      failed.push({
+        symbol: item.symbol,
+        message: item.message ?? "Kurs nicht verfügbar.",
+      });
+    }
+  }
+  return {
+    quotes,
+    failed,
+    omitted,
+    source: "market.quote",
+    configured: true,
+    ok: Object.keys(quotes).length > 0,
+    asOf,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Daily bars                                                          */
+/* ------------------------------------------------------------------ */
+
+function parseAlpacaBars(raw: unknown): DailyBar[] {
+  if (!Array.isArray(raw)) return [];
+  const bars: DailyBar[] = [];
+  for (const entry of raw) {
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    const time = parseTime(rec.t);
+    const open = finiteNumber(rec.o);
+    const high = finiteNumber(rec.h);
+    const low = finiteNumber(rec.l);
+    const close = finiteNumber(rec.c);
+    if (
+      time === null ||
+      open === null ||
+      high === null ||
+      low === null ||
+      close === null
+    )
+      continue;
+    bars.push({
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume: finiteNumber(rec.v) ?? 0,
+    });
+  }
+  bars.sort((a, b) => a.time - b.time);
+  return bars.filter((bar, i) => i === 0 || bar.time !== bars[i - 1].time);
+}
+
+async function alpacaBars(
+  cfg: AlpacaConfig,
+  symbols: string[],
+  lookbackDays: number,
+): Promise<{
+  bars: Record<string, DailyBar[]>;
+  failed: { symbol: string; message: string }[];
+  asOf: number | null;
+}> {
+  const bars: Record<string, DailyBar[]> = {};
+  const failed: { symbol: string; message: string }[] = [];
+  let asOf: number | null = null;
+  const start = isoDate(Date.now() - Math.max(1, lookbackDays) * DAY_MS);
+  const chunks: string[][] = [];
+  for (let i = 0; i < symbols.length; i += 20)
+    chunks.push(symbols.slice(i, i + 20));
+  for (const chunk of chunks) {
+    let pageToken: string | null = null;
+    const collected: Record<string, DailyBar[]> = {};
+    let chunkOk = true;
+    let chunkError = "";
+    for (let page = 0; page < 3; page += 1) {
+      const params = new URLSearchParams({
+        symbols: chunk.join(","),
+        timeframe: "1Day",
+        start,
+        limit: "10000",
+        adjustment: cfg.adjustment,
+        feed: cfg.feed,
+      });
+      if (pageToken) params.set("page_token", pageToken);
+      const result = await fetchJson(
+        `${cfg.base}/v2/stocks/bars?${params.toString()}`,
+        {
+          headers: {
+            "APCA-Api-Key-Id": cfg.key,
+            "APCA-Api-Secret-Key": cfg.secret,
+          },
+        },
+      );
+      if (!result.ok) {
+        chunkOk = false;
+        chunkError = result.message;
+        break;
+      }
+      const root = asRecord(result.parsed);
+      const map = asRecord(root?.bars);
+      if (!map) {
+        chunkOk = false;
+        chunkError = "Ungültige Bars-Antwort.";
+        break;
+      }
+      for (const symbol of chunk) {
+        const parsed = parseAlpacaBars(map[symbol]);
+        if (parsed.length)
+          collected[symbol] = [...(collected[symbol] ?? []), ...parsed];
+      }
+      const next = root?.next_page_token;
+      pageToken = typeof next === "string" && next ? next : null;
+      if (!pageToken) break;
+    }
+    if (!chunkOk) {
+      for (const symbol of chunk) failed.push({ symbol, message: chunkError });
+      continue;
+    }
+    for (const symbol of chunk) {
+      const parsed = collected[symbol];
+      if (!parsed?.length) {
+        failed.push({
+          symbol,
+          message: "Keine Tagesbars im Zeitraum geliefert.",
+        });
+        continue;
+      }
+      parsed.sort((a, b) => a.time - b.time);
+      bars[symbol] = parsed.filter(
+        (bar, i) => i === 0 || bar.time !== parsed[i - 1].time,
+      );
+      asOf = Math.max(asOf ?? 0, parsed[parsed.length - 1].time);
+    }
+  }
+  return { bars, failed, asOf };
+}
+
+async function internalDailyBars(
+  ctx: Context,
+  symbol: string,
+): Promise<{ bars: DailyBar[]; message?: string }> {
+  const result = await internalGetJson(
+    ctx,
+    `/api/market/bars?symbol=${encodeURIComponent(symbol)}&interval=D`,
+    11_000,
+  );
+  if (!result.ok) return { bars: [], message: result.message };
+  const root = asRecord(result.data);
+  if (!root || !Array.isArray(root.bars))
+    return { bars: [], message: "Ungültige Bars-Antwort." };
+  const bars: DailyBar[] = [];
+  for (const entry of root.bars) {
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    const time = parseTime(rec.time);
+    const open = finiteNumber(rec.open);
+    const high = finiteNumber(rec.high);
+    const low = finiteNumber(rec.low);
+    const close = finiteNumber(rec.close);
+    if (
+      time === null ||
+      open === null ||
+      high === null ||
+      low === null ||
+      close === null
+    )
+      continue;
+    bars.push({
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume: finiteNumber(rec.volume) ?? 0,
+    });
+  }
+  bars.sort((a, b) => a.time - b.time);
+  return {
+    bars: bars.filter((bar, i) => i === 0 || bar.time !== bars[i - 1].time),
+  };
+}
+
+/**
+ * Fetch daily OHLCV bars, oldest first. Alpaca multi-symbol bars are chunked to
+ * 20 symbols. Without Alpaca the shared market bars route is limited to a
+ * configurable number of symbols; omitted symbols are returned explicitly.
+ */
+export async function fetchDailyBars(
+  ctx: Context,
+  requestedSymbols: string[],
+  lookbackDays = 160,
+  maxSymbols = 60,
+): Promise<BarsBatch> {
+  const symbols = [...new Set(requestedSymbols.map((s) => s.toUpperCase()))]
+    .filter((s) => SYMBOL_PATTERN.test(s))
+    .slice(0, maxSymbols);
+  const cfg = alpacaConfig(ctx);
+  if (cfg) {
+    const regular = symbols.filter((s) => !s.startsWith("^"));
+    const special = symbols.filter((s) => s.startsWith("^"));
+    const failed: { symbol: string; message: string }[] = special.map(
+      (symbol) => ({
+        symbol,
+        message: "Indexsymbol wird nicht über Alpaca-Tagesbars geladen.",
+      }),
+    );
+    if (!regular.length) {
+      return {
+        bars: {},
+        failed,
+        source: `Alpaca (${cfg.feed})`,
+        configured: true,
+        ok: false,
+        asOf: null,
+        omitted: [],
+      };
+    }
+    const batch = await alpacaBars(cfg, regular, lookbackDays);
+    return {
+      bars: batch.bars,
+      failed: [...failed, ...batch.failed],
+      source: `Alpaca (${cfg.feed}, ${cfg.adjustment})`,
+      configured: true,
+      ok: Object.keys(batch.bars).length > 0,
+      asOf: batch.asOf,
+      omitted: [],
+    };
+  }
+  const limit = internalBarsLimit(ctx);
+  const selected = symbols.slice(0, limit);
+  const omitted = symbols.slice(limit);
+  const bars: Record<string, DailyBar[]> = {};
+  const failed: { symbol: string; message: string }[] = [];
+  let asOf: number | null = null;
+  const results = await mapLimit(selected, 6, async (symbol) => ({
+    symbol,
+    ...(await internalDailyBars(ctx, symbol)),
+  }));
+  const cutoff = Date.now() - Math.max(1, lookbackDays) * DAY_MS;
+  for (const item of results) {
+    if (!item.bars.length) {
+      failed.push({
+        symbol: item.symbol,
+        message: item.message ?? "Keine Tagesbars geliefert.",
+      });
+      continue;
+    }
+    // A few extra sessions keep indicator warm-up intact when the window boundary is a weekend.
+    const filtered = item.bars
+      .filter((bar) => bar.time >= cutoff - 10 * DAY_MS)
+      .slice(-260);
+    bars[item.symbol] = filtered;
+    asOf = Math.max(asOf ?? 0, filtered[filtered.length - 1]?.time ?? 0);
+  }
+  return {
+    bars,
+    failed,
+    source: "market.bars",
+    configured: true,
+    ok: Object.keys(bars).length > 0,
+    asOf,
+    omitted,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Quote finalization                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Fill missing previous-close data from daily bars and add bar-derived quotes
+ * only where the quote route delivered nothing. Each fallback stays visible in
+ * `source`; nothing is invented.
+ */
+export function finalizeQuotes(
+  symbols: string[],
+  quoteBatch: QuoteBatch,
+  barsBatch: BarsBatch | null,
+): {
+  quotes: Record<string, Quote>;
+  gaps: { symbol: string; message: string }[];
+} {
+  const quotes: Record<string, Quote> = {};
+  const gaps: { symbol: string; message: string }[] = [];
+  const failedBySymbol = new Map(
+    quoteBatch.failed.map((f) => [f.symbol, f.message]),
+  );
+  const barsSource = barsBatch?.source ?? "market.bars";
+  const barsCurrency = barsBatch?.source.startsWith("Alpaca") ? "USD" : null;
+  for (const symbol of symbols) {
+    const existing = quoteBatch.quotes[symbol];
+    const bars = barsBatch?.bars[symbol] ?? [];
+    if (existing) {
+      const quote: Quote = { ...existing };
+      if (
+        (quote.previousClose === null ||
+          quote.change === null ||
+          quote.changePercent === null) &&
+        bars.length >= 2
+      ) {
+        const previousClose = bars[bars.length - 2].close;
+        const price = quote.price ?? bars[bars.length - 1].close;
+        if (price !== null && previousClose > 0) {
+          quote.previousClose = previousClose;
+          quote.change = price - previousClose;
+          quote.changePercent = (quote.change / previousClose) * 100;
+          quote.source = `${quote.source} · Vortag aus Tagesbars`;
+        }
+      }
+      if (quote.price === null && bars.length) {
+        const last = bars[bars.length - 1];
+        const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+        quote.price = last.close;
+        quote.previousClose = prev?.close ?? null;
+        quote.change = prev ? last.close - prev.close : null;
+        quote.changePercent =
+          prev && prev.close > 0
+            ? ((last.close - prev.close) / prev.close) * 100
+            : null;
+        quote.time = quote.time ?? last.time;
+        quote.source = `${quote.source} · Tagesbar`;
+      }
+      quotes[symbol] = quote;
+      continue;
+    }
+    if (bars.length) {
+      const last = bars[bars.length - 1];
+      const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+      const change = prev ? last.close - prev.close : null;
+      quotes[symbol] = {
+        symbol,
+        price: last.close,
+        previousClose: prev?.close ?? null,
+        change,
+        changePercent:
+          change !== null && prev && prev.close > 0
+            ? (change / prev.close) * 100
+            : null,
+        bid: null,
+        ask: null,
+        time: last.time,
+        feed: null,
+        delayed: null,
+        currency: barsCurrency,
+        source: `${barsSource} (Tagesbar)`,
+      };
+      continue;
+    }
+    const reason =
+      failedBySymbol.get(symbol) ??
+      (quoteBatch.omitted.includes(symbol)
+        ? "Nicht abgefragt: SymbolLimit der internen Marktroute erreicht."
+        : (barsBatch?.failed.find((f) => f.symbol === symbol)?.message ??
+          "Keine Kursdaten geliefert."));
+    gaps.push({ symbol, message: reason });
+  }
+  return { quotes, gaps };
+}
+
+/* ------------------------------------------------------------------ */
+/* Portfolio contracts                                                 */
+/* ------------------------------------------------------------------ */
+
+export type FinanceSummary = {
+  value: number | null;
+  day: number | null;
+  currency: string;
+  positions: { symbol: string; quantity: number }[];
+};
+
+export async function fetchFinanceSummary(
+  ctx: Context,
+): Promise<
+  { ok: true; summary: FinanceSummary } | { ok: false; message: string }
+> {
+  const result = await internalGetJson(ctx, "/api/finance/summary", 8000);
+  if (!result.ok) {
+    return {
+      ok: false,
+      message:
+        result.status === 404
+          ? "Finance-Modul nicht erreichbar (/api/finance/summary)."
+          : `Finance-Summary nicht verfügbar (${result.message}).`,
+    };
+  }
+  const rec = asRecord(result.data);
+  if (!rec)
+    return { ok: false, message: "Finance-Summary liefert kein Objekt." };
+  const positionsRaw = Array.isArray(rec.positions) ? rec.positions : null;
+  const currency =
+    typeof rec.currency === "string" ? rec.currency.trim().toUpperCase() : "";
+  if (!positionsRaw || !currency)
+    return { ok: false, message: "Finance-Summary verletzt den Vertrag." };
+  const positions: FinanceSummary["positions"] = [];
+  for (const item of positionsRaw) {
+    const p = asRecord(item);
+    const symbol =
+      p && typeof p.symbol === "string" ? p.symbol.trim().toUpperCase() : "";
+    const quantity = p ? finiteNumber(p.quantity) : null;
+    if (SYMBOL_PATTERN.test(symbol) && quantity !== null)
+      positions.push({ symbol, quantity });
+  }
+  const value = finiteNumber(rec.value);
+  const day = finiteNumber(rec.day);
+  return {
+    ok: true,
+    summary: {
+      value: rec.value === null ? null : value,
+      day: rec.day === null ? null : day,
+      currency,
+      positions,
+    },
+  };
+}
+
+export type PerformancePoint = {
+  time: number;
+  portfolio: number | null;
+  benchmark: number | null;
+};
+
+export type PerformancePayload = {
+  available: boolean;
+  range: string;
+  currency: string | null;
+  benchmark: string;
+  method: string | null;
+  unit: "percent" | "value" | null;
+  series: PerformancePoint[];
+  source: string | null;
+  reason: string | null;
+};
+
+const RANGE_DAYS: Record<string, number> = {
+  "1W": 7,
+  "1M": 31,
+  "3M": 92,
+  "6M": 183,
+  "1Y": 366,
+};
+
+type BenchmarkBar = { time: number; close: number };
+
+async function benchmarkSeries(
+  ctx: Context,
+  benchmark: string,
+  fromMs: number,
+): Promise<{ ok: true; bars: BenchmarkBar[] } | { ok: false; reason: string }> {
+  const result = await internalGetJson(
+    ctx,
+    `/api/market/bars?symbol=${encodeURIComponent(benchmark)}&interval=D`,
+    9000,
+  );
+  if (!result.ok) {
+    return {
+      ok: false,
+      reason: `Benchmark-Bars ${benchmark} nicht verfügbar (${result.message}).`,
+    };
+  }
+  const root = asRecord(result.data);
+  const rawBars = root && Array.isArray(root.bars) ? root.bars : null;
+  if (!rawBars) {
+    return {
+      ok: false,
+      reason: `Benchmark-Antwort für ${benchmark} hat kein Bars-Format.`,
+    };
+  }
+  const bars: BenchmarkBar[] = [];
+  for (const raw of rawBars) {
+    const bar = asRecord(raw);
+    if (!bar) continue;
+    const time = parseTime(bar.time);
+    const close = finiteNumber(bar.close);
+    if (time === null || close === null || close <= 0) continue;
+    if (time >= fromMs - 10 * DAY_MS) bars.push({ time, close });
+  }
+  bars.sort((a, b) => a.time - b.time);
+  if (!bars.length) {
+    return {
+      ok: false,
+      reason: `Benchmark-Bars ${benchmark} enthalten keine Kurse im Zeitraum.`,
+    };
+  }
+  return { ok: true, bars };
+}
+
+/**
+ * Portfolio performance is computed from owner-scoped daily valuations in
+ * finance_valuations (finance migration 0004) and real benchmark daily bars
+ * from /api/market/bars via ctx.readInternal. No optional finance performance
+ * endpoint is called and no curve is estimated from current holdings.
+ */
+export async function fetchPortfolioPerformance(
+  ctx: Context,
+  range: string,
+  benchmark: string,
+  currency: string,
+): Promise<PerformancePayload> {
+  const base: PerformancePayload = {
+    available: false,
+    range,
+    currency: null,
+    benchmark,
+    method: null,
+    unit: "percent",
+    series: [],
+    source: "finance_valuations + market.bars",
+    reason: null,
+  };
+  const days = RANGE_DAYS[range] ?? 31;
+  const now = Date.now();
+  const fromMs = now - days * DAY_MS;
+  let rows: { as_of: number; currency: string; value: string }[] = [];
+  try {
+    const query = await ctx.db
+      .prepare(
+        "SELECT as_of, currency, value FROM finance_valuations WHERE owner=? AND currency=? ORDER BY as_of ASC LIMIT 2000",
+      )
+      .bind(ctx.owner, currency)
+      .all<{ as_of: number; currency: string; value: string }>();
+    rows = query.results ?? [];
+  } catch {
+    return {
+      ...base,
+      reason:
+        "finance_valuations ist nicht lesbar; keine Depotentwicklung verfügbar.",
+    };
+  }
+  const valuations: { time: number; value: number }[] = [];
+  for (const row of rows) {
+    const time = row.as_of < 100_000_000_000 ? row.as_of * 1000 : row.as_of;
+    const value = finiteNumber(row.value);
+    if (time < fromMs || value === null || value <= 0) continue;
+    valuations.push({ time, value });
+  }
+  valuations.sort((a, b) => a.time - b.time);
+  const deduped = valuations.filter(
+    (item, index) =>
+      index === 0 || isoDate(item.time) !== isoDate(valuations[index - 1].time),
+  );
+  if (deduped.length < 2) {
+    return {
+      ...base,
+      reason: `Für ${range} liegen weniger als zwei Depotbewertungen in ${currency} vor (finance_valuations); eine Kurve aus aktuellen Positionen wird nicht geschätzt.`,
+    };
+  }
+  const bench = await benchmarkSeries(ctx, benchmark, fromMs);
+  if (!bench.ok) {
+    return {
+      ...base,
+      reason: bench.reason,
+    };
+  }
+  const closeOnOrBefore = (time: number): number | null => {
+    const day = isoDate(time);
+    let found: number | null = null;
+    for (const bar of bench.bars) {
+      if (isoDate(bar.time) <= day) found = bar.close;
+      else break;
+    }
+    return found;
+  };
+  const baseValue = deduped[0].value;
+  const baseBench = closeOnOrBefore(deduped[0].time) ?? bench.bars[0].close;
+  const series: PerformancePoint[] = deduped.map((item) => {
+    const benchClose = closeOnOrBefore(item.time);
+    return {
+      time: item.time,
+      portfolio: (item.value / baseValue - 1) * 100,
+      benchmark:
+        benchClose !== null ? (benchClose / baseBench - 1) * 100 : null,
+    };
+  });
+  if (series.every((point) => point.benchmark === null)) {
+    return {
+      ...base,
+      reason: `Benchmark ${benchmark} hat keine passenden Kurse zu den Bewertungstagen.`,
+    };
+  }
+  return {
+    available: true,
+    range,
+    currency,
+    benchmark,
+    method: `Indexiert in % (Start = 0 %): ${deduped.length} Depotbewertungen aus finance_valuations gegen ${benchmark}-Schlusskurse; keine Dividenden-/Cash-Anpassung, keine Schätzung aus aktuellen Positionen.`,
+    unit: "percent",
+    series,
+    source: "finance_valuations + market.bars",
+    reason: null,
+  };
+}

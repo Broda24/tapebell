@@ -1,0 +1,116 @@
+name: tapebell
+
+x-service: &base
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    <<: *base
+    image: ghcr.io/broda24/tapebell-app:${TAPEBELL_VERSION:-latest}
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"]
+    pids_limit: 160
+    stop_grace_period: 25s
+    ports:
+      - "${TAPEBELL_BIND_IP:-127.0.0.1}:${TAPEBELL_PORT:-8080}:8080"
+    depends_on:
+      db: { condition: service_healthy }
+      market: { condition: service_started }
+    networks: [backend, application]
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8080}
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: tapebell
+      PGDATABASE: tapebell
+      PGPASSWORD: ${TAPEBELL_DB_PASSWORD:?Datenbankpasswort fehlt}
+      MARKET_COMPANION_TOKEN: ${MARKET_COMPANION_TOKEN:?Marktdienst-Token fehlt}
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_API_SECRET: ${ALPACA_API_SECRET:-}
+      ALPACA_FEED: ${ALPACA_FEED:-iex}
+      ALPACA_IEX_DELAYED: ${ALPACA_IEX_DELAYED:-true}
+      ALPACA_SIP_REALTIME: ${ALPACA_SIP_REALTIME:-false}
+      ALPACA_ADJUSTMENT: ${ALPACA_ADJUSTMENT:-split}
+      ASSISTANT_API_URL: ${ASSISTANT_API_URL:-}
+      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+      ASSISTANT_AI_MODEL: ${ASSISTANT_AI_MODEL:-}
+      ASSISTANT_DAILY_REQUESTS: ${ASSISTANT_DAILY_REQUESTS:-0}
+      ASSISTANT_DAILY_MCP_CALLS: ${ASSISTANT_DAILY_MCP_CALLS:-0}
+      ASSISTANT_MCP_OUTBOUND_HOSTS: ${ASSISTANT_MCP_OUTBOUND_HOSTS:-}
+      ASSISTANT_MCP_OUTBOUND_TARGETS: ${ASSISTANT_MCP_OUTBOUND_TARGETS:-}
+      ASSISTANT_MCP_SECRET_PRIMARY: ${ASSISTANT_MCP_SECRET_PRIMARY:-}
+      PINE_WEBHOOK_HOSTS: ${PINE_WEBHOOK_HOSTS:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+      FINANCE_L2_FEED_URL: ${FINANCE_L2_FEED_URL:-}
+      FINANCE_L2_FEED_TOKEN: ${FINANCE_L2_FEED_TOKEN:-}
+      FINANCE_REVIEW_TTL_SEC: ${FINANCE_REVIEW_TTL_SEC:-60}
+      FINANCE_PRICE_TOLERANCE_BPS: ${FINANCE_PRICE_TOLERANCE_BPS:-0}
+      INSIGHTS_UNIVERSE_URL: ${INSIGHTS_UNIVERSE_URL:-}
+      INSIGHTS_UNIVERSE_TOKEN: ${INSIGHTS_UNIVERSE_TOKEN:-}
+      INSIGHTS_UNIVERSE: ${INSIGHTS_UNIVERSE:-}
+      INSIGHTS_NEWS_URL: ${INSIGHTS_NEWS_URL:-}
+      INSIGHTS_NEWS_TOKEN: ${INSIGHTS_NEWS_TOKEN:-}
+      INSIGHTS_CALENDAR_URL: ${INSIGHTS_CALENDAR_URL:-}
+      INSIGHTS_CALENDAR_TOKEN: ${INSIGHTS_CALENDAR_TOKEN:-}
+      INSIGHTS_YIELD_CURVE_URL: ${INSIGHTS_YIELD_CURVE_URL:-}
+      INSIGHTS_YIELD_CURVE_TOKEN: ${INSIGHTS_YIELD_CURVE_TOKEN:-}
+  market:
+    <<: *base
+    image: ghcr.io/broda24/tapebell-market:${TAPEBELL_VERSION:-latest}
+    read_only: true
+    cap_drop: ["ALL"]
+    pids_limit: 96
+    tmpfs: ["/tmp:size=128m,mode=1777,noexec,nosuid,nodev"]
+    environment:
+      MARKET_COMPANION_TOKEN: ${MARKET_COMPANION_TOKEN:?Marktdienst-Token fehlt}
+      XDG_CACHE_HOME: /tmp
+      HOME: /tmp
+    networks: [application]
+  db:
+    <<: *base
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_DB: tapebell
+      TAPEBELL_DB_PASSWORD: ${TAPEBELL_DB_PASSWORD:?Datenbankpasswort fehlt}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export POSTGRES_PASSWORD="$$(cat /proc/sys/kernel/random/uuid)$$(cat /proc/sys/kernel/random/uuid)"
+        exec docker-entrypoint.sh postgres
+    configs:
+      - source: initdb
+        target: /docker-entrypoint-initdb.d/10-tapebell.sql
+    volumes: [pgdata:/var/lib/postgresql]
+    networks: [backend]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'PGPASSWORD="$$TAPEBELL_DB_PASSWORD" psql -h 127.0.0.1 -U tapebell -d tapebell -Atqc ''SELECT 1'' >/dev/null',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+configs:
+  initdb:
+    content: |
+      \getenv app_password TAPEBELL_DB_PASSWORD
+      CREATE ROLE tapebell LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      GRANT USAGE, CREATE ON SCHEMA public TO tapebell;
+
+networks:
+  backend: { internal: true }
+  application: {}
+volumes:
+  pgdata: {}

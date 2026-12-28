@@ -1,0 +1,10 @@
+{
+  "name": "@tapebell/contracts",
+  "private": true,
+  "version": "0.9.3",
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "zod": "^4.2.1"
+  }
+}

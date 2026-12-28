@@ -1,0 +1,32 @@
+{
+  "name": "tapebell",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "version": "0.9.3",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "typecheck": "tsc --noEmit && tsc -p apps/api",
+    "lint": "eslint apps packages services/alerts/src scripts/*.mjs",
+    "format": "prettier --write apps packages *.mjs package.json tsconfig.json",
+    "build": "npm run build --workspaces --if-present && node scripts/check-artifacts.mjs",
+    "check": "npm run typecheck && npm run lint && npm run companion:check && npm run build",
+    "companion:check": "tsc -p services/alerts && npm --prefix services/alerts run check && python3 -B scripts/syntax.py"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.48.0"
+  }
+}

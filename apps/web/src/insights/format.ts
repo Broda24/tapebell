@@ -1,0 +1,398 @@
+import type { Screen } from "@tapebell/contracts";
+
+export type LocaleProfile = {
+  locale: string;
+  zone: string;
+  clock24: boolean;
+  currency: string;
+  privacy: boolean;
+};
+
+export function fmtNumber(
+  value: number | null | undefined,
+  locale: string,
+  digits = 2,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+export function fmtCompact(
+  value: number | null | undefined,
+  locale: string,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  return new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
+export function fmtSignedPercent(
+  value: number | null | undefined,
+  locale: string,
+  digits = 2,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  const abs = fmtNumber(Math.abs(value), locale, digits);
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "±";
+  return `${sign}${abs} %`;
+}
+
+export function fmtPercent(
+  value: number | null | undefined,
+  locale: string,
+  digits = 2,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  return `${fmtNumber(value, locale, digits)} %`;
+}
+
+export function fmtPrice(
+  value: number | null | undefined,
+  currency: string | null | undefined,
+  locale: string,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  return (
+    fmtNumber(value, locale, Math.abs(value) < 10 ? 4 : 2) +
+    (currency ? ` ${currency}` : "")
+  );
+}
+
+export function fmtMoney(
+  value: number | null | undefined,
+  currency: string | null | undefined,
+  profile: Pick<LocaleProfile, "locale" | "privacy">,
+  digits = 2,
+): string {
+  if (profile.privacy)
+    return value === null || value === undefined ? "—" : "••••";
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  if (currency && /^[A-Z]{3}$/.test(currency)) {
+    try {
+      return new Intl.NumberFormat(profile.locale, {
+        style: "currency",
+        currency,
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }).format(value);
+    } catch {
+      // Fall through to plain number formatting for non-ISO currencies.
+    }
+  }
+  return `${fmtNumber(value, profile.locale, digits)}${currency ? ` ${currency}` : ""}`;
+}
+
+export function fmtQuantity(
+  value: number | null | undefined,
+  locale: string,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(
+    value,
+  );
+}
+
+export function fmtDate(
+  ms: number | null | undefined,
+  profile: Pick<LocaleProfile, "locale" | "zone" | "clock24">,
+  withTime = true,
+): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  try {
+    return new Intl.DateTimeFormat(profile.locale, {
+      timeZone: profile.zone,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+      hourCycle: profile.clock24 ? "h23" : "h12",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+export function fmtTime(
+  ms: number | null | undefined,
+  profile: Pick<LocaleProfile, "locale" | "zone" | "clock24">,
+): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  try {
+    return new Intl.DateTimeFormat(profile.locale, {
+      timeZone: profile.zone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: profile.clock24 ? "h23" : "h12",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+/** Format a calendar date without shifting it through the viewer's time zone. */
+export function fmtDateOnly(
+  date: string | null | undefined,
+  locale: string,
+): string {
+  if (!date) return "—";
+  const parsed = Date.parse(`${date}T12:00:00Z`);
+  if (!Number.isFinite(parsed)) return date;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone: "UTC",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }).format(new Date(parsed));
+  } catch {
+    return date;
+  }
+}
+
+export function fmtAge(
+  ms: number | null | undefined,
+  now = Date.now(),
+): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms))
+    return "Alter unbekannt";
+  const diff = now - ms;
+  const abs = Math.abs(diff);
+  if (abs < 45_000) return "gerade eben";
+  if (abs < 3_600_000) {
+    const mins = Math.round(abs / 60_000);
+    return diff >= 0 ? `vor ${mins} Min.` : `in ${mins} Min.`;
+  }
+  if (abs < 86_400_000) {
+    const hours = Math.round(abs / 3_600_000);
+    return diff >= 0 ? `vor ${hours} Std.` : `in ${hours} Std.`;
+  }
+  const days = Math.round(abs / 86_400_000);
+  return diff >= 0 ? `vor ${days} Tg.` : `in ${days} Tg.`;
+}
+
+export function toneClass(value: number | null | undefined): string {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(value) ||
+    Math.abs(value) < 0.000001
+  ) {
+    return "insights-tone-flat";
+  }
+  return value > 0 ? "insights-tone-up" : "insights-tone-down";
+}
+
+export function messageOf(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.name === "AbortError") return "Zeitlimit oder Abbruch.";
+    return error.message;
+  }
+  return "Dienst nicht verfügbar.";
+}
+
+export type TimedSignal = { signal: AbortSignal; done: () => void };
+
+/** Combine a caller abort signal with a hard timeout. */
+export function timedSignal(
+  outer: AbortSignal | undefined,
+  timeoutMs: number,
+): TimedSignal {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  if (outer) {
+    if (outer.aborted) controller.abort();
+    else outer.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    done: () => {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+export type ChartHandoff = {
+  symbol: string;
+  interval: string;
+  feed: string | null;
+  source: string | null;
+  markTime: number | null;
+  markLabel: string | null;
+  createdAt: number;
+};
+
+const HANDOFF_KEY = "tapebell:insights:chart-handoff";
+
+export function openChart(
+  go: (page: Screen, symbol?: string) => void,
+  symbol: string,
+  options: {
+    interval?: string;
+    feed?: string | null;
+    source?: string | null;
+    markTime?: number | null;
+    markLabel?: string | null;
+  } = {},
+) {
+  const payload: ChartHandoff = {
+    symbol,
+    interval: options.interval ?? "D",
+    feed: options.feed ?? null,
+    source: options.source ?? null,
+    markTime: options.markTime ?? null,
+    markLabel: options.markLabel ?? null,
+    createdAt: Date.now(),
+  };
+  try {
+    sessionStorage.setItem(HANDOFF_KEY, JSON.stringify(payload));
+  } catch {
+    // Navigation still works without the handoff.
+  }
+  go("D01", symbol);
+}
+
+export function readChartHandoff(symbol?: string): ChartHandoff | null {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ChartHandoff>;
+    if (typeof parsed.symbol !== "string") return null;
+    if (symbol && parsed.symbol !== symbol) return null;
+    return {
+      symbol: parsed.symbol,
+      interval: typeof parsed.interval === "string" ? parsed.interval : "D",
+      feed: typeof parsed.feed === "string" ? parsed.feed : null,
+      source: typeof parsed.source === "string" ? parsed.source : null,
+      markTime: typeof parsed.markTime === "number" ? parsed.markTime : null,
+      markLabel: typeof parsed.markLabel === "string" ? parsed.markLabel : null,
+      createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const SCREENER_KEY = "tapebell:insights:screener-handoff";
+
+export function openScreenerRule(go: (page: Screen) => void, ruleId: string) {
+  try {
+    sessionStorage.setItem(SCREENER_KEY, ruleId);
+  } catch {
+    // Navigation remains possible.
+  }
+  go("D09");
+}
+
+export function readScreenerRuleHandoff(): string | null {
+  try {
+    return sessionStorage.getItem(SCREENER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function clearScreenerRuleHandoff() {
+  try {
+    sessionStorage.removeItem(SCREENER_KEY);
+  } catch {
+    // Ignore storage denial.
+  }
+}
+
+export function sessionStateKey(page: string): string {
+  return `tapebell:insights:state:${page}`;
+}
+
+export function loadSessionState<T>(page: string, fallback: T): T {
+  try {
+    const raw = sessionStorage.getItem(sessionStateKey(page));
+    if (!raw) return fallback;
+    return { ...fallback, ...(JSON.parse(raw) as Partial<T>) };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveSessionState<T>(page: string, state: T) {
+  try {
+    sessionStorage.setItem(sessionStateKey(page), JSON.stringify(state));
+  } catch {
+    // Session persistence is best-effort.
+  }
+}
+
+export const SESSION_STATE_LABELS: Record<VenueSessionState, string> = {
+  open: "Geöffnet",
+  pre: "Vorbörslich",
+  post: "Nachbörslich",
+  closed: "Geschlossen",
+};
+
+export type VenueSessionState = "open" | "pre" | "post" | "closed";
+
+export const EARNINGS_SESSION_LABELS: Record<string, string> = {
+  before: "vor Börsenschluss",
+  after: "nach Börsenschluss",
+  during: "während der Sitzung",
+  unknown: "Zeitlage unbekannt",
+};
+
+export const EARNINGS_STATUS_LABELS: Record<string, string> = {
+  confirmed: "bestätigt",
+  estimated: "geschätzt",
+  unknown: "unbekannt",
+};
+
+export const CALENDAR_TYPE_LABELS: Record<string, string> = {
+  macro: "Makro",
+  centralbank: "Zentralbank",
+  dividend: "Dividende",
+  earnings: "Earnings",
+  other: "Sonstiges",
+};
+
+export const CALENDAR_STATUS_LABELS: Record<string, string> = {
+  confirmed: "bestätigt",
+  estimated: "geschätzt",
+  unknown: "unbekannt",
+};
+
+export const IMPORTANCE_LABELS: Record<string, string> = {
+  high: "hoch",
+  medium: "mittel",
+  low: "niedrig",
+  unknown: "unbekannt",
+};
+
+export function operatorLabel(operator: string): string {
+  switch (operator) {
+    case "gt":
+      return ">";
+    case "gte":
+      return "≥";
+    case "lt":
+      return "<";
+    case "lte":
+      return "≤";
+    case "eq":
+      return "=";
+    case "neq":
+      return "≠";
+    default:
+      return operator;
+  }
+}
