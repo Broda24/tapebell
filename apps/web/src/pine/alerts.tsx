@@ -1718,7 +1718,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                 {!server
                   ? "Status unbekannt."
                   : !companion?.configured
-                    ? "PINE_SERVICE_TOKEN (mindestens 32 Zeichen) fehlt in der Worker-Umgebung. Gespeicherte Regeln werden nicht geprüft."
+                    ? "Der interne Alarmdienst ist nicht konfiguriert. Gespeicherte Regeln werden nicht geprüft."
                     : companion.lastSeenAt === null
                       ? "Regeln sind gespeichert, aber noch nicht geprüft. Companion starten und Konfiguration prüfen."
                       : `Letzter Kontakt ${formatDateTime(companion.lastSeenAt * 1000, p.locale, p.zone)}${companionAge !== null ? ` (vor ${companionAge}s)` : ""}${companion.workerId ? ` · ${companion.workerId}` : ""}${companion.version ? ` · v${companion.version}` : ""}`}

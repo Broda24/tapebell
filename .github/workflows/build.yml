@@ -3,8 +3,6 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'Broda24/tapebell' && github.actor_id == '179969866'
+    if: github.repository == 'Broda24/tapebell' && github.actor_id == '179969866' && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

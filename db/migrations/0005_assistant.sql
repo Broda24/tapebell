@@ -92,7 +92,7 @@ CREATE INDEX assistant_mcp_clients_owner_created
   ON assistant_mcp_clients(owner, created_at DESC);
 
 -- Ausgehende MCP-Server. Secret-Umgebungsvariablen werden nur als Name gespeichert;
--- der Wert bleibt in der Worker-Umgebung (ASSISTANT_MCP_SECRET_*).
+-- der Wert bleibt in der Server-Umgebung (ASSISTANT_MCP_SECRET_*).
 CREATE TABLE assistant_mcp_servers (
   owner TEXT NOT NULL,
   id TEXT NOT NULL,

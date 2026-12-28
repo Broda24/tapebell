@@ -14,7 +14,7 @@ Stand: 28.12.2026. Umfang: eigenständige Pine-Skriptbibliothek mit Versionen, C
 | `services/alerts/`                                 | eigenständiger Node.js/PineTS-Alarmdienst (Node 26.15.1) mit `package.json`, Healthchecks, isoliertem Pine-Kindprozess (`src/pine-worker.js`) und Lockdatei     |
 | `docs/pine.md`                                     | diese Dokumentation                                                                                                                                             |
 
-Der Lead integriert Router, Shell-Navigation, Web-Einbindung von `apps/web/src/pine/index.tsx`, Secrets/Variablen und den Start des Alarmdienstes als Subprozess im App-Container. Die Lockdatei `services/alerts/package-lock.json` liegt vor. Keine Änderungen an `node_modules`, Root-Konfiguration oder anderen Modulen. Der Alarmdienst läuft ausschließlich gegen die interne App auf Loopback und authentifiziert sich nur mit `PINE_SERVICE_TOKEN` als Bearer-Token.
+`apps/api/src/server.ts` startet den Alarmdienst als Subprozess im App-Container. Er läuft ausschließlich gegen die interne App auf Loopback und authentifiziert sich mit `PINE_SERVICE_TOKEN` als Bearer-Token. Die App erzeugt das Geheimnis bei jedem Start neu.
 
 ## Schnittstellen
 
