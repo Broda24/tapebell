@@ -1,5 +1,5 @@
 import { PineWorkerEngine } from "@luxalgo/vela-pinets";
-import { registerLocale } from "@luxalgo/vela/plugin";
+import { registerLocale, registerSymbolRanking } from "@luxalgo/vela/plugin";
 import de from "@luxalgo/vela/locales/de";
 import {
   VelaWorkspace,
@@ -16,6 +16,11 @@ let localeRegistered = false;
 export function ensureVelaLocale(): void {
   if (localeRegistered) return;
   registerLocale(de);
+  // Die leere Ticker-ID hält leere Chartzellen ohne Vela-Fehlertoast
+  // auflösbar, darf aber nicht im Symbol-Picker erscheinen.
+  registerSymbolRanking((pool) =>
+    pool.filter((symbol) => symbol.ticker.trim() !== ""),
+  );
   localeRegistered = true;
 }
 

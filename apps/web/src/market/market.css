@@ -1373,12 +1373,6 @@
   z-index: 1;
 }
 
-/* Der leere Platzhalter-Ticker hält leere Vela-Zellen ohne Fehlertoast
-   auflösbar, ist aber kein auswählbares Instrument im Symboldialog. */
-.market-vela .vela-sp-row:has(.vela-sp-ticker:empty) {
-  display: none;
-}
-
 @media (max-width: 900px) {
   .market-studio-grid {
     grid-template-columns: 1fr;

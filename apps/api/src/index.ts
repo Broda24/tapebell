@@ -87,7 +87,13 @@ export async function handle(
     // never receive this overlay; nothing is serialized or logged.
     const ctx: Context =
       !service && (moduleName === "finance" || moduleName === "insights")
-        ? { ...baseCtx, env: await alpacaEnvForRequest(baseCtx) }
+        ? {
+            ...baseCtx,
+            env: await alpacaEnvForRequest(
+              baseCtx,
+              moduleName === "insights" ? "insights" : "finance",
+            ),
+          }
         : baseCtx;
     if (service && !companion) {
       const denied = await requireCompanion(ctx);

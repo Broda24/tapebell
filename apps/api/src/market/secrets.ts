@@ -167,15 +167,11 @@ async function readKeyFile(path: string): Promise<KeyFileResult> {
       };
     }
     if ((info.mode & 0o077) !== 0) {
-      try {
-        await handle.chmod(0o600);
-      } catch {
-        return {
-          state: "invalid",
-          detail:
-            "Masterkey-Datei ist für Gruppe oder Andere zugänglich; Rechte auf 0600 setzen.",
-        };
-      }
+      return {
+        state: "invalid",
+        detail:
+          "Masterkey-Datei ist für Gruppe oder Andere zugänglich; Rechte auf 0600 setzen.",
+      };
     }
     const raw = await handle.readFile("utf8");
     const key = parseMasterKey(raw);
@@ -571,6 +567,7 @@ export async function deleteAlpacaCredentials(
  */
 export async function alpacaEnvForRequest(
   ctx: Context,
+  moduleName: "finance" | "insights" = "finance",
 ): Promise<Record<string, string | undefined>> {
   try {
     let overlay: Record<string, string | undefined> | null = null;
@@ -586,6 +583,25 @@ export async function alpacaEnvForRequest(
     if (settings.updatedAt !== null) {
       overlay ??= { ...ctx.env };
       overlay.ALPACA_FEED = settings.alpacaFeed;
+      // D20 provider toggles are authoritative for the request-scoped
+      // environment of modules that read ALPACA_*/MARKET_COMPANION_TOKEN
+      // directly (insights, finance). Module calls via readInternal inherit
+      // this overlay and therefore observe the same disabled provider.
+      if (!settings.alpacaEnabled) {
+        overlay.ALPACA_API_KEY = "";
+        overlay.ALPACA_API_SECRET = "";
+      }
+      if (!settings.yfinanceEnabled) {
+        overlay.MARKET_COMPANION_TOKEN = "";
+      }
+      if (moduleName === "insights") {
+        // Routing preference: when yfinance is preferred, insights must not
+        // take the direct Alpaca snapshot/bars shortcut. It uses the shared
+        // market route instead, which applies the full routing policy and
+        // fallback order.
+        overlay.TAPEBELL_INSIGHTS_PREFER_YFINANCE =
+          settings.preferred === "yfinance" ? "1" : "";
+      }
     }
     return overlay ?? ctx.env;
   } catch {

@@ -1830,7 +1830,7 @@ function DetailsTabs({
     setMessage("");
     const ok = await onMarkSeen(
       newEvents.map((event) => ({ id: event.id, time: event.time })),
-      true,
+      scope === "all",
     );
     setMessage(
       ok

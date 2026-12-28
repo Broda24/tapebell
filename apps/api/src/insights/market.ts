@@ -30,6 +30,7 @@ export type AlpacaConfig = {
 };
 
 export function alpacaConfig(ctx: Context): AlpacaConfig | null {
+  if (envValue(ctx, "TAPEBELL_INSIGHTS_PREFER_YFINANCE") === "1") return null;
   const key = envValue(ctx, "ALPACA_API_KEY");
   const secret = envValue(ctx, "ALPACA_API_SECRET");
   if (!key || !secret) return null;
