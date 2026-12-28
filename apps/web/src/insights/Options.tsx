@@ -26,7 +26,8 @@ import {
 } from "./shared";
 import type { OptionContract, OptionsResponse, Quote } from "./types";
 
-const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
+const SYMBOL_RE =
+  /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
 
 type Leg = {
   id: string;

@@ -7,6 +7,8 @@ TAPEBELL_VERSION=latest
 # Zwei unterschiedliche zufällige Werte, je 64 Hexzeichen.
 TAPEBELL_DB_PASSWORD=
 MARKET_COMPANION_TOKEN=
+# Optional: 64 zufällige Hexzeichen als getrenntes Stack-Secret; ohne Wert wird der Masterkey automatisch im persistenten Volume market_secrets erzeugt.
+MARKET_MASTER_KEY=
 # Optionale Marktdaten (kein Brokerzugriff)
 ALPACA_API_KEY=
 ALPACA_API_SECRET=

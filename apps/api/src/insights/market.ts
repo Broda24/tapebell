@@ -1,5 +1,11 @@
 import type { Context } from "../context";
 import {
+  companionBars as companionBarsRequest,
+  companionConfig as marketCompanionConfig,
+  companionQuote as companionQuoteRequest,
+  type CompanionFailureReason,
+} from "../market/companion";
+import {
   envValue,
   fetchJson,
   finiteNumber,
@@ -131,6 +137,81 @@ export type InternalResult =
   | { ok: true; data: unknown }
   | { ok: false; status: number | null; message: string };
 
+const INTERNAL_REASON_TEXT: Record<string, string> = {
+  companion_not_configured:
+    "yfinance Companion ist nicht konfiguriert (MARKET_COMPANION_TOKEN fehlt).",
+  companion_auth:
+    "yfinance Companion hat das Token abgelehnt (MARKET_COMPANION_TOKEN prüfen).",
+  companion_unavailable:
+    "yfinance Companion ist nicht erreichbar (Dienst market/Netzwerk prüfen).",
+  companion_timeout:
+    "yfinance Companion hat nicht rechtzeitig geantwortet (Zeitlimit).",
+  companion_rejected:
+    "yfinance Companion hat die Anfrage abgelehnt (HTTP 400/422, z. B. ungültiges Symbol oder nicht unterstützter Zeitraum).",
+  companion_invalid_response:
+    "yfinance Companion lieferte eine ungültige Antwort.",
+  upstream_rate_limit:
+    "yfinance/Yahoo meldet ein Abruflimit (HTTP 429); bitte später erneut versuchen.",
+  symbol_not_found: "Symbol wurde von der Datenquelle nicht gefunden.",
+  quote_missing: "Die Datenquelle lieferte keinen verwertbaren Kurs.",
+  quote_incomplete:
+    "Die Datenquelle lieferte keinen vollständigen Kurs (Zeitstempel fehlt).",
+  no_provider_configured:
+    "Kein Marktdatenanbieter konfiguriert (Alpaca-Schlüssel fehlen und yfinance Companion nicht konfiguriert).",
+  no_provider_enabled:
+    "Kein Marktdatenanbieter aktiviert (Anbietereinstellungen D20/D21 prüfen).",
+  yfinance_disabled:
+    "yfinance Companion ist in den Anbietereinstellungen deaktiviert.",
+  alpaca_not_configured:
+    "Alpaca ist nicht konfiguriert (ALPACA_API_KEY/ALPACA_API_SECRET fehlen).",
+  alpaca_disabled: "Alpaca ist in den Anbietereinstellungen deaktiviert.",
+};
+
+function internalFailureMessage(
+  status: number | null,
+  payload: unknown,
+  fallback: string,
+): string {
+  const rec = asRecord(payload);
+  const reason =
+    rec && typeof rec.reason === "string" ? rec.reason.trim() : undefined;
+  const message =
+    rec && typeof rec.message === "string" ? rec.message.trim() : undefined;
+  if (reason && INTERNAL_REASON_TEXT[reason])
+    return INTERNAL_REASON_TEXT[reason]!;
+  if (reason) return `Marktroute lehnte ab (${reason}, HTTP ${status ?? "?"}).`;
+  if (message) return message.slice(0, 240);
+  return status !== null
+    ? `Marktroute nicht verfügbar (HTTP ${status}).`
+    : fallback;
+}
+
+function companionFailureText(
+  reason: CompanionFailureReason,
+  status: number,
+): string {
+  switch (reason) {
+    case "companion_not_configured":
+      return "yfinance Companion ist nicht konfiguriert (MARKET_COMPANION_TOKEN fehlt).";
+    case "companion_timeout":
+      return "yfinance Companion hat nicht rechtzeitig geantwortet (Zeitlimit).";
+    case "companion_auth":
+      return "yfinance Companion hat das Token abgelehnt (MARKET_COMPANION_TOKEN prüfen).";
+    case "companion_not_found":
+      return "Symbol wurde vom yfinance Companion nicht gefunden.";
+    case "companion_rate_limit":
+      return "yfinance/Yahoo meldet ein Abruflimit (HTTP 429); bitte später erneut versuchen.";
+    case "companion_rejected":
+      return "yfinance Companion hat die Anfrage abgelehnt (HTTP 400/422).";
+    case "companion_invalid_response":
+      return "yfinance Companion lieferte eine ungültige Antwort.";
+    default:
+      return status > 0
+        ? `yfinance Companion ist nicht erreichbar (HTTP ${status}).`
+        : "yfinance Companion ist nicht erreichbar (Dienst market/Netzwerk prüfen).";
+  }
+}
+
 /**
  * Call another module's API exclusively through the shell's in-process
  * `ctx.readInternal` route. There is no same-origin network fallback and no
@@ -171,10 +252,16 @@ export async function internalGetJson(
     ]);
     const text = await response.text();
     if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
       return {
         ok: false,
         status: response.status,
-        message: `HTTP ${response.status}`,
+        message: internalFailureMessage(response.status, payload, text),
       };
     }
     if (
@@ -330,14 +417,94 @@ async function alpacaSnapshots(
   return { quotes, failed, asOf: latestTime };
 }
 
+function quoteFromValues(
+  symbol: string,
+  values: {
+    price: number;
+    previousClose: number | null;
+    bid: number | null;
+    ask: number | null;
+    time: number | null;
+    feed: string | null;
+    delayed: boolean | null;
+    currency: string | null;
+    source: string;
+  },
+): Quote {
+  const previousClose =
+    values.previousClose !== null && values.previousClose > 0
+      ? values.previousClose
+      : null;
+  const change = previousClose !== null ? values.price - previousClose : null;
+  const changePercent =
+    change !== null && previousClose !== null
+      ? (change / previousClose) * 100
+      : null;
+  return {
+    symbol,
+    price: values.price,
+    previousClose,
+    change,
+    changePercent,
+    bid: values.bid,
+    ask: values.ask,
+    time: values.time,
+    feed: values.feed,
+    delayed: values.delayed,
+    currency: values.currency,
+    source: values.source,
+  };
+}
+
+/**
+ * The shared market route rejects leading-caret symbols at its HTTP boundary
+ * (index grammar), while yfinance supports them. For those symbols only, read
+ * the quote directly from the fixed internal companion target.
+ */
+async function companionQuoteForSymbol(
+  ctx: Context,
+  symbol: string,
+): Promise<{ quote: Quote | null; message?: string }> {
+  const config = marketCompanionConfig(ctx);
+  if (!config)
+    return {
+      quote: null,
+      message:
+        "yfinance Companion ist nicht konfiguriert (MARKET_COMPANION_TOKEN fehlt).",
+    };
+  const result = await companionQuoteRequest(config, symbol);
+  if (!result.ok)
+    return {
+      quote: null,
+      message: companionFailureText(result.reason, result.status),
+    };
+  const data = result.data;
+  if (data.price === null || data.price <= 0)
+    return { quote: null, message: "yfinance Companion lieferte keinen Kurs." };
+  return {
+    quote: quoteFromValues(symbol, {
+      price: data.price,
+      previousClose: data.previousClose,
+      bid: data.bid,
+      ask: data.ask,
+      time: data.time,
+      feed: "yfinance",
+      delayed: true,
+      currency: data.currency,
+      source: "yfinance Companion",
+    }),
+  };
+}
+
 async function internalQuote(
   ctx: Context,
   symbol: string,
 ): Promise<{ quote: Quote | null; message?: string }> {
+  if (symbol.startsWith("^")) return companionQuoteForSymbol(ctx, symbol);
   const result = await internalGetJson(
     ctx,
     `/api/market/quote?symbol=${encodeURIComponent(symbol)}`,
-    8000,
+    10_000,
   );
   if (!result.ok) return { quote: null, message: result.message };
   const rec = asRecord(result.data);
@@ -413,7 +580,7 @@ export async function fetchQuotes(
         } else {
           failed.push({
             symbol: item.symbol,
-            message: `Indexsymbol nicht über Alpaca; Marktroute: ${item.message ?? "nicht verfügbar"}`,
+            message: `Indexsymbol wird nicht über Alpaca geladen; yfinance Companion: ${item.message ?? "nicht verfügbar"}`,
           });
         }
       }
@@ -455,6 +622,51 @@ export async function fetchQuotes(
     configured: true,
     ok: Object.keys(quotes).length > 0,
     asOf,
+  };
+}
+
+/** Merge a supplementary quote batch (e.g. indices/volatility) into a main batch. */
+export function mergeQuoteBatches(
+  base: QuoteBatch,
+  extra: QuoteBatch,
+): QuoteBatch {
+  return {
+    quotes: { ...extra.quotes, ...base.quotes },
+    failed: [...base.failed, ...extra.failed],
+    omitted: [...new Set([...base.omitted, ...extra.omitted])],
+    source:
+      base.source === extra.source
+        ? base.source
+        : `${base.source} + ${extra.source}`,
+    configured: base.configured || extra.configured,
+    ok: base.ok || extra.ok,
+    asOf:
+      base.asOf === null
+        ? extra.asOf
+        : extra.asOf === null
+          ? base.asOf
+          : Math.max(base.asOf, extra.asOf),
+  };
+}
+
+/** Merge supplementary daily bars (e.g. index/benchmark or universe bars). */
+export function mergeBarsBatches(base: BarsBatch, extra: BarsBatch): BarsBatch {
+  return {
+    bars: { ...extra.bars, ...base.bars },
+    failed: [...base.failed, ...extra.failed],
+    omitted: [...new Set([...base.omitted, ...extra.omitted])],
+    source:
+      base.source === extra.source
+        ? base.source
+        : `${base.source} + ${extra.source}`,
+    configured: base.configured || extra.configured,
+    ok: base.ok || extra.ok,
+    asOf:
+      base.asOf === null
+        ? extra.asOf
+        : extra.asOf === null
+          ? base.asOf
+          : Math.max(base.asOf, extra.asOf),
   };
 }
 
@@ -578,14 +790,49 @@ async function alpacaBars(
   return { bars, failed, asOf };
 }
 
+async function companionDailyBarsForSymbol(
+  ctx: Context,
+  symbol: string,
+): Promise<{ bars: DailyBar[]; message?: string }> {
+  const config = marketCompanionConfig(ctx);
+  if (!config)
+    return {
+      bars: [],
+      message:
+        "yfinance Companion ist nicht konfiguriert (MARKET_COMPANION_TOKEN fehlt).",
+    };
+  const result = await companionBarsRequest(
+    config,
+    { symbol, interval: "D", limit: "500" },
+    18_000,
+  );
+  if (!result.ok)
+    return {
+      bars: [],
+      message: companionFailureText(result.reason, result.status),
+    };
+  const bars: DailyBar[] = result.data.bars.map((bar) => ({
+    time: bar.time,
+    open: bar.open,
+    high: bar.high,
+    low: bar.low,
+    close: bar.close,
+    volume: bar.volume,
+  }));
+  return bars.length
+    ? { bars }
+    : { bars: [], message: "Keine Tagesbars geliefert." };
+}
+
 async function internalDailyBars(
   ctx: Context,
   symbol: string,
 ): Promise<{ bars: DailyBar[]; message?: string }> {
+  if (symbol.startsWith("^")) return companionDailyBarsForSymbol(ctx, symbol);
   const result = await internalGetJson(
     ctx,
     `/api/market/bars?symbol=${encodeURIComponent(symbol)}&interval=D`,
-    11_000,
+    15_000,
   );
   if (!result.ok) return { bars: [], message: result.message };
   const root = asRecord(result.data);
@@ -628,6 +875,12 @@ async function internalDailyBars(
  * 20 symbols. Without Alpaca the shared market bars route is limited to a
  * configurable number of symbols; omitted symbols are returned explicitly.
  */
+function boundedDailyBars(bars: DailyBar[], lookbackDays: number): DailyBar[] {
+  const cutoff = Date.now() - Math.max(1, lookbackDays) * DAY_MS;
+  // A few extra sessions keep indicator warm-up intact when the window boundary is a weekend.
+  return bars.filter((bar) => bar.time >= cutoff - 10 * DAY_MS).slice(-260);
+}
+
 export async function fetchDailyBars(
   ctx: Context,
   requestedSymbols: string[],
@@ -641,31 +894,47 @@ export async function fetchDailyBars(
   if (cfg) {
     const regular = symbols.filter((s) => !s.startsWith("^"));
     const special = symbols.filter((s) => s.startsWith("^"));
-    const failed: { symbol: string; message: string }[] = special.map(
-      (symbol) => ({
-        symbol,
-        message: "Indexsymbol wird nicht über Alpaca-Tagesbars geladen.",
-      }),
-    );
-    if (!regular.length) {
-      return {
-        bars: {},
-        failed,
-        source: `Alpaca (${cfg.feed})`,
-        configured: true,
-        ok: false,
-        asOf: null,
-        omitted: [],
-      };
+    const failed: { symbol: string; message: string }[] = [];
+    const bars: Record<string, DailyBar[]> = {};
+    let asOf: number | null = null;
+    if (regular.length) {
+      const batch = await alpacaBars(cfg, regular, lookbackDays);
+      Object.assign(bars, batch.bars);
+      failed.push(...batch.failed);
+      asOf = batch.asOf;
     }
-    const batch = await alpacaBars(cfg, regular, lookbackDays);
+    if (special.length) {
+      const specialResults = await mapLimit(special, 4, async (symbol) => ({
+        symbol,
+        ...(await internalDailyBars(ctx, symbol)),
+      }));
+      for (const item of specialResults) {
+        if (!item.bars.length) {
+          failed.push({
+            symbol: item.symbol,
+            message: `Indexsymbol wird nicht über Alpaca geladen; yfinance Companion: ${item.message ?? "keine Tagesbars"}`,
+          });
+          continue;
+        }
+        const filtered = boundedDailyBars(item.bars, lookbackDays);
+        if (!filtered.length) {
+          failed.push({
+            symbol: item.symbol,
+            message: "Keine Tagesbars im Zeitraum geliefert.",
+          });
+          continue;
+        }
+        bars[item.symbol] = filtered;
+        asOf = Math.max(asOf ?? 0, filtered[filtered.length - 1]!.time);
+      }
+    }
     return {
-      bars: batch.bars,
-      failed: [...failed, ...batch.failed],
+      bars,
+      failed,
       source: `Alpaca (${cfg.feed}, ${cfg.adjustment})`,
       configured: true,
-      ok: Object.keys(batch.bars).length > 0,
-      asOf: batch.asOf,
+      ok: Object.keys(bars).length > 0,
+      asOf,
       omitted: [],
     };
   }
@@ -679,7 +948,6 @@ export async function fetchDailyBars(
     symbol,
     ...(await internalDailyBars(ctx, symbol)),
   }));
-  const cutoff = Date.now() - Math.max(1, lookbackDays) * DAY_MS;
   for (const item of results) {
     if (!item.bars.length) {
       failed.push({
@@ -688,10 +956,14 @@ export async function fetchDailyBars(
       });
       continue;
     }
-    // A few extra sessions keep indicator warm-up intact when the window boundary is a weekend.
-    const filtered = item.bars
-      .filter((bar) => bar.time >= cutoff - 10 * DAY_MS)
-      .slice(-260);
+    const filtered = boundedDailyBars(item.bars, lookbackDays);
+    if (!filtered.length) {
+      failed.push({
+        symbol: item.symbol,
+        message: "Keine Tagesbars im Zeitraum geliefert.",
+      });
+      continue;
+    }
     bars[item.symbol] = filtered;
     asOf = Math.max(asOf ?? 0, filtered[filtered.length - 1]?.time ?? 0);
   }
@@ -709,6 +981,26 @@ export async function fetchDailyBars(
 /* ------------------------------------------------------------------ */
 /* Quote finalization                                                  */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Previous close for a live quote. If the newest daily bar is from an earlier
+ * session than the quote (pre-market, delayed daily bars), that bar already IS
+ * the previous close; only when the newest bar belongs to the quote's session
+ * do we step back to the bar before it.
+ */
+function previousCloseForQuote(
+  quoteTime: number | null,
+  bars: DailyBar[],
+): number | null {
+  if (!bars.length) return null;
+  if (quoteTime !== null) {
+    const quoteDay = isoDate(quoteTime);
+    for (let index = bars.length - 1; index >= 0; index -= 1) {
+      if (isoDate(bars[index]!.time) < quoteDay) return bars[index]!.close;
+    }
+  }
+  return bars.length >= 2 ? bars[bars.length - 2]!.close : null;
+}
 
 /**
  * Fill missing previous-close data from daily bars and add bar-derived quotes
@@ -735,15 +1027,10 @@ export function finalizeQuotes(
     const bars = barsBatch?.bars[symbol] ?? [];
     if (existing) {
       const quote: Quote = { ...existing };
-      if (
-        (quote.previousClose === null ||
-          quote.change === null ||
-          quote.changePercent === null) &&
-        bars.length >= 2
-      ) {
-        const previousClose = bars[bars.length - 2].close;
-        const price = quote.price ?? bars[bars.length - 1].close;
-        if (price !== null && previousClose > 0) {
+      if (quote.previousClose === null && bars.length > 0) {
+        const previousClose = previousCloseForQuote(quote.time, bars);
+        const price = quote.price;
+        if (price !== null && previousClose !== null && previousClose > 0) {
           quote.previousClose = previousClose;
           quote.change = price - previousClose;
           quote.changePercent = (quote.change / previousClose) * 100;
@@ -889,35 +1176,17 @@ async function benchmarkSeries(
   benchmark: string,
   fromMs: number,
 ): Promise<{ ok: true; bars: BenchmarkBar[] } | { ok: false; reason: string }> {
-  const result = await internalGetJson(
-    ctx,
-    `/api/market/bars?symbol=${encodeURIComponent(benchmark)}&interval=D`,
-    9000,
-  );
-  if (!result.ok) {
+  const result = await internalDailyBars(ctx, benchmark);
+  if (!result.bars.length) {
     return {
       ok: false,
-      reason: `Benchmark-Bars ${benchmark} nicht verfügbar (${result.message}).`,
+      reason: `Benchmark-Bars ${benchmark} nicht verfügbar (${result.message ?? "keine Bars"}).`,
     };
   }
-  const root = asRecord(result.data);
-  const rawBars = root && Array.isArray(root.bars) ? root.bars : null;
-  if (!rawBars) {
-    return {
-      ok: false,
-      reason: `Benchmark-Antwort für ${benchmark} hat kein Bars-Format.`,
-    };
-  }
-  const bars: BenchmarkBar[] = [];
-  for (const raw of rawBars) {
-    const bar = asRecord(raw);
-    if (!bar) continue;
-    const time = parseTime(bar.time);
-    const close = finiteNumber(bar.close);
-    if (time === null || close === null || close <= 0) continue;
-    if (time >= fromMs - 10 * DAY_MS) bars.push({ time, close });
-  }
-  bars.sort((a, b) => a.time - b.time);
+  const bars: BenchmarkBar[] = result.bars
+    .filter((bar) => bar.close > 0 && bar.time >= fromMs - 10 * DAY_MS)
+    .map((bar) => ({ time: bar.time, close: bar.close }))
+    .sort((a, b) => a.time - b.time);
   if (!bars.length) {
     return {
       ok: false,
@@ -957,7 +1226,7 @@ export async function fetchPortfolioPerformance(
   try {
     const query = await ctx.db
       .prepare(
-        "SELECT as_of, currency, value FROM finance_valuations WHERE owner=? AND currency=? ORDER BY as_of ASC LIMIT 2000",
+        "SELECT as_of, currency, value FROM finance_valuations WHERE owner=? AND currency=? ORDER BY as_of DESC LIMIT 2000",
       )
       .bind(ctx.owner, currency)
       .all<{ as_of: number; currency: string; value: string }>();

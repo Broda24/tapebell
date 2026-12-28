@@ -49,8 +49,10 @@ export function zonedParts(ms: number, timeZone: string): Wall {
 }
 
 /**
- * Convert a wall-clock time in an IANA zone to UTC. Two fixed-point iterations
- * resolve offset changes around DST transitions.
+ * Convert a wall-clock time in an IANA zone to UTC. Fixed-point iteration
+ * compares the represented local wall time with the requested target wall time
+ * (not with the current UTC guess), so it converges for every non-UTC zone and
+ * across DST transitions.
  */
 export function wallTimeToUtc(
   year: number,
@@ -60,7 +62,8 @@ export function wallTimeToUtc(
   minute: number,
   timeZone: string,
 ): number {
-  let guess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const target = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let guess = target;
   for (let i = 0; i < 3; i += 1) {
     const local = zonedParts(guess, timeZone);
     const represented = Date.UTC(
@@ -71,7 +74,7 @@ export function wallTimeToUtc(
       local.minute,
       local.second,
     );
-    const delta = represented - guess;
+    const delta = represented - target;
     if (delta === 0) break;
     guess -= delta;
   }

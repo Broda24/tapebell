@@ -1,11 +1,16 @@
 # PostgreSQL-Betrieb · Datenbankadapter und Migrationen
 
-Die API nutzt PostgreSQL 18 über `pg` (`Pool`). Die sechs SQLite/D1-Migrationen wurden für eine frische PostgreSQL-Datenbank in native PostgreSQL-Migrationen umgeschrieben. Eine Übernahme bestehender SQLite-Daten ist nicht enthalten.
+Die API nutzt PostgreSQL 18 über `pg` (`Pool`). Die sieben Migrationen wurden für eine frische PostgreSQL-Datenbank in native PostgreSQL-Migrationen umgeschrieben. Eine Übernahme bestehender SQLite-Daten ist nicht enthalten.
 
 ## Verwendung
 
 ```ts
-import { openDatabase, type Database, type PreparedStatement, type Result } from "./database";
+import {
+  openDatabase,
+  type Database,
+  type PreparedStatement,
+  type Result,
+} from "./database";
 
 const db = await openDatabase();
 // db.prepare(...).bind(...).first<T>() / .all<T>() / .run() / db.batch([...])

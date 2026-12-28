@@ -5,9 +5,16 @@ import {
   companionSearch,
   type CompanionFailureReason,
 } from "./companion";
+import { credentialWritePolicy, requestOriginAllowed } from "./configuration";
 import { fail, json, objectBody, readJsonBody } from "./http";
 import { feedStatus, probeProvider, providerHub } from "./providers";
 import { loadMeta, loadQuote, loadSeries } from "./routing";
+import {
+  deleteAlpacaCredentials,
+  saveAlpacaCredentials,
+  validateAlpacaKeyId,
+  validateAlpacaSecret,
+} from "./secrets";
 import {
   listFeedEvents,
   loadSettings,
@@ -249,6 +256,52 @@ async function probe(ctx: Context): Promise<Response> {
   return json(await probeProvider(ctx, provider));
 }
 
+/**
+ * Store, replace or delete the encrypted Alpaca credentials (D20).
+ * Only accepts writes over HTTPS, localhost or private networks (see credentialWritePolicy) and
+ * never echoes key/secret or the ciphertext in any response.
+ */
+async function credentials(ctx: Context): Promise<Response> {
+  const policy = credentialWritePolicy(ctx);
+  if (!policy.allowed) {
+    return fail("forbidden", 403, {
+      reason: policy.reason ?? "https_required",
+      message: policy.message,
+    });
+  }
+  if (!requestOriginAllowed(ctx)) {
+    return fail("forbidden", 403, { reason: "origin" });
+  }
+  const body = await readJsonBody(ctx, 4096);
+  if (!body.ok) return body.response;
+  const input = objectBody(body.value);
+  if (!input) return fail("invalid", 400, { reason: "body" });
+  if (input.action === "delete") {
+    const deleted = await deleteAlpacaCredentials(ctx);
+    if (!deleted.ok) return fail("unavailable", 503, { reason: "storage" });
+    return json(await providerHub(ctx));
+  }
+  if (input.action !== "save") {
+    return fail("invalid", 400, { reason: "action" });
+  }
+  const key = validateAlpacaKeyId(input.apiKey);
+  if (!key) return fail("invalid", 400, { reason: "api_key" });
+  const secret = validateAlpacaSecret(input.apiSecret);
+  if (!secret) return fail("invalid", 400, { reason: "api_secret" });
+  let feed: "iex" | "sip" | undefined;
+  if (input.feed !== undefined) {
+    if (input.feed !== "iex" && input.feed !== "sip") {
+      return fail("invalid", 400, { reason: "alpaca_feed" });
+    }
+    feed = input.feed;
+  }
+  const saved = await saveAlpacaCredentials(ctx, key, secret, feed);
+  if (!saved.ok) {
+    return fail("unavailable", 503, { reason: saved.reason });
+  }
+  return json(await providerHub(ctx));
+}
+
 async function status(ctx: Context): Promise<Response> {
   const params = ctx.url.searchParams;
   const symbol = parseSymbol(params);
@@ -366,6 +419,7 @@ const ROUTES: Record<string, Route> = {
   "/search": { GET: search },
   "/research": { GET: research },
   "/providers": { GET: getProviders, POST: updateProviders },
+  "/providers/credentials": { POST: credentials },
   "/providers/probe": { POST: probe },
   "/feed-status": { GET: status },
   "/feed-events": { GET: events, POST: addEvent },

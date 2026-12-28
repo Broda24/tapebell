@@ -32,3 +32,6 @@ desktop-preview/
 docs/phase-0.md
 .env
 .local/
+.tmp-debug/
+__pycache__/
+gh-cli-cache/

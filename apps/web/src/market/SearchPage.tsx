@@ -418,7 +418,8 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                       <th>Instrument</th>
                       <th>Handelsplatz</th>
                       <th>Währung</th>
-                      <th>Quelle</th>
+                      <th>Provider</th>
+                      <th>Herkunft</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -427,7 +428,12 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                         <td>{item.symbol}</td>
                         <td>{item.exchange ?? "unbekannt"}</td>
                         <td>{item.currency ?? "unbekannt"}</td>
-                        <td>{item.source}</td>
+                        <td>{item.provider ?? "unbekannt"}</td>
+                        <td>
+                          {item.source === "manual"
+                            ? "manuelle Prüfung"
+                            : "Suche"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

@@ -111,6 +111,41 @@ export function companionConfigured(ctx: Context): boolean {
   return companionConfig(ctx) !== null;
 }
 
+const COMPANION_ERROR_TEXT: Record<string, string> = {
+  unauthorized:
+    "yfinance Companion hat das Token abgelehnt (MARKET_COMPANION_TOKEN prüfen).",
+  timeout: "yfinance Companion hat das Zeitlimit überschritten.",
+  invalid_symbol: "Symbol ist für den yfinance Companion ungültig.",
+  invalid_interval: "Intervall ist für den yfinance Companion ungültig.",
+  invalid_range: "Zeitbereich ist für den yfinance Companion ungültig.",
+  invalid_kind: "Diese Datenart wird vom yfinance Companion nicht unterstützt.",
+  invalid_query: "Suchanfrage ist für den yfinance Companion ungültig.",
+  not_found: "Symbol wurde vom yfinance Companion nicht gefunden.",
+  upstream:
+    "yfinance/Yahoo ist derzeit nicht erreichbar oder liefert unvollständige Daten.",
+};
+
+function companionFailureText(
+  status: number | null,
+  errorCode: string | undefined,
+  detail: string | undefined,
+  fallback: string,
+): string {
+  if (status === 401 || status === 403)
+    return COMPANION_ERROR_TEXT.unauthorized!;
+  if (status === 429)
+    return "yfinance/Yahoo meldet ein Abruflimit (HTTP 429); bitte später erneut versuchen.";
+  if (status === 504) return COMPANION_ERROR_TEXT.timeout!;
+  const known = errorCode ? COMPANION_ERROR_TEXT[errorCode] : undefined;
+  if (known) return known;
+  if (status === 404) return COMPANION_ERROR_TEXT.not_found!;
+  if (status === 422 && fallback.includes("HTTP 422"))
+    return "Der yfinance Companion hat die Anfrage abgelehnt (HTTP 422).";
+  return detail && detail !== `HTTP ${status}`
+    ? `Companion ${fallback} (${detail}).`
+    : `Companion ${fallback}.`;
+}
+
 /**
  * Call the yfinance companion's /v1/research endpoint directly. The target is
  * fixed to http://market:8080; redirects are rejected.
@@ -152,16 +187,24 @@ export async function companionResearch(
       ok: false,
       configured: true,
       code: result.code,
-      message: `Companion ${result.message}`,
+      message: companionFailureText(
+        result.status,
+        result.errorCode,
+        result.detail,
+        result.message,
+      ),
     };
   }
   const record = asRecord(result.parsed);
   if (record?.error) {
+    const code = typeof record.error === "string" ? record.error : undefined;
     return {
       ok: false,
       configured: true,
       code: "unavailable",
-      message: "Companion hat die Anfrage abgelehnt.",
+      message:
+        (code ? COMPANION_ERROR_TEXT[code] : undefined) ??
+        "Companion hat die Anfrage abgelehnt.",
     };
   }
   return {
@@ -488,88 +531,114 @@ export async function fetchNews(
     };
   }
 
+  let alpacaNewsFailure: string | null = null;
   if (hasAlpaca) {
-    const base = (
-      envValue(ctx, "ALPACA_DATA_BASE_URL") ?? "https://data.alpaca.markets"
-    ).replace(/\/+$/, "");
-    const params = new URLSearchParams({
-      limit: String(Math.min(50, Math.max(limit, 10))),
-      exclude_content: "true",
-      sort: "desc",
-    });
-    if (symbols.length) params.set("symbols", symbols.slice(0, 50).join(","));
-    const result = await fetchJson(
-      `${base}/v1beta1/news?${params.toString()}`,
-      {
-        headers: {
-          "APCA-Api-Key-Id": envValue(ctx, "ALPACA_API_KEY") ?? "",
-          "APCA-Api-Secret-Key": envValue(ctx, "ALPACA_API_SECRET") ?? "",
-        },
-      },
-      9000,
-    );
-    if (!result.ok) {
-      gaps.push({
-        area: "news",
-        code: result.code,
-        message: `Alpaca News: ${result.message}`,
-      });
-      return {
-        items,
-        gaps,
-        source: { ...source, name: "Alpaca News", message: result.message },
-      };
+    let base: string | null = null;
+    try {
+      const url = new URL(
+        envValue(ctx, "ALPACA_DATA_URL", "ALPACA_DATA_BASE_URL") ??
+          "https://data.alpaca.markets",
+      );
+      if (url.href === "https://data.alpaca.markets/") base = url.origin;
+    } catch {
+      base = null;
     }
-    const normalized = normalizeNews(result.parsed, "Alpaca News");
-    if (!normalized) {
+    if (!base) {
+      alpacaNewsFailure =
+        "ALPACA_DATA_URL ist ungültig (erlaubt ist nur https://data.alpaca.markets).";
+    } else {
+      const params = new URLSearchParams({
+        limit: String(Math.min(50, Math.max(limit, 10))),
+        exclude_content: "true",
+        sort: "desc",
+      });
+      if (symbols.length) params.set("symbols", symbols.slice(0, 50).join(","));
+      const result = await fetchJson(
+        `${base}/v1beta1/news?${params.toString()}`,
+        {
+          headers: {
+            "APCA-Api-Key-Id": envValue(ctx, "ALPACA_API_KEY") ?? "",
+            "APCA-Api-Secret-Key": envValue(ctx, "ALPACA_API_SECRET") ?? "",
+          },
+        },
+        9000,
+      );
+      if (!result.ok) {
+        alpacaNewsFailure = result.message;
+      } else {
+        const normalized = normalizeNews(result.parsed, "Alpaca News");
+        if (!normalized) {
+          alpacaNewsFailure = "Alpaca News liefert kein erwartetes Format.";
+        } else {
+          source.name = "Alpaca News";
+          source.ok = true;
+          source.asOf =
+            (result.parsed && asRecord(result.parsed)
+              ? parseTime(asRecord(result.parsed)?.asof)
+              : null) ?? Date.now();
+          items.push(...normalized.items);
+          if (normalized.skipped) {
+            gaps.push({
+              area: "news",
+              code: "partial",
+              message: `${normalized.skipped} Nachrichten ohne Titel wurden ausgelassen.`,
+            });
+          }
+          return {
+            items: rankNews(items, portfolioSymbols, watchlistSymbols, limit),
+            gaps,
+            source,
+          };
+        }
+      }
+    }
+    if (alpacaNewsFailure) {
       gaps.push({
         area: "news",
-        code: "invalid_response",
-        message: "Alpaca News liefert kein erwartetes Format.",
+        code: "unavailable",
+        message: `Alpaca News: ${alpacaNewsFailure}`,
+      });
+      if (!companionConfigured(ctx)) {
+        return {
+          items,
+          gaps,
+          source: {
+            ...source,
+            name: "Alpaca News",
+            message: alpacaNewsFailure,
+          },
+        };
+      }
+    }
+  }
+
+  if (companionConfigured(ctx)) {
+    const targets = symbols.slice(0, 6);
+    if (symbols.length > targets.length) {
+      gaps.push({
+        area: "news",
+        code: "omitted",
+        message: `Weitere ${symbols.length - targets.length} Symbole überschreiten das Companion-Nachrichtenlimit von 6 und wurden nicht abgefragt.`,
+        symbols: symbols.slice(6, 76),
+      });
+    }
+    if (!targets.length) {
+      const message =
+        "Keine Symbole für die Companion-Nachrichtensuche übergeben (Watchlist und Depot sind leer).";
+      gaps.push({
+        area: "news",
+        code: "unconfigured",
+        message,
       });
       return {
         items,
         gaps,
         source: {
           ...source,
-          name: "Alpaca News",
-          message: "Ungültiges Format",
+          name: "yfinance Companion (news)",
+          ok: false,
+          message,
         },
-      };
-    }
-    source.name = "Alpaca News";
-    source.ok = true;
-    source.asOf =
-      (result.parsed && asRecord(result.parsed)
-        ? parseTime(asRecord(result.parsed)?.asof)
-        : null) ?? Date.now();
-    items.push(...normalized.items);
-    if (normalized.skipped) {
-      gaps.push({
-        area: "news",
-        code: "partial",
-        message: `${normalized.skipped} Nachrichten ohne Titel wurden ausgelassen.`,
-      });
-    }
-    return {
-      items: rankNews(items, portfolioSymbols, watchlistSymbols, limit),
-      gaps,
-      source,
-    };
-  }
-
-  if (companionConfigured(ctx)) {
-    const targets = symbols.slice(0, 6);
-    if (!targets.length) {
-      gaps.push({
-        area: "news",
-        code: "unconfigured",
-        message: "Keine Symbole für die Companion-Nachrichtensuche übergeben.",
-      });
-      return {
-        items,
-        gaps,
-        source: { ...source, name: "yfinance Companion (news)" },
       };
     }
     let failures = 0;
@@ -579,7 +648,7 @@ export async function fetchNews(
         const result = await companionResearch(
           ctx,
           { symbol, kind: "news" },
-          8000,
+          10_000,
         );
         if (!result.ok) return { ok: false as const, message: result.message };
         const normalized = normalizeNews(result.data, "yfinance Companion");
@@ -609,10 +678,13 @@ export async function fetchNews(
       }
     }
     if (!source.ok) {
+      const message = `Companion News: ${lastError || "keine Antwort"}`;
+      source.name = "yfinance Companion (news)";
+      source.message = message;
       gaps.push({
         area: "news",
         code: "unavailable",
-        message: `Companion News: ${lastError || "keine Antwort"}`,
+        message,
       });
     } else if (failures) {
       gaps.push({
@@ -1014,10 +1086,11 @@ export async function fetchFundamentals(
   let asOf: number | null = null;
   // Both companion calls are independent; run them in parallel.
   const earningsPromise = fetchEarnings(ctx, symbol);
-  const financials = await companionResearch(ctx, {
-    symbol,
-    kind: "financials",
-  });
+  const financials = await companionResearch(
+    ctx,
+    { symbol, kind: "financials" },
+    15_000,
+  );
   if (!financials.ok) {
     gaps.push({
       area: "fundamentals",
@@ -1212,7 +1285,7 @@ export async function fetchOptions(
   const gaps: Gap[] = [];
   const params: Record<string, string> = { symbol, kind: "options" };
   if (expiration) params.expiration = expiration;
-  const result = await companionResearch(ctx, params, 12_000);
+  const result = await companionResearch(ctx, params, 15_000);
   if (!result.ok) {
     gaps.push({
       area: "options",
@@ -1514,17 +1587,27 @@ export async function fetchCalendar(
       10_000,
     );
     if (!fetched.ok) {
+      const unsupported =
+        fetched.message.includes("HTTP 422") ||
+        fetched.message.includes("nicht unterstützt");
+      const message = unsupported
+        ? "Der yfinance Companion unterstützt keine Kalenderdaten (kind=calendar, HTTP 422). Bitte INSIGHTS_CALENDAR_URL als dedizierte Kalenderquelle konfigurieren."
+        : `Companion-Kalender: ${fetched.message}`;
       gaps.push({
         area: "calendar",
-        code: fetched.configured ? fetched.code : "unconfigured",
-        message: `Companion-Kalender: ${fetched.message}`,
+        code: unsupported
+          ? "unconfigured"
+          : fetched.configured
+            ? fetched.code
+            : "unconfigured",
+        message,
       });
       return {
         events: [],
         source: "yfinance Companion (calendar)",
         asOf: null,
         gaps,
-        configured: fetched.configured,
+        configured: unsupported ? false : fetched.configured,
       };
     }
     result = fetched;
@@ -1694,10 +1777,19 @@ export async function fetchYieldCurve(
   } else if (companionConfigured(ctx)) {
     const fetched = await companionResearch(ctx, { kind: "yields" }, 9000);
     if (!fetched.ok) {
-      const message = `Companion-Zinskurve: ${fetched.message}`;
+      const unsupported =
+        fetched.message.includes("HTTP 422") ||
+        fetched.message.includes("nicht unterstützt");
+      const message = unsupported
+        ? "Der yfinance Companion unterstützt keine Zinskurvendaten (kind=yields, HTTP 422). Bitte INSIGHTS_YIELD_CURVE_URL als dedizierte Quelle konfigurieren."
+        : `Companion-Zinskurve: ${fetched.message}`;
       gaps.push({
         area: "yieldCurve",
-        code: fetched.configured ? fetched.code : "unconfigured",
+        code: unsupported
+          ? "unconfigured"
+          : fetched.configured
+            ? fetched.code
+            : "unconfigured",
         message,
       });
       return {
@@ -1711,7 +1803,7 @@ export async function fetchYieldCurve(
           reason: message,
         },
         gaps,
-        configured: fetched.configured,
+        configured: unsupported ? false : fetched.configured,
       };
     }
     result = fetched;

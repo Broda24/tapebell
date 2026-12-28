@@ -27,7 +27,9 @@ class HttpFailure(Exception):
         self.code = code
 
 
-SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9.:^/\-]{0,30}$")
+SYMBOL_RE = re.compile(
+    r"^(?:[A-Z0-9][A-Z0-9.:^/\-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/\-]{0,29})$"
+)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 YF_MINUTE_INTERVALS = {1, 2, 5, 15, 30, 60, 90}
 US_EXCHANGE_CODES = {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "BATS"}
@@ -170,21 +172,28 @@ def _fast(ticker: Any) -> Any:
         return None
 
 
-def _fast_get(fast: Any, key: str) -> Any:
+def _fast_get(fast: Any, *keys: str) -> Any:
     if fast is None:
         return None
-    try:
-        return fast.get(key)
-    except Exception:
-        return None
+    # yfinance's FastInfo.get() exposes camelCase keys (lastPrice, previousClose);
+    # older plain-dict fallbacks may use snake_case. Try both without letting one
+    # unavailable optional field block the others.
+    for key in keys:
+        try:
+            value = fast.get(key)
+        except Exception:
+            continue
+        if value is not None:
+            return value
+    return None
 
 
-def _fast_text(fast: Any, key: str) -> str | None:
-    return _text(_fast_get(fast, key), 80)
+def _fast_text(fast: Any, *keys: str) -> str | None:
+    return _text(_fast_get(fast, *keys), 80)
 
 
-def _fast_num(fast: Any, key: str) -> float | None:
-    return _number(_fast_get(fast, key))
+def _fast_num(fast: Any, *keys: str) -> float | None:
+    return _number(_fast_get(fast, *keys))
 
 
 def _aggregate(rows: list[dict[str, Any]], interval_ms: int) -> list[dict[str, Any]]:
@@ -364,27 +373,40 @@ def _quote_fields(sym: str, ticker: Any) -> dict[str, Any]:
         info = _info(sym, ticker)
     except HttpFailure:
         info = {}
-    price = _fast_num(fast, "last_price")
+    # Prefer .info (single cached request). Only fall back to FastInfo if .info
+    # is rate-limited or lacks the field; FastInfo may perform its own history
+    # request, which must not run on every healthy quote.
+    price = _number(info.get("currentPrice")) or _number(info.get("regularMarketPrice"))
     if price is None or price <= 0:
-        price = _number(info.get("currentPrice")) or _number(info.get("regularMarketPrice"))
-    previous_close = _fast_num(fast, "previous_close")
+        price = _fast_num(fast, "lastPrice", "last_price")
+    previous_close = _number(info.get("regularMarketPreviousClose")) or _number(
+        info.get("previousClose")
+    )
     if previous_close is None:
-        previous_close = _number(info.get("regularMarketPreviousClose")) or _number(info.get("previousClose"))
+        previous_close = _fast_num(fast, "previousClose", "previous_close")
     bid = _number(info.get("bid"))
     ask = _number(info.get("ask"))
-    currency = _fast_text(fast, "currency") or _text(info.get("currency"), 12)
-    exchange = _fast_text(fast, "exchange") or _text(info.get("exchange"), 40)
+    currency = _text(info.get("currency"), 12) or _fast_text(fast, "currency")
+    exchange = _text(info.get("exchange"), 40) or _fast_text(fast, "exchange")
     time_ms: int | None = None
     market_time = _number(info.get("regularMarketTime"))
     if market_time is not None and market_time > 0:
         time_ms = _ms_from(market_time)
     if time_ms is None:
-        try:
-            frame = ticker.history(period="1d", interval="1m", auto_adjust=False, actions=False, prepost=False)
-            if isinstance(frame, pd.DataFrame) and not frame.empty:
-                time_ms = _ms_from(frame.index[-1])
-        except Exception:
-            time_ms = None
+        for kwargs in (
+            {"period": "1d", "interval": "1m"},
+            {"period": "5d", "interval": "1d"},
+        ):
+            try:
+                frame = ticker.history(
+                    auto_adjust=False, actions=False, prepost=False, **kwargs
+                )
+                if isinstance(frame, pd.DataFrame) and not frame.empty:
+                    time_ms = _ms_from(frame.index[-1])
+                    if time_ms is not None:
+                        break
+            except Exception:
+                continue
     return {
         "symbol": sym,
         "name": _text(info.get("longName"), 200) or _text(info.get("shortName"), 200),
@@ -409,25 +431,33 @@ def fetch_meta(symbol: str) -> dict[str, Any]:
     sym = _symbol(symbol)
     ticker = _ticker(sym)
     fast = _fast(ticker)
-    info = _info(sym, ticker)
+    try:
+        info = _info(sym, ticker)
+    except HttpFailure as exc:
+        if exc.status == 404:
+            raise
+        info = {}
     name = _text(info.get("longName"), 200) or _text(info.get("shortName"), 200)
-    exchange_code = _text(info.get("exchange"), 40)
+    exchange_code = _text(info.get("exchange"), 40) or _fast_text(
+        fast, "exchange"
+    )
     exchange = (
         _text(info.get("fullExchangeName"), 80)
         or _text(info.get("exchDisp"), 80)
         or exchange_code
-        or _fast_text(fast, "exchange")
     )
-    currency = _fast_text(fast, "currency") or _text(info.get("currency"), 12)
+    currency = _text(info.get("currency"), 12) or _fast_text(fast, "currency")
     timezone_name = (
         _text(info.get("exchangeTimezoneName"), 64)
         or _text(info.get("timezone"), 64)
         or _fast_text(fast, "timezone")
     )
-    quote_type = _text(info.get("quoteType"), 40)
+    quote_type = _text(info.get("quoteType"), 40) or _fast_text(
+        fast, "quoteType", "quote_type"
+    )
     if (
         not any((name, exchange, currency, quote_type))
-        and _fast_num(fast, "last_price") is None
+        and _fast_num(fast, "lastPrice", "last_price") is None
     ):
         raise HttpFailure(404, "not_found")
     session: dict[str, Any] | None = None

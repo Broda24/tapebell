@@ -113,7 +113,9 @@ async function configResponse(ctx: Context): Promise<Response> {
       companionConfigured: companionConfigured(ctx),
       calendarConfigured: Boolean(ctx.env.INSIGHTS_CALENDAR_URL?.trim()),
       yieldCurveConfigured: Boolean(ctx.env.INSIGHTS_YIELD_CURVE_URL?.trim()),
-      companionCalendarFallbackAvailable: companionConfigured(ctx),
+      // The Phase-2 companion rejects kind=calendar/yields with 422; D25 needs
+      // INSIGHTS_CALENDAR_URL / INSIGHTS_YIELD_CURVE_URL.
+      companionCalendarFallbackAvailable: false,
       universeConfigured: Boolean(
         ctx.env.INSIGHTS_UNIVERSE_URL?.trim() ||
         ctx.env.INSIGHTS_UNIVERSE?.trim(),
@@ -709,7 +711,10 @@ export async function handle(ctx: Context): Promise<Response> {
 
     return fail("not_found", 404, "Unbekannter Insights-Pfad.");
   } catch (error) {
-    void error;
+    console.error(
+      "Insights-Anfrage fehlgeschlagen:",
+      error instanceof Error ? error.name : "Fehler",
+    );
     return fail(
       "unavailable",
       503,

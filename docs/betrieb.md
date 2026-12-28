@@ -10,9 +10,19 @@ Der Stack benötigt zwei Geheimnisse. Passwörter und Tokens ausschließlich in 
 
 `pgdata` wird für PostgreSQL 18 unter `/var/lib/postgresql` eingehängt. Der Projektname bestimmt den Volume-Namen. Beim Update Projektname und Volume beibehalten, niemals „Volumes löschen“ wählen. Datensicherung und Wiederherstellung sind Aufgaben der Hostumgebung. Es gibt keinen Sicherungsdienst im Stack. Lokale Entwürfe und IndexedDB liegen auf dem jeweiligen Browsergerät.
 
+## Marktdaten einrichten
+
+Über **Einstellungen → Datenquellen** oder den Link in der Fußzeile öffnet sich D20. Für yfinance ist kein API-Key erforderlich. Über die Symbolsuche ein Instrument auswählen. Für den Dashboard-Chart das Instrument zusätzlich zur Watchlist hinzufügen.
+
+Bei Zugriff über eine HTTP-Adresse im LAN in Arcane die privaten Stack-Variablen `ALPACA_API_KEY` (Key ID), `ALPACA_API_SECRET` und `ALPACA_FEED` (`iex` oder `sip`) setzen und den App-Container neu erstellen. Anschließend den Status in D20 prüfen. Keine Schlüssel in die Compose-Datei schreiben.
+
+Über HTTPS, localhost oder eine private LAN-/NetBird-Adresse kann D20 die Zugangsdaten direkt speichern. Bei HTTP im privaten Netz werden Key und Secret ohne TLS übertragen; die App zeigt diese Warnung an. Nur in einem vertrauenswürdigen privaten Netz verwenden. Öffentliche HTTP-Adressen bleiben gesperrt. Die App speichert die Werte AES-256-GCM-verschlüsselt in PostgreSQL. Die aktuelle Compose-Datei ergänzt dafür das Volume `market_secrets`. Beim Upgrade die Compose-Datei übernehmen und das Volume zusammen mit der Datenbank erhalten. Alternativ `MARKET_MASTER_KEY` einmalig mit 64 zufälligen Hexzeichen setzen und dauerhaft sicher verwahren. Ohne den ursprünglichen Schlüssel sind gespeicherte Zugangsdaten unlesbar. D20-Einträge haben Vorrang vor den Stack-Variablen. Löschen eines Eintrags aktiviert wieder den Stack-Fallback. Andere Provider und Research-Quellen werden in der privaten Stack-Konfiguration als ENV gesetzt; D20 zeigt die Variablennamen, den Status und die zuständigen Dokumentationspfade.
+
 ## Aktualisierung
 
 GitHub Actions baut bei Push auf `main` beide Images für `linux/amd64`. Nur ein passender Release-Tag `vX.Y.Z` am Stand von `main` veröffentlicht beide Images in GHCR, zuerst mit Versionsnummer, danach als `latest`. Der Workflow startet keine Anwendungsdienste und hat keinen Zugang zum Zielhost. Die Sichtbarkeit der Pakete wird in GitHub Packages separat verwaltet.
+
+Seit 0.9.4 gehören das Volume `market_secrets` und die optionalen Variablen `MARKET_MASTER_KEY`/`MARKET_MASTER_KEY_FILE` zur Compose-Datei. Beim Update die aktuelle [compose.yaml](../compose.yaml) übernehmen und das Volume zusammen mit der Datenbank beibehalten. Ohne dieses Volume (und ohne gesetztes `MARKET_MASTER_KEY`) kann D20 neue Alpaca-Schlüssel nicht speichern; die ENV-Variablen `ALPACA_API_KEY`/`ALPACA_API_SECRET` funktionieren weiterhin als Fallback. Ein zusätzlicher Volume-Name verändert die bestehende Datenbank nicht.
 
 In Arcane das vollständige Projekt aktualisieren: beide Images beziehen, Stack mit den vorhandenen Variablen neu erstellen. Bei `latest` vor dem Update den erfolgreichen Abschluss des Workflows prüfen. Für reproduzierbare Updates `TAPEBELL_VERSION` auf die gewünschte Versionsnummer setzen. Änderungen an der Compose-Datei separat übernehmen. PostgreSQL bleibt auf Hauptversion 18. Wechsel der Hauptversion erfordern eine geplante Datenmigration.
 

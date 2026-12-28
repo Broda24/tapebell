@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Check,
@@ -8,6 +8,7 @@ import {
   Star,
   Wallet,
   ShieldCheck,
+  Database,
 } from "lucide-react";
 import {
   defaults,
@@ -35,6 +36,8 @@ export function ProfilePage({
   reset,
   synchronize,
   busy,
+  saveError,
+  clearSaveError,
 }: {
   initial: Profile;
   setup: boolean;
@@ -42,6 +45,8 @@ export function ProfilePage({
   reset: () => void;
   synchronize: (upload: boolean) => void;
   busy: boolean;
+  saveError: string;
+  clearSaveError: () => void;
 }) {
   const [step, setStep] = useState(
     setup && !initial.ready ? (initial.setupStep ?? 0) : 0,
@@ -50,6 +55,7 @@ export function ProfilePage({
   const [list, setList] = useState(initial.watchlist.join(", "));
   const [error, setError] = useState("");
   const [capital, setCapital] = useState(String(initial.capital));
+  const submitting = useRef(false);
   const patch = (change: Partial<Profile>) => setDraft({ ...draft, ...change });
   function choice<K extends keyof Profile>(
     label: string,
@@ -86,6 +92,7 @@ export function ProfilePage({
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
     const parsed = profile.safeParse({
       ...draft,
       capital: Number(capital),
@@ -109,15 +116,23 @@ export function ProfilePage({
       return;
     }
     setError("");
+    clearSaveError();
     setDraft(parsed.data);
-    if (setup && step < 4) {
-      if (
-        !initial.ready &&
-        !(await commit({ ...parsed.data, ready: false, setupStep: step + 1 }))
-      )
-        return;
-      setStep(step + 1);
-    } else void commit(parsed.data);
+    submitting.current = true;
+    try {
+      if (setup && step < 4) {
+        if (
+          !initial.ready &&
+          !(await commit({ ...parsed.data, ready: false, setupStep: step + 1 }))
+        )
+          return;
+        setStep(step + 1);
+      } else {
+        await commit(parsed.data);
+      }
+    } finally {
+      submitting.current = false;
+    }
   }
   const general = (
     <>
@@ -143,6 +158,24 @@ export function ProfilePage({
         "Bevorzugte Datenquelle",
         "provider",
         profile.shape.provider.options,
+      )}
+      {!setup && (
+        <div className="sources-hint">
+          <p>
+            Die bevorzugte Quelle ist nur eine Präferenz. Welche Quelle
+            tatsächlich antwortet, welche Schlüssel fehlen und wie das Routing
+            steht, zeigt D20.
+          </p>
+          <a
+            className="sources-link"
+            href="#D20"
+            title="Datenquellen und Routing in D20 öffnen"
+          >
+            <Database />
+            Datenquellen
+            <small>D20</small>
+          </a>
+        </div>
       )}
       <Field label="Symbole deiner Watchlist">
         <textarea
@@ -264,8 +297,27 @@ export function ProfilePage({
     <article className="profile">
       {!setup && (
         <>
-          <h1>Einstellungen</h1>
-          <Tabs items={tabs} active={step} select={setStep} />
+          <div className="profile-head">
+            <h1>Einstellungen</h1>
+            <a
+              className="sources-link"
+              href="#D20"
+              title="Datenquellen und Routing in D20 öffnen"
+            >
+              <Database />
+              Datenquellen
+              <small>D20</small>
+            </a>
+          </div>
+          <Tabs
+            items={tabs}
+            active={step}
+            select={(index) => {
+              setStep(index);
+              setError("");
+              clearSaveError();
+            }}
+          />
         </>
       )}
       <div className={setup ? "wizard" : ""}>
@@ -285,7 +337,7 @@ export function ProfilePage({
         <form onSubmit={submit}>
           {setup && step > 0 && <h1>{steps[step]}</h1>}
           {setup ? views[step] : settings[step]}
-          {error && <p role="alert">{error}</p>}
+          {(error || saveError) && <p role="alert">{error || saveError}</p>}
           {(setup || step !== 3) && (
             <div className="row actions">
               {setup && step > 0 && (
@@ -293,6 +345,7 @@ export function ProfilePage({
                   onClick={() => {
                     setStep(step - 1);
                     setError("");
+                    clearSaveError();
                   }}
                 >
                   <ChevronLeft />

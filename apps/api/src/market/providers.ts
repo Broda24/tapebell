@@ -1,13 +1,19 @@
 import type { Context } from "../context";
-import { alpacaConfig, alpacaDelayed, alpacaQuote } from "./alpaca";
+import { buildAlpacaConfig, alpacaDelayed, alpacaQuote } from "./alpaca";
 import { candidateGaps } from "./bars";
-import { companionConfig, companionHealth } from "./companion";
+import {
+  companionConfig,
+  companionConfigured,
+  companionHealth,
+} from "./companion";
+import { configurationPaths, credentialWritePolicy } from "./configuration";
 import {
   configuredProviders,
   loadMeta,
   loadSeries,
   planRoute,
 } from "./routing";
+import { resolveAlpacaCredentials } from "./secrets";
 import {
   listFeedEvents,
   loadProviderStates,
@@ -34,11 +40,15 @@ export async function probeProvider(
   let status: ProviderStatus;
   let detail: string;
   if (provider === "alpaca") {
-    const config = alpacaConfig(ctx);
+    const resolved = await resolveAlpacaCredentials(ctx);
+    const config = buildAlpacaConfig(ctx, resolved.credentials);
     if (!config) {
       status = "not_configured";
-      detail =
-        "Alpaca ist nicht konfiguriert (ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen).";
+      detail = resolved.credentials
+        ? "Alpaca-Daten-URL ist ungültig (ALPACA_DATA_URL muss https://data.alpaca.markets sein)."
+        : resolved.status.stored && !resolved.status.storedReadable
+          ? "Alpaca ist nicht konfiguriert: Gespeicherte Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden (in D20 ersetzen oder löschen); ENV-Fallback fehlt."
+          : "Alpaca ist nicht konfiguriert (Schlüssel in D20 verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen).";
     } else {
       const settings = await loadSettings(ctx);
       const result = await alpacaQuote(config, "AAPL", settings.alpacaFeed);
@@ -113,9 +123,36 @@ export async function providerHub(
 ): Promise<Record<string, unknown>> {
   const settings = await loadSettings(ctx);
   const states = await loadProviderStates(ctx);
-  const configured = configuredProviders(ctx);
+  const resolvedAlpaca = await resolveAlpacaCredentials(ctx);
+  const alpacaRuntime = buildAlpacaConfig(ctx, resolvedAlpaca.credentials);
+  const configured = {
+    alpaca: alpacaRuntime !== null,
+    yfinance: companionConfigured(ctx),
+  };
+  const credentialStatus = {
+    ...resolvedAlpaca.status,
+    configured: configured.alpaca,
+  };
   const alpacaState = states.alpaca;
   const yfinanceState = states.yfinance;
+  const notConfiguredDetail = (id: ProviderId): string => {
+    if (id !== "alpaca") {
+      return "MARKET_COMPANION_TOKEN fehlt serverseitig; der Companion ist nur intern unter http://market:8080 im Compose-Netz erreichbar.";
+    }
+    if (resolvedAlpaca.credentials && !alpacaRuntime) {
+      return "Alpaca-Daten-URL ist ungültig (ALPACA_DATA_URL muss https://data.alpaca.markets sein).";
+    }
+    if (credentialStatus.storageError) {
+      return "Datenbank nicht erreichbar; gespeicherte Alpaca-Schlüssel können nicht gelesen werden. ENV-Fallback ALPACA_API_KEY/ALPACA_API_SECRET fehlt.";
+    }
+    if (credentialStatus.stored && !credentialStatus.storedReadable) {
+      return "Gespeicherte Alpaca-Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden. Schlüssel in D20 ersetzen oder löschen; ENV-Fallback fehlt.";
+    }
+    if (credentialStatus.envPartial) {
+      return "ENV-Fallback unvollständig: ALPACA_API_KEY und ALPACA_API_SECRET müssen gemeinsam gesetzt sein. Alternativ Schlüssel in D20 verschlüsselt speichern.";
+    }
+    return "Alpaca ist nicht konfiguriert: Schlüssel in D20 verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen.";
+  };
   const effectiveStatus = (
     id: ProviderId,
     isConfigured: boolean,
@@ -128,10 +165,7 @@ export async function providerHub(
     if (!isConfigured) {
       return {
         status: "not_configured",
-        statusDetail:
-          id === "alpaca"
-            ? "ALPACA_API_KEY und ALPACA_API_SECRET fehlen serverseitig."
-            : "MARKET_COMPANION_TOKEN fehlt serverseitig; der Companion ist nur intern unter http://market:8080 im Compose-Netz erreichbar.",
+        statusDetail: notConfiguredDetail(id),
         checkedAt: state?.checkedAt ?? null,
       };
     }
@@ -146,6 +180,8 @@ export async function providerHub(
   return {
     preferred: settings.preferred,
     updatedAt: settings.updatedAt,
+    credentialWrite: credentialWritePolicy(ctx),
+    configurationPaths: configurationPaths(ctx, credentialStatus, settings),
     providers: [
       {
         id: "alpaca",
@@ -154,6 +190,10 @@ export async function providerHub(
         configured: configured.alpaca,
         enabled: settings.alpacaEnabled,
         feed: settings.alpacaFeed,
+        configPath:
+          "D20 verschlüsselt (AES-256-GCM; Masterkey im persistenten Volume oder Stack-Secret MARKET_MASTER_KEY) mit ENV-Fallback ALPACA_API_KEY/ALPACA_API_SECRET",
+        docs: ["docs/market.md", "docs/betrieb.md", "compose.yaml"],
+        credentials: credentialStatus,
         feeds: [
           {
             id: "iex",
@@ -198,6 +238,13 @@ export async function providerHub(
         configured: configured.yfinance,
         enabled: settings.yfinanceEnabled,
         feed: "yfinance",
+        configPath:
+          "Stack-ENV MARKET_COMPANION_TOKEN in der privaten Arcane-/Compose-Konfiguration; interner Dienst market (http://market:8080)",
+        docs: [
+          "docs/market.md",
+          "services/market-python/README.md",
+          "compose.yaml",
+        ],
         feeds: [
           {
             id: "yfinance",
@@ -265,7 +312,7 @@ export async function feedStatus(
   explicit: ProviderId | null,
 ): Promise<Record<string, unknown>> {
   const settings = await loadSettings(ctx);
-  const configured = configuredProviders(ctx);
+  const configured = await configuredProviders(ctx);
   const planResult = planRoute(ctx, settings, configured, symbol, explicit);
   const eventsPromise = listFeedEvents(ctx, symbol, 12).catch(() => []);
   const providerInfo = {

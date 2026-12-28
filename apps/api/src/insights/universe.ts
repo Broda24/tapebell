@@ -446,7 +446,7 @@ export async function loadUniverseBatch(
       gaps.push({
         area: "universe",
         code: "omitted",
-        message: `Universum ist auf ${maxTotal} Titel begrenzt (INSIGHTS_UNIVERSE_LIMIT); weitere Titel werden nicht geprüft.`,
+        message: `Universum ist auf ${maxTotal} Titel begrenzt (Limit dieser Ansicht bzw. INSIGHTS_UNIVERSE_LIMIT); weitere Titel werden nicht geprüft.`,
       });
       return {
         entries: [],
@@ -475,13 +475,13 @@ export async function loadUniverseBatch(
       gaps.push({
         area: "universe",
         code: "omitted",
-        message: `Universum meldet ${total} Titel, wird aber bei ${maxTotal} Titeln begrenzt (INSIGHTS_UNIVERSE_LIMIT); ${Math.max(0, total - maxTotal)} Titel bleiben ungeprüft.`,
+        message: `Universum meldet ${total} Titel, wird aber bei ${maxTotal} Titeln begrenzt (Limit dieser Ansicht bzw. INSIGHTS_UNIVERSE_LIMIT); ${Math.max(0, total - maxTotal)} Titel bleiben ungeprüft.`,
       });
     } else if (reachedCap && total === null && hadMore) {
       gaps.push({
         area: "universe",
         code: "omitted",
-        message: `Weitere Universumstitel bleiben ungeprüft: Limit von ${maxTotal} Titeln erreicht (INSIGHTS_UNIVERSE_LIMIT); die Gesamtzahl ist unbekannt.`,
+        message: `Weitere Universumstitel bleiben ungeprüft: Limit von ${maxTotal} Titeln erreicht (Limit dieser Ansicht bzw. INSIGHTS_UNIVERSE_LIMIT); die Gesamtzahl ist unbekannt.`,
       });
     }
     if (reachedCap) {
@@ -550,7 +550,7 @@ export async function loadUniverseBatch(
     gaps.push({
       area: "universe",
       code: "omitted",
-      message: `INSIGHTS_UNIVERSE enthält ${parsed.total} gültige Symbole, wird aber bei ${maxTotal} Titeln begrenzt (INSIGHTS_UNIVERSE_LIMIT); ${parsed.total - maxTotal} Titel bleiben ungeprüft.`,
+      message: `INSIGHTS_UNIVERSE enthält ${parsed.total} gültige Symbole, wird aber bei ${maxTotal} Titeln begrenzt (Limit dieser Ansicht bzw. INSIGHTS_UNIVERSE_LIMIT); ${parsed.total - maxTotal} Titel bleiben ungeprüft.`,
     });
   }
   if (offset >= available.length) {

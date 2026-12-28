@@ -18,6 +18,7 @@ import {
   EyeOff,
   ChartNoAxesColumn,
   Monitor,
+  Database,
 } from "lucide-react";
 import {
   defaults,
@@ -159,9 +160,13 @@ function App({ initial }: { initial: Snapshot }) {
   const [page, setPage] = useState(
     p.ready ? route(p.start) : ("D23" as Screen),
   );
+  const dataRef = useRef(initial);
+  const pageRef = useRef(page);
+  const savingRef = useRef(false);
   const [menu, showMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, notify] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [full, setFull] = useState(false);
   const [generation, refresh] = useState(0);
   const [chosen, select] = useState("");
@@ -170,24 +175,41 @@ function App({ initial }: { initial: Snapshot }) {
     data: FeatureProps["simulation"];
   } | null>(null);
   const [simulation, setSimulation] = useState<FeatureProps["simulation"]>();
+  function applyData(next: Snapshot) {
+    dataRef.current = next;
+    setData(next);
+  }
+  function showPage(next: Screen) {
+    pageRef.current = next;
+    setPage(next);
+  }
+  function applyRoute() {
+    const current = dataRef.current.profile;
+    const next: Screen = current.ready ? route(current.start) : "D23";
+    setSimulation(
+      pending.current?.target === next ? pending.current.data : undefined,
+    );
+    pending.current = null;
+    if (next !== pageRef.current) setSaveError("");
+    showPage(next);
+    showMenu(false);
+  }
   const navigate: FeatureProps["go"] = (target, symbol, data) => {
     pending.current = data ? { target, data } : null;
     if (symbol) select(symbol);
-    go(target);
+    if (location.hash === `#${target}`) applyRoute();
+    else go(target);
   };
   const Feature = page === "D22" || page === "D23" ? null : modules[page];
   useEffect(() => {
-    const hash = () => {
-      const next = p.ready ? route(p.start) : "D23";
-      setSimulation(
-        pending.current?.target === next ? pending.current.data : undefined,
-      );
-      pending.current = null;
-      setPage(next);
-      showMenu(false);
-    };
+    const hash = () => applyRoute();
     const key = (e: KeyboardEvent) => {
-      if (p.ready && e.altKey && e.key.toLowerCase() === p.shortcut) {
+      const current = dataRef.current.profile;
+      if (
+        current.ready &&
+        e.altKey &&
+        e.key.toLowerCase() === current.shortcut
+      ) {
         e.preventDefault();
         showMenu(true);
       }
@@ -201,7 +223,7 @@ function App({ initial }: { initial: Snapshot }) {
       window.removeEventListener("keydown", key);
       document.removeEventListener("fullscreenchange", fs);
     };
-  }, [p]);
+  }, []);
   useEffect(() => {
     document.title = `${screens[page]} · TAPEBELL`;
     document.querySelector("main")?.focus();
@@ -213,8 +235,17 @@ function App({ initial }: { initial: Snapshot }) {
     }
   }, [notice]);
   async function commit(profile: Profile) {
+    if (savingRef.current) {
+      const message = "Speichern läuft bereits. Bitte kurz warten.";
+      setSaveError(message);
+      notify(message);
+      return false;
+    }
+    savingRef.current = true;
     setBusy(true);
+    setSaveError("");
     try {
+      const previous = dataRef.current;
       if (profile.watchlists && profile.activeWatchlist) {
         profile = {
           ...profile,
@@ -230,27 +261,31 @@ function App({ initial }: { initial: Snapshot }) {
             0,
           ) > 300
         ) {
-          notify("Maximal 300 Symbole über alle Watchlists.");
+          const message = "Maximal 300 Symbole über alle Watchlists.";
+          setSaveError(message);
+          notify(message);
           return false;
         }
       }
-      const next = { ...data, profile };
-      await store.save(next, data);
-      setData(next);
-      if (page === "D23" && profile.ready) {
-        setPage("D00");
+      const next = { ...previous, profile };
+      await store.save(next, previous);
+      applyData(next);
+      if (pageRef.current === "D23" && profile.ready) {
+        showPage("D00");
         go("D00");
       }
       if (profile.ready) notify("Lokal gespeichert");
       return true;
     } catch (error) {
-      notify(
+      const message =
         error instanceof store.ChangedElsewhere
           ? error.message
-          : "Speichern fehlgeschlagen. Prüfe den lokalen Speicher.",
-      );
+          : "Speichern fehlgeschlagen. Prüfe den lokalen Speicher.";
+      setSaveError(message);
+      notify(message);
       return false;
     } finally {
+      savingRef.current = false;
       setBusy(false);
     }
   }
@@ -264,14 +299,19 @@ function App({ initial }: { initial: Snapshot }) {
     )
       return;
     setBusy(true);
+    setSaveError("");
     try {
-      const next = await store.sync(data, upload);
-      await store.save(next, data);
-      setData(next);
+      const previous = dataRef.current;
+      const next = await store.sync(previous, upload);
+      await store.save(next, previous);
+      applyData(next);
       refresh((g) => g + 1);
       notify("Profil abgeglichen");
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Abgleich fehlgeschlagen");
+      const message =
+        e instanceof Error ? e.message : "Abgleich fehlgeschlagen";
+      setSaveError(message);
+      notify(message);
     } finally {
       setBusy(false);
     }
@@ -281,9 +321,10 @@ function App({ initial }: { initial: Snapshot }) {
     try {
       await store.clear();
       select("");
-      setData({ revision: 0, profile: defaults });
+      applyData({ revision: 0, profile: defaults });
+      setSaveError("");
+      showPage("D23");
       go("D23");
-      setPage("D23");
     } catch {
       notify("Löschen fehlgeschlagen. Browser-Speicher prüfen.");
     }
@@ -350,6 +391,8 @@ function App({ initial }: { initial: Snapshot }) {
             reset={reset}
             synchronize={synchronize}
             busy={busy}
+            saveError={saveError}
+            clearSaveError={() => setSaveError("")}
           />
         ) : (
           <ModuleBoundary>
@@ -371,13 +414,23 @@ function App({ initial }: { initial: Snapshot }) {
           <Monitor />
           Lokaler Speicher
         </span>
-        <span>Bevorzugte Quelle: {p.provider}</span>
+        {p.ready && page !== "D23" && (
+          <a
+            className="sources-link"
+            href="#D20"
+            title="Datenquellen und Routing in D20 öffnen"
+          >
+            <Database />
+            Datenquellen
+            <small>D20</small>
+          </a>
+        )}
         <b>Nur Paper</b>
         <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
-          0.9.3 · Lizenzen
+          0.9.4 · Lizenzen
         </a>
         <a
-          href="https://github.com/Broda24/tapebell/tree/v0.9.3"
+          href="https://github.com/Broda24/tapebell/tree/v0.9.4"
           target="_blank"
           rel="noopener noreferrer"
         >

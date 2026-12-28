@@ -29,7 +29,8 @@ import type {
   StatementLine,
 } from "./types";
 
-const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
+const SYMBOL_RE =
+  /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
 
 const LINES: {
   line: StatementLine;

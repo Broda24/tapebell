@@ -273,7 +273,16 @@ export function GapList({
   gaps: Gap[];
   title?: string;
 }) {
-  const [open, setOpen] = useState(gaps.length > 0 && gaps.length <= 2);
+  const critical = gaps.some(
+    (gap) =>
+      gap.code === "unavailable" ||
+      gap.code === "invalid_response" ||
+      gap.code === "timeout" ||
+      gap.code === "unconfigured",
+  );
+  const [open, setOpen] = useState(
+    critical || (gaps.length > 0 && gaps.length <= 2),
+  );
   if (!gaps.length) return null;
   return (
     <section
@@ -323,7 +332,9 @@ export function SourceList({
   sources: SourceStatus[];
   profile: Pick<LocaleProfile, "locale" | "zone" | "clock24">;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(
+    sources.some((source) => source.configured && !source.ok),
+  );
   if (!sources.length) return null;
   return (
     <section className="insights-sources" aria-label="Datenquellen">

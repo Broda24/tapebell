@@ -25,9 +25,11 @@ export interface ConfiguredProviders {
   yfinance: boolean;
 }
 
-export function configuredProviders(ctx: Context): ConfiguredProviders {
+export async function configuredProviders(
+  ctx: Context,
+): Promise<ConfiguredProviders> {
   return {
-    alpaca: alpacaConfig(ctx) !== null,
+    alpaca: (await alpacaConfig(ctx)) !== null,
     yfinance: companionConfigured(ctx),
   };
 }
@@ -333,13 +335,13 @@ export async function loadSeries(
   },
 ): Promise<SeriesOutcome> {
   const settings = await loadSettings(ctx);
-  const configured = configuredProviders(ctx);
+  const configured = await configuredProviders(ctx);
   const resolved = planRoute(ctx, settings, configured, symbol, opts.provider);
   if (!resolved.ok) return resolved;
   const plan = resolved.plan;
   const brief = { provider: plan.provider, feed: plan.feed };
   if (plan.provider === "alpaca") {
-    const config = alpacaConfig(ctx);
+    const config = await alpacaConfig(ctx);
     if (!config) return alpacaFailure("not_configured", brief);
     const result = await alpacaBars(
       config,
@@ -433,13 +435,13 @@ export async function loadQuote(
   provider: ProviderId | null,
 ): Promise<QuoteOutcome> {
   const settings = await loadSettings(ctx);
-  const configured = configuredProviders(ctx);
+  const configured = await configuredProviders(ctx);
   const resolved = planRoute(ctx, settings, configured, symbol, provider);
   if (!resolved.ok) return resolved;
   const plan = resolved.plan;
   const brief = { provider: plan.provider, feed: plan.feed };
   if (plan.provider === "alpaca") {
-    const config = alpacaConfig(ctx);
+    const config = await alpacaConfig(ctx);
     if (!config) return alpacaFailure("not_configured", brief);
     const result = await alpacaQuote(config, symbol, settings.alpacaFeed);
     if (!result.ok) return alpacaFailure(result.reason, brief);
@@ -520,7 +522,7 @@ export async function loadMeta(
   provider: ProviderId | null,
 ): Promise<MetaOutcome> {
   const settings = await loadSettings(ctx);
-  const configured = configuredProviders(ctx);
+  const configured = await configuredProviders(ctx);
   const resolved = planRoute(ctx, settings, configured, symbol, provider);
   if (!resolved.ok) return resolved;
   const plan = resolved.plan;

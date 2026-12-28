@@ -1,7 +1,8 @@
 import type { Context } from "../context";
 import type { Diagnostics, GapCode } from "./types";
 
-export const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
+export const SYMBOL_PATTERN =
+  /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
 export const MAX_BODY_BYTES = 32768;
 
 export function json(data: unknown, status = 200): Response {
@@ -81,7 +82,55 @@ export type FetchResult =
       code: "unavailable" | "timeout" | "invalid_response";
       message: string;
       status: number | null;
+      /** Machine-readable code from a JSON error body (e.g. companion "invalid_kind"). */
+      errorCode?: string;
+      /** Short, bounded detail from the error body; never includes credentials. */
+      detail?: string;
     };
+
+async function readErrorDetail(response: Response): Promise<{
+  errorCode?: string;
+  detail?: string;
+}> {
+  try {
+    const text = (await response.text()).slice(0, 4096);
+    if (!text.trim()) return {};
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { detail: text.trim().slice(0, 200) };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return {};
+    const record = parsed as Record<string, unknown>;
+    const pick = (key: string): string | undefined => {
+      const value = record[key];
+      if (typeof value === "string" && value.trim())
+        return value.trim().slice(0, 160);
+      if (key === "detail" && Array.isArray(value)) {
+        const messages = value
+          .map((item) => {
+            if (!item || typeof item !== "object" || Array.isArray(item))
+              return null;
+            const msg = (item as Record<string, unknown>).msg;
+            return typeof msg === "string" && msg.trim() ? msg.trim() : null;
+          })
+          .filter((item): item is string => Boolean(item));
+        if (messages.length) return messages.join("; ").slice(0, 200);
+      }
+      return undefined;
+    };
+    const errorCode = pick("error") ?? pick("reason");
+    const detail = pick("message") ?? pick("detail") ?? pick("reason");
+    return {
+      ...(errorCode ? { errorCode: errorCode.slice(0, 80) } : {}),
+      ...(detail ? { detail: detail.slice(0, 200) } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 /** Fetch a JSON document with a hard timeout and a response size ceiling. */
 export async function fetchJson(
@@ -103,12 +152,13 @@ export async function fetchJson(
     });
     const contentType = response.headers.get("content-type") ?? "";
     if (!response.ok) {
-      await response.body?.cancel();
+      const info = await readErrorDetail(response);
       return {
         ok: false,
         code: "unavailable",
         message: `HTTP ${response.status}`,
         status: response.status,
+        ...info,
       };
     }
     const reader = response.body?.getReader();

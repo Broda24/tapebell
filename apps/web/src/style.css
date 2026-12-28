@@ -252,6 +252,51 @@
     color: #65dabc;
     font-weight: 500;
   }
+  .sources-link {
+    border: 1px solid #3d4f72;
+    background: var(--selected);
+    color: var(--accent);
+    border-radius: 5px;
+    font-weight: 600;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .sources-link:hover {
+    background: #2c3b58;
+  }
+  .sources-link small {
+    color: inherit;
+    opacity: 0.8;
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+  footer .sources-link {
+    min-height: 20px;
+    height: 20px;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 11px;
+  }
+  footer .sources-link svg {
+    width: 12px;
+    height: 12px;
+  }
+  .profile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .sources-hint {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--chrome);
+  }
   .profile {
     width: min(840px, 90%);
     margin: clamp(36px, 10vh, 120px) auto;

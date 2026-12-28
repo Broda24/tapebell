@@ -11,18 +11,24 @@ import {
 import { marketSessions } from "./calendar";
 import { Diag, isoDate, positiveInteger, SYMBOL_PATTERN } from "./http";
 import {
+  alpacaConfig,
   fetchDailyBars,
   fetchFinanceSummary,
   fetchQuotes,
   fetchPortfolioPerformance,
   finalizeQuotes,
   indexLabel,
+  internalBarsLimit,
+  internalSymbolLimit,
   marketSettings,
+  mergeBarsBatches,
+  mergeQuoteBatches,
   screenBatchCapacity,
 } from "./market";
 import { fetchEarnings, upcomingEarnings } from "./research";
 import { getReadState, listScreens, loadTodayItems } from "./store";
 import type {
+  BarsBatch,
   DailyBar,
   Gap,
   IndexQuote,
@@ -111,6 +117,70 @@ function addBatchGaps(
       symbols.slice(0, 60),
     );
   }
+}
+
+/**
+ * Fetch more user symbols than one internal-route call may serve by issuing
+ * bounded sequential waves, each within the configured per-call limit. Symbols
+ * beyond the wave budget stay explicitly omitted (never silently dropped).
+ */
+async function fetchQuotesInWaves(
+  ctx: Context,
+  symbols: string[],
+  chunkSize: number,
+  maxWaves: number,
+): Promise<QuoteBatch> {
+  const size = Math.max(1, Math.trunc(chunkSize));
+  const capped = symbols.slice(0, size * Math.max(1, Math.trunc(maxWaves)));
+  const skipped = symbols.slice(capped.length);
+  let merged: QuoteBatch | null = null;
+  for (let index = 0; index < capped.length; index += size) {
+    const chunk = capped.slice(index, index + size);
+    const batch = await fetchQuotes(ctx, chunk, chunk.length);
+    merged = merged ? mergeQuoteBatches(merged, batch) : batch;
+  }
+  if (!merged) {
+    return {
+      quotes: {},
+      failed: [],
+      omitted: skipped,
+      source: "market.quote",
+      configured: true,
+      ok: false,
+      asOf: null,
+    };
+  }
+  return { ...merged, omitted: [...merged.omitted, ...skipped] };
+}
+
+async function fetchDailyBarsInWaves(
+  ctx: Context,
+  symbols: string[],
+  lookbackDays: number,
+  chunkSize: number,
+  maxWaves: number,
+): Promise<BarsBatch> {
+  const size = Math.max(1, Math.trunc(chunkSize));
+  const capped = symbols.slice(0, size * Math.max(1, Math.trunc(maxWaves)));
+  const skipped = symbols.slice(capped.length);
+  let merged: BarsBatch | null = null;
+  for (let index = 0; index < capped.length; index += size) {
+    const chunk = capped.slice(index, index + size);
+    const batch = await fetchDailyBars(ctx, chunk, lookbackDays, chunk.length);
+    merged = merged ? mergeBarsBatches(merged, batch) : batch;
+  }
+  if (!merged) {
+    return {
+      bars: {},
+      failed: [],
+      omitted: skipped,
+      source: "market.bars",
+      configured: true,
+      ok: false,
+      asOf: null,
+    };
+  }
+  return { ...merged, omitted: [...merged.omitted, ...skipped] };
 }
 
 function quoteMetaMap(
@@ -252,13 +322,56 @@ export async function buildDashboard(
     targetSymbols.push(symbol);
   }
 
-  const barSymbols = [
+  const allUserSymbols = [
     ...new Set([...watchlistSymbols, ...portfolioSymbols]),
-  ].slice(0, 60);
-  const [quoteBatch, barsBatch] = await Promise.all([
-    fetchQuotes(ctx, targetSymbols, 220),
-    fetchDailyBars(ctx, barSymbols, 45, 60),
-  ]);
+  ];
+  const barSymbols = allUserSymbols.slice(0, 60);
+  const alpaca = Boolean(alpacaConfig(ctx));
+  const marketRefSymbols = [
+    ...new Set([
+      ...settings.indexSymbols,
+      settings.benchmark,
+      settings.volatilitySymbol,
+    ]),
+  ];
+  const indexBarSymbols = [
+    ...new Set([...settings.indexSymbols, settings.benchmark]),
+  ];
+  const symbolLimit = internalSymbolLimit(ctx);
+  const barLimit = internalBarsLimit(ctx);
+  // Without Alpaca snapshots the shared quote route returns no previousClose
+  // and enforces the small internal symbol/bar budgets. Fetch indices,
+  // benchmark and volatility separately so watchlist symbols cannot starve
+  // them; load user symbols in bounded waves (default up to 60) and index /
+  // benchmark daily bars for their previous close. Universe entries without
+  // daily bars are not quoted here because their daily change would stay null.
+  const [coreQuoteBatch, refQuoteBatch, baseBarsBatch, indexBarsBatch] =
+    await Promise.all([
+      alpaca
+        ? fetchQuotes(ctx, targetSymbols, 220)
+        : fetchQuotesInWaves(ctx, barSymbols, symbolLimit, 3),
+      !alpaca && marketRefSymbols.length
+        ? fetchQuotes(ctx, marketRefSymbols, marketRefSymbols.length)
+        : Promise.resolve(null),
+      alpaca
+        ? fetchDailyBars(ctx, barSymbols, 45, 60)
+        : fetchDailyBarsInWaves(ctx, barSymbols, 45, barLimit, 5),
+      !alpaca && indexBarSymbols.length
+        ? fetchDailyBars(ctx, indexBarSymbols, 45, indexBarSymbols.length)
+        : Promise.resolve(null),
+    ]);
+  const quoteBatch = refQuoteBatch
+    ? mergeQuoteBatches(coreQuoteBatch, refQuoteBatch)
+    : coreQuoteBatch;
+  const barsBatch = indexBarsBatch
+    ? mergeBarsBatches(baseBarsBatch, indexBarsBatch)
+    : baseBarsBatch;
+  const allBarSymbols = [
+    ...new Set([...barSymbols, ...(indexBarsBatch ? indexBarSymbols : [])]),
+  ];
+  const evaluationSymbols = alpaca
+    ? targetSymbols
+    : [...new Set([...barSymbols, ...marketRefSymbols])];
   diag.source({
     name: quoteBatch.source,
     role: "Kurse",
@@ -297,14 +410,14 @@ export async function buildDashboard(
     ...(finance.ok ? {} : { message: finance.message }),
   });
 
-  const finalized = finalizeQuotes(targetSymbols, quoteBatch, barsBatch);
+  const finalized = finalizeQuotes(evaluationSymbols, quoteBatch, barsBatch);
   const quotes = finalized.quotes;
   addQuoteGaps(diag, finalized.gaps);
   if (quoteBatch.omitted.length) {
     diag.gap(
       "quotes",
       "omitted",
-      "Nicht alle Symbole wurden über die interne Marktroute abgefragt.",
+      `${quoteBatch.omitted.length} Symbole überschreiten das Kurslimit der internen Marktroute (INSIGHTS_INTERNAL_SYMBOL_LIMIT=${symbolLimit}${alpaca ? "" : ", Alpaca nicht konfiguriert"}) und wurden nicht abgefragt.`,
       quoteBatch.omitted.slice(0, 60),
     );
   }
@@ -313,8 +426,33 @@ export async function buildDashboard(
     "bars",
     barsBatch.failed,
     barsBatch.omitted,
-    barSymbols.length,
+    allBarSymbols.length,
   );
+  if (!alpaca && allUserSymbols.length > barSymbols.length) {
+    const omittedUserSymbols = allUserSymbols.slice(barSymbols.length);
+    diag.gap(
+      "quotes",
+      "omitted",
+      `${omittedUserSymbols.length} weitere Watchlist-/Depot-Symbole überschreiten das Dashboard-Limit von 60 (Alpaca nicht konfiguriert) und wurden nicht geladen.`,
+      omittedUserSymbols.slice(0, 60),
+    );
+  }
+  if (!alpaca && universe.configured && universe.entries.length > 0) {
+    const userSet = new Set(barSymbols);
+    const uncoveredUniverse = universe.entries
+      .map((entry) => entry.symbol)
+      .filter(
+        (symbol) => !userSet.has(symbol) && !marketRefSymbols.includes(symbol),
+      );
+    if (uncoveredUniverse.length > 0) {
+      diag.gap(
+        "universe",
+        "partial",
+        `Alpaca ist nicht konfiguriert: Für ${uncoveredUniverse.length} Universumstitel werden im Dashboard keine Tagesbars geladen; die Marktbreite nutzt daher nur Titel mit Kurs und Tagesbar (z. B. aus Watchlist/Depot). Für die volle Universumsabdeckung Alpaca konfigurieren.`,
+        uncoveredUniverse.slice(0, 60),
+      );
+    }
+  }
   if (targetSymbols.length > 220) {
     diag.gap(
       "quotes",
@@ -644,21 +782,59 @@ export async function buildMarketOverview(
   const now = Date.now();
   const diag = new Diag();
   const settings = marketSettings(ctx);
-  const heatmapLimit = heatmapUniverseLimit(ctx);
+  const configuredHeatmapLimit = heatmapUniverseLimit(ctx);
   const sessions = marketSessions(params.market, now);
+  const alpaca = Boolean(alpacaConfig(ctx));
+  const barLimit = internalBarsLimit(ctx);
+  const symbolLimit = internalSymbolLimit(ctx);
+  const marketRefSymbols = [
+    ...new Set([
+      ...settings.indexSymbols,
+      settings.benchmark,
+      settings.volatilitySymbol,
+    ]),
+  ];
+  // Without Alpaca, quotes/bars go through the bounded internal yfinance route.
+  // Loading a 250-title sample into a 12-bar budget would mark almost every
+  // heatmap tile as "keine Daten"; cap the sample to what can be fully valued
+  // and say so explicitly instead.
+  const heatmapLimit = alpaca
+    ? configuredHeatmapLimit
+    : Math.max(
+        1,
+        Math.min(
+          configuredHeatmapLimit,
+          barLimit,
+          Math.max(1, symbolLimit - marketRefSymbols.length),
+        ),
+      );
 
   const universe = await loadUniverse(ctx, heatmapLimit);
   for (const gap of universe.gaps)
     diag.gap(gap.area, gap.code, gap.message, gap.symbols);
+  if (
+    !alpaca &&
+    heatmapLimit < configuredHeatmapLimit &&
+    universe.configured &&
+    (universe.total > universe.entries.length ||
+      (!universe.totalKnown && universe.entries.length >= heatmapLimit))
+  ) {
+    diag.gap(
+      "universe",
+      "omitted",
+      `Alpaca ist nicht konfiguriert: yfinance wird einzeln geladen. Die Heatmap ist deshalb auf ${heatmapLimit} vollständig bewertbare Titel begrenzt (INSIGHTS_INTERNAL_BARS_LIMIT=${barLimit}, INSIGHTS_INTERNAL_SYMBOL_LIMIT=${symbolLimit}). Für mehr Titel Alpaca konfigurieren oder Limits erhöhen (max. 40).`,
+    );
+  }
   const watchlistSymbols = params.watchlist.slice(0, 100);
+  const universeSymbols = universe.entries.map((e) => e.symbol);
   const targetSymbols: string[] = [];
   const seen = new Set<string>();
   for (const symbol of [
     ...settings.indexSymbols,
     settings.volatilitySymbol,
     settings.benchmark,
+    ...universeSymbols,
     ...watchlistSymbols,
-    ...universe.entries.map((e) => e.symbol),
   ]) {
     if (!symbol || seen.has(symbol)) continue;
     seen.add(symbol);
@@ -678,10 +854,40 @@ export async function buildMarketOverview(
   }
   const lookbackDays =
     params.period === "1M" ? 100 : params.period === "1W" ? 50 : 14;
-  const [quoteBatch, barsBatch] = await Promise.all([
+  const referenceBarSymbols = [
+    ...new Set([
+      ...settings.indexSymbols.filter((s) => s !== settings.volatilitySymbol),
+      ...(settings.benchmark !== settings.volatilitySymbol
+        ? [settings.benchmark]
+        : []),
+      ...watchlistSymbols.filter(
+        (s) => s !== settings.volatilitySymbol && !universeSymbols.includes(s),
+      ),
+    ]),
+  ];
+  const [quoteBatch, baseBarsBatch, universeBarsBatch] = await Promise.all([
     fetchQuotes(ctx, targetSymbols, 240),
-    fetchDailyBars(ctx, barSymbols, lookbackDays, 180),
+    fetchDailyBars(
+      ctx,
+      alpaca ? barSymbols : referenceBarSymbols,
+      lookbackDays,
+      alpaca ? 180 : referenceBarSymbols.length,
+    ),
+    !alpaca && universeSymbols.length
+      ? fetchDailyBars(
+          ctx,
+          universeSymbols,
+          lookbackDays,
+          universeSymbols.length,
+        )
+      : Promise.resolve(null),
   ]);
+  const barsBatch = universeBarsBatch
+    ? mergeBarsBatches(baseBarsBatch, universeBarsBatch)
+    : baseBarsBatch;
+  const allBarSymbolsForGaps = [
+    ...new Set([...barSymbols, ...(!alpaca ? universeSymbols : [])]),
+  ];
   diag.source({
     name: quoteBatch.source,
     role: "Kurse",
@@ -719,7 +925,7 @@ export async function buildMarketOverview(
     diag.gap(
       "quotes",
       "omitted",
-      "Nicht alle Symbole wurden über die interne Marktroute abgefragt.",
+      `${quoteBatch.omitted.length} Symbole überschreiten das Kurslimit der internen Marktroute (INSIGHTS_INTERNAL_SYMBOL_LIMIT=${symbolLimit}${alpaca ? "" : ", Alpaca nicht konfiguriert"}) und wurden nicht abgefragt.`,
       quoteBatch.omitted.slice(0, 60),
     );
   }
@@ -728,7 +934,7 @@ export async function buildMarketOverview(
     "bars",
     barsBatch.failed,
     barsBatch.omitted,
-    barSymbols.length,
+    allBarSymbolsForGaps.length,
   );
   if (targetSymbols.length > 240) {
     diag.gap(

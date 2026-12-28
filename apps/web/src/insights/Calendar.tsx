@@ -140,9 +140,10 @@ function YieldCurveCard({
       <div className="insights-card-body">
         {!curve.available ? (
           <EmptyState title="Zinskurve nicht verfügbar">
-            {curve.reason ?? "Keine Zinsdaten geliefert."} Quelle konfigurieren
-            über INSIGHTS_YIELD_CURVE_URL oder den yfinance Companion
-            (kind=yields). Laufzeiten und Stand werden nicht geschätzt.
+            {curve.reason ?? "Keine Zinsdaten geliefert."} Die Zinsquelle wird
+            über INSIGHTS_YIELD_CURVE_URL konfiguriert; der yfinance Companion
+            unterstützt keine Zinskurvendaten (kind=yields). Laufzeiten und
+            Stand werden nicht geschätzt.
           </EmptyState>
         ) : (
           <>
@@ -531,8 +532,9 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                 title="Keine Termine im Zeitraum geladen."
               >
                 Die Kalenderquelle lieferte für {data.range.from} bis{" "}
-                {data.range.to} keine Einträge. Prüfe INSIGHTS_CALENDAR_URL oder
-                den Companion (kind=calendar); es werden keine Termine erfunden.
+                {data.range.to} keine Einträge. Konfiguriere
+                INSIGHTS_CALENDAR_URL; der yfinance Companion unterstützt keine
+                Kalenderdaten (kind=calendar). Es werden keine Termine erfunden.
               </EmptyState>
             )}
             {data && data.events.length > 0 && filteredEvents.length === 0 && (

@@ -68,8 +68,8 @@ export async function companionGet(
     timeoutMs,
   );
   if (!result.ok) {
-    if (result.kind === "timeout") {
-      return { ok: false, reason: "companion_timeout", status: 0 };
+    if (result.kind === "timeout" || result.status === 504) {
+      return { ok: false, reason: "companion_timeout", status: result.status };
     }
     const status = result.status;
     if (status === 401 || status === 403) {
@@ -199,6 +199,7 @@ export interface CompanionQuote {
   bid: number | null;
   ask: number | null;
   price: number | null;
+  previousClose: number | null;
   time: number | null;
   currency: string | null;
 }
@@ -218,6 +219,7 @@ export async function companionQuote(
       bid: finite(body.bid),
       ask: finite(body.ask),
       price: finite(body.price),
+      previousClose: finite(body.previousClose),
       time: finite(body.time),
       currency: text(body.currency, 12)?.toUpperCase() ?? null,
     },

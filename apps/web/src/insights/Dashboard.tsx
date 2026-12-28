@@ -116,6 +116,8 @@ function safeEventId(raw: string): string {
 
 function shortSource(source: string | null): string {
   if (!source) return "ohne Quelle";
+  if (/yfinance/i.test(source)) return "yfinance";
+  if (/alpaca/i.test(source)) return "Alpaca";
   return source.split(" (")[0].split(" · ")[0].slice(0, 18);
 }
 
@@ -1482,12 +1484,33 @@ function NewsPanel({
   ) => Promise<boolean>;
 }) {
   const data = resource.data;
+  const noSymbols =
+    data?.gaps.some(
+      (gap) =>
+        gap.code === "unconfigured" &&
+        /Keine Symbole|Watchlist|Depot/.test(gap.message),
+    ) ?? false;
+  const emptyTitle = !data
+    ? "Keine Nachrichten geladen."
+    : noSymbols
+      ? "Keine Symbole für Nachrichten übergeben."
+      : !data.source.configured
+        ? "Keine Nachrichtenquelle konfiguriert."
+        : !data.source.ok
+          ? "Nachrichten konnten nicht geladen werden."
+          : "Keine Nachrichten geladen.";
+  const emptyMessage =
+    data?.gaps[0]?.message ??
+    data?.source.message ??
+    (data?.source.ok
+      ? "Die konfigurierte Nachrichtenquelle lieferte keine Einträge."
+      : "Die Nachrichtenquelle ist nicht verfügbar.");
   return (
     <section className="insights-card insights-news" aria-label="Nachrichten">
       <PanelHeader
         title="Nachrichten"
         subtitle={
-          data?.source?.configured
+          data?.source?.configured && !noSymbols
             ? `Quelle: ${data.source.name}${data.source.asOf ? ` · Stand ${fmtDate(data.source.asOf, profile)}` : ""}`
             : "Depot, Watchlist und Gesamtmarkt"
         }
@@ -1506,11 +1529,10 @@ function NewsPanel({
         {data && data.items.length === 0 && (
           <EmptyState
             icon={<Newspaper aria-hidden="true" />}
-            title="Keine Nachrichten geladen."
+            title={emptyTitle}
           >
-            Die konfigurierte Nachrichtenquelle lieferte keine Einträge.
-            Kennzahlen, Stimmung, Chancen und Termine bleiben unabhängig
-            nutzbar.
+            {emptyMessage} Kennzahlen, Stimmung, Chancen und Termine bleiben
+            unabhängig nutzbar.
           </EmptyState>
         )}
         {data && data.items.length > 0 && (

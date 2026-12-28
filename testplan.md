@@ -1,6 +1,6 @@
 # TAPEBELL · Abnahmematrix 1.0
 
-**Stand 0.9.3: 0 von 29 funktional geprüft.** Ausführung erst in Phase 9 im privaten Docker-Stack. Wiederholung nach Korrekturen in Phase 10. Bis dahin nur statische Prüfungen und Build. Die Phasennummer bezeichnet die Umsetzung.
+**Stand 0.9.4: 0 von 29 funktional geprüft.** Ausführung erst in Phase 9 im privaten Docker-Stack. Wiederholung nach Korrekturen in Phase 10. Bis dahin nur statische Prüfungen und Build. Die Phasennummer bezeichnet die Umsetzung.
 
 ### Integrationsfälle aus der Codeprüfung 0.9.0
 
@@ -24,37 +24,37 @@
 
 Referenzen und Datenrechte: [Marktdaten](docs/market.md). A = Alpaca, Y = yfinance, F = gesondert zu klärender Feed, P = private oder interne Daten, K = KI/MCP. PNG bezeichnet eine lokale Aufnahme mit simulierten Daten. „Entwurf“ bedeutet, dass keine eigene lokale Aufnahme vorliegt. Alle folgenden Abnahmekriterien sind offen.
 
-| ID | Phase | Referenz | Daten | Testfall und erwartetes Ergebnis |
-|---|---:|---|---|---|
-| D00 | 6 | Dashboard-Entwurf | A/Y/F/P | Ohne Depot starten, Watchlist wählen, Ereignis öffnen. Chart übernimmt Symbol und Zeit. Bei News-Ausfall bleiben Kennzahlen, Stimmung, Chancen und Termine nutzbar. |
-| D01 | 2 | D01-btc.png | A/P | Symbol und Intervall ändern, zeichnen, Vorlage und Screenshot speichern. Zweites Profil stellt Workspace und Zeichnungen wieder her. |
-| D02 | 2 | D02-grid.png | A/P | Vier Charts öffnen, zwei koppeln. Intervallwechsel betrifft nur die Gruppe. Layout nach Neustart identisch. |
-| D03 | 2 | D03-symbol.png | A/Y | Gleichnamige Ticker suchen. Handelsplatz, Währung und Quelle bleiben nach Auswahl eindeutig. |
-| D04 | 2 | D04-ind.png | A/P | Chartarten und Indikatoren je Referenzversion aufrufen, Parameter speichern, Ergebnis mit festen Kerzen vergleichen. Plugin-Lücken erfassen. |
-| D05 | 2 | D05-fib.png | P | Fibonacci zeichnen, sperren, im Objektbaum ausblenden und wiederherstellen. Anker bleiben nach Zoom und Reload korrekt. |
-| D06 | 3 | Entwurf | A/P | Schwelle bei geschlossenem Tab kreuzen. Companion meldet einmal, Browserregel pausiert. Webhook-Fehler, Ruhezeit und verweigerte Benachrichtigung prüfen. |
-| D07 | 3 | D07-replay.png | A/P | Replay pausieren, vorspulen und Order simulieren. Keine künftigen Bars, keine Änderung am normalen Paper-Konto. |
-| D08 | 6 | Entwurf | A/F | Sektor-Heatmap mit unvollständiger Abdeckung öffnen. Universum, Ausfälle, Session und Vergleichszeit sind ersichtlich. |
-| D09 | 6 | Entwurf | A/F/P | Watchlist und Vollmarkt mit derselben Pine-Regel filtern. Treffer mit vorbereiteten Sollwerten vergleichen, Regel erneut laden. |
-| D10 | 4 | Entwurf | P | Offene Order stornieren und neu laden. Positionen, Status und Journal stimmen überein. |
-| D11 | 4 | D11-aapl.png | A/P | Market, Limit, Stop und Bracket prüfen. Doppelklick erzeugt eine Order, veralteter Kurs keine Ausführung. |
-| D12 | 4 | D12-dom.png | F | Mehrere Preisstufen und Time & Sales gegen berechtigten Feed vergleichen. Fehlende Tiefe wird eindeutig ausgewiesen. |
-| D13 | 4 | Entwurf | P/F | Zwei Depots anlegen. CSV mit Dezimalkomma, Dublette und Fehler importieren, exportieren und zurücknehmen. Manuelle Buchungen bleiben erhalten. |
-| D14 | 4 | D14-eth.png | A/P | Teilfüllung, Gebühren, Slippage und Neustart simulieren. Stückzahl und Cash stimmen, keine doppelte Buchung. |
-| D15 | 5 | D15-ai.png | K/P | Chart erklären und Pine-Vorschlag erzeugen. Nur freigegebener Kontext wird übertragen. Bei Ausfall bleibt der Chart bedienbar. |
-| D16 | 5 | Entwurf | K/P | Vorschlag ablehnen, ändern und einzeln bestätigen. Alte Freigabe ist ungültig. Audit zeigt Entscheidung und genau eine Simulation. |
-| D17 | 5 | Entwurf | K/P | MCP-Client und -Server getrennt verbinden, Leserecht erteilen und entziehen. Schreibzugriff ohne Freigabe bleibt gesperrt. |
-| D18 | 3 | D18-studio.png | P | Eigenes Skript speichern, ändern und frühere Version wiederherstellen. Fehler zeigt Position, letzte gültige Vorschau bleibt erkennbar. |
-| D19 | 3 | D19-debug.png, nur Chart | P | Haltepunkt setzen, Variablen je Bar prüfen, Profil erstellen und Berechnung abbrechen. UI bleibt bedienbar. |
-| D20 | 2 | Entwurf | A/Y/F | Provider ohne Berechtigung wählen. Tarif, Status und fehlende Rechte sind sichtbar, Schlüssel bleiben serverseitig. |
-| D21 | 2 | Entwurf | A/Y | Feed unterbrechen und wiederverbinden. Lücken ergänzen, Duplikate verwerfen und Ersatzhistorie markieren. |
-| D22 | 1 | Entwurf | P | Zeitzone, Shortcuts und Startansicht ändern. Konflikte melden, Einstellungen synchronisieren und zurücksetzen. |
-| D23 | 1 | Entwurf | P/A | Erststart abbrechen, fortsetzen und Watchlist anlegen. Kein Depotzwang, keine Trading-Schlüssel. |
-| D24 | 4 | Entwurf | P/F | Mehrwährungsdepot mit Gebühren und Dividenden gegen Handrechnung prüfen. Konzentration, FX-Effekt und Stresstest nachvollziehen. |
-| D25 | 6 | Entwurf | F | Kalender über Zeitumstellung öffnen. Lokale Zeit, Revisionen und Laufzeiten der Zinskurve stimmen mit Quelle überein. |
-| D26 | 6 | Entwurf | Y/F | Zwei Quartale vergleichen. Berichtsperiode, Einheit, fehlender Wert und geschätzter Earnings-Termin bleiben unterscheidbar. |
-| D27 | 6 | Entwurf | F | Verfall wechseln, Strike und Szenario auswählen. Optionskette und Ergebnis gegen Referenz prüfen, verzögerte Quotes kennzeichnen. |
-| D28 | 3 | Entwurf | P/A | Strategie zweimal mit identischen Daten und Parametern rechnen. Handelsliste, Kennzahlen und Bericht stimmen überein. Parametervergleich und zeitliche Grenzen prüfen. |
+| ID  | Phase | Referenz                 | Daten   | Testfall und erwartetes Ergebnis                                                                                                                                       |
+| --- | ----: | ------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D00 |     6 | Dashboard-Entwurf        | A/Y/F/P | Ohne Depot starten, Watchlist wählen, Ereignis öffnen. Chart übernimmt Symbol und Zeit. Bei News-Ausfall bleiben Kennzahlen, Stimmung, Chancen und Termine nutzbar.    |
+| D01 |     2 | D01-btc.png              | A/P     | Symbol und Intervall ändern, zeichnen, Vorlage und Screenshot speichern. Zweites Profil stellt Workspace und Zeichnungen wieder her.                                   |
+| D02 |     2 | D02-grid.png             | A/P     | Vier Charts öffnen, zwei koppeln. Intervallwechsel betrifft nur die Gruppe. Layout nach Neustart identisch.                                                            |
+| D03 |     2 | D03-symbol.png           | A/Y     | Gleichnamige Ticker suchen. Handelsplatz, Währung und Quelle bleiben nach Auswahl eindeutig.                                                                           |
+| D04 |     2 | D04-ind.png              | A/P     | Chartarten und Indikatoren je Referenzversion aufrufen, Parameter speichern, Ergebnis mit festen Kerzen vergleichen. Plugin-Lücken erfassen.                           |
+| D05 |     2 | D05-fib.png              | P       | Fibonacci zeichnen, sperren, im Objektbaum ausblenden und wiederherstellen. Anker bleiben nach Zoom und Reload korrekt.                                                |
+| D06 |     3 | Entwurf                  | A/P     | Schwelle bei geschlossenem Tab kreuzen. Companion meldet einmal, Browserregel pausiert. Webhook-Fehler, Ruhezeit und verweigerte Benachrichtigung prüfen.              |
+| D07 |     3 | D07-replay.png           | A/P     | Replay pausieren, vorspulen und Order simulieren. Keine künftigen Bars, keine Änderung am normalen Paper-Konto.                                                        |
+| D08 |     6 | Entwurf                  | A/F     | Sektor-Heatmap mit unvollständiger Abdeckung öffnen. Universum, Ausfälle, Session und Vergleichszeit sind ersichtlich.                                                 |
+| D09 |     6 | Entwurf                  | A/F/P   | Watchlist und Vollmarkt mit derselben Pine-Regel filtern. Treffer mit vorbereiteten Sollwerten vergleichen, Regel erneut laden.                                        |
+| D10 |     4 | Entwurf                  | P       | Offene Order stornieren und neu laden. Positionen, Status und Journal stimmen überein.                                                                                 |
+| D11 |     4 | D11-aapl.png             | A/P     | Market, Limit, Stop und Bracket prüfen. Doppelklick erzeugt eine Order, veralteter Kurs keine Ausführung.                                                              |
+| D12 |     4 | D12-dom.png              | F       | Mehrere Preisstufen und Time & Sales gegen berechtigten Feed vergleichen. Fehlende Tiefe wird eindeutig ausgewiesen.                                                   |
+| D13 |     4 | Entwurf                  | P/F     | Zwei Depots anlegen. CSV mit Dezimalkomma, Dublette und Fehler importieren, exportieren und zurücknehmen. Manuelle Buchungen bleiben erhalten.                         |
+| D14 |     4 | D14-eth.png              | A/P     | Teilfüllung, Gebühren, Slippage und Neustart simulieren. Stückzahl und Cash stimmen, keine doppelte Buchung.                                                           |
+| D15 |     5 | D15-ai.png               | K/P     | Chart erklären und Pine-Vorschlag erzeugen. Nur freigegebener Kontext wird übertragen. Bei Ausfall bleibt der Chart bedienbar.                                         |
+| D16 |     5 | Entwurf                  | K/P     | Vorschlag ablehnen, ändern und einzeln bestätigen. Alte Freigabe ist ungültig. Audit zeigt Entscheidung und genau eine Simulation.                                     |
+| D17 |     5 | Entwurf                  | K/P     | MCP-Client und -Server getrennt verbinden, Leserecht erteilen und entziehen. Schreibzugriff ohne Freigabe bleibt gesperrt.                                             |
+| D18 |     3 | D18-studio.png           | P       | Eigenes Skript speichern, ändern und frühere Version wiederherstellen. Fehler zeigt Position, letzte gültige Vorschau bleibt erkennbar.                                |
+| D19 |     3 | D19-debug.png, nur Chart | P       | Haltepunkt setzen, Variablen je Bar prüfen, Profil erstellen und Berechnung abbrechen. UI bleibt bedienbar.                                                            |
+| D20 |     2 | Entwurf                  | A/Y/F   | Provider ohne Berechtigung wählen. Tarif, Status und fehlende Rechte sind sichtbar, Schlüssel bleiben serverseitig.                                                    |
+| D21 |     2 | Entwurf                  | A/Y     | Feed unterbrechen und wiederverbinden. Lücken ergänzen, Duplikate verwerfen und Ersatzhistorie markieren.                                                              |
+| D22 |     1 | Entwurf                  | P       | Zeitzone, Shortcuts und Startansicht ändern. Konflikte melden, Einstellungen synchronisieren und zurücksetzen.                                                         |
+| D23 |     1 | Entwurf                  | P/A     | Erststart abbrechen, fortsetzen und Watchlist anlegen. Kein Depotzwang, keine Trading-Schlüssel.                                                                       |
+| D24 |     4 | Entwurf                  | P/F     | Mehrwährungsdepot mit Gebühren und Dividenden gegen Handrechnung prüfen. Konzentration, FX-Effekt und Stresstest nachvollziehen.                                       |
+| D25 |     6 | Entwurf                  | F       | Kalender über Zeitumstellung öffnen. Lokale Zeit, Revisionen und Laufzeiten der Zinskurve stimmen mit Quelle überein.                                                  |
+| D26 |     6 | Entwurf                  | Y/F     | Zwei Quartale vergleichen. Berichtsperiode, Einheit, fehlender Wert und geschätzter Earnings-Termin bleiben unterscheidbar.                                            |
+| D27 |     6 | Entwurf                  | F       | Verfall wechseln, Strike und Szenario auswählen. Optionskette und Ergebnis gegen Referenz prüfen, verzögerte Quotes kennzeichnen.                                      |
+| D28 |     3 | Entwurf                  | P/A     | Strategie zweimal mit identischen Daten und Parametern rechnen. Handelsliste, Kennzahlen und Bericht stimmen überein. Parametervergleich und zeitliche Grenzen prüfen. |
 
 ## Reihenfolge ab Phase 9
 

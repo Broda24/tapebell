@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any, Callable
 
@@ -24,7 +26,7 @@ settings = load_settings()
 
 app = FastAPI(
     title="TAPEBELL Market Companion",
-    version="0.9.3",
+    version="0.9.4",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -51,10 +53,19 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
         raise yfdata.HttpFailure(401, "unauthorized")
 
 
+# A Dashboard request fans out into several quote/bar/research calls at once.
+# asyncio.to_thread uses the small default executor (CPU+4, often 5-6 workers),
+# so requests queue up and hit the Node.js timeouts even though each single GET
+# works. A slightly larger bounded executor keeps those calls independent.
+_EXECUTOR = ThreadPoolExecutor(max_workers=16, thread_name_prefix="yf-companion")
+_logger = logging.getLogger("uvicorn.error")
+
+
 async def run_blocking(func: Callable[..., Any], *args: Any) -> Any:
+    loop = asyncio.get_running_loop()
     try:
         return await asyncio.wait_for(
-            asyncio.to_thread(partial(func, *args)),
+            loop.run_in_executor(_EXECUTOR, partial(func, *args)),
             timeout=settings.request_timeout,
         )
     except asyncio.TimeoutError as exc:
@@ -67,7 +78,7 @@ SymbolQuery = Query(
     ...,
     min_length=1,
     max_length=31,
-    pattern=r"^[A-Za-z0-9][A-Za-z0-9.:^/\-]{0,30}$",
+    pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9.:^/\-]{0,30}|\^[A-Za-z0-9][A-Za-z0-9.:^/\-]{0,29})$",
 )
 IntervalQuery = Query(default="D", pattern=r"^(?:[1-9][0-9]{0,3}|D|W|M|1D|1W|1M)$")
 
@@ -140,6 +151,7 @@ async def handle_failure(_request: Request, exc: yfdata.HttpFailure) -> JSONResp
 
 
 @app.exception_handler(Exception)
-async def handle_unexpected(_request: Request, _exc: Exception) -> JSONResponse:
-    # Never return upstream details or tokens to the caller.
+async def handle_unexpected(_request: Request, exc: Exception) -> JSONResponse:
+    # Never return upstream details or tokens to the caller; log only the type.
+    _logger.warning("companion request failed: %s", type(exc).__name__)
     return JSONResponse({"error": "upstream"}, status_code=502)

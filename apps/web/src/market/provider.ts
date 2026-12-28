@@ -140,6 +140,11 @@ export class TapebellProvider implements DataProvider {
       description: ticker,
       type: "stock",
     }));
+    // Vela bootstraps empty chart cells with the empty ticker. Advertise it as
+    // a resolvable placeholder so an intentionally empty workspace does not
+    // surface the upstream "No registered provider serves" toast. Bars for
+    // the placeholder stay empty and never hit the API.
+    this.symbols.push({ ticker: "", description: "", type: "stock" });
   }
 
   info(): ProviderInfo {
@@ -158,6 +163,7 @@ export class TapebellProvider implements DataProvider {
 
   async getSymbolInfo(ticker: string): Promise<SymbolInfo | undefined> {
     const symbol = bareSymbol(ticker);
+    if (!symbol) return undefined;
     const cached = this.metaCache.get(symbol);
     const now = Date.now();
     if (cached && now - cached.at < 5 * 60_000) return cached.info;
@@ -285,6 +291,7 @@ export class TapebellProvider implements DataProvider {
     range: BarRange,
   ): Promise<OHLCV[]> {
     const symbol = bareSymbol(ticker);
+    if (!symbol) return [];
     const interval = toApiInterval(timeframe);
     if (!interval) {
       throw new DataUnavailableError({
@@ -309,6 +316,7 @@ export class TapebellProvider implements DataProvider {
     opts?: { session?: string },
   ): () => void {
     const symbol = bareSymbol(ticker);
+    if (!symbol) return () => undefined;
     const interval = toApiInterval(timeframe);
     if (!interval) return () => undefined;
     const key = `${symbol}|${interval}|${opts?.session ?? ""}`;

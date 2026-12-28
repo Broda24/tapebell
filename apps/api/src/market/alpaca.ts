@@ -1,6 +1,7 @@
 import type { Context } from "../context";
 import { envValue, fetchJson } from "./http";
 import { aggregateBars, normalizeBars, rangeBars } from "./bars";
+import { resolveAlpacaCredentials } from "./secrets";
 import type { Bar } from "./types";
 import type { ParsedInterval } from "./validate";
 
@@ -30,10 +31,15 @@ export type AlpacaResult<T> =
   | { ok: true; data: T }
   | { ok: false; reason: AlpacaFailureReason; status: number };
 
-export function alpacaConfig(ctx: Context): AlpacaConfig | null {
-  const key = envValue(ctx, "ALPACA_API_KEY");
-  const secret = envValue(ctx, "ALPACA_API_SECRET");
-  if (!key || !secret) return null;
+/**
+ * Builds the fixed Alpaca market-data config from resolved credentials.
+ * Stored D20 credentials take precedence; ENV remains the fallback.
+ */
+export function buildAlpacaConfig(
+  ctx: Context,
+  credentials: { key: string; secret: string } | null,
+): AlpacaConfig | null {
+  if (!credentials) return null;
   const raw = envValue(ctx, "ALPACA_DATA_URL") ?? `https://${ALPACA_DATA_HOST}`;
   let url: URL;
   try {
@@ -42,7 +48,12 @@ export function alpacaConfig(ctx: Context): AlpacaConfig | null {
     return null;
   }
   if (url.href !== `https://${ALPACA_DATA_HOST}/`) return null;
-  return { key, secret, base: url.origin };
+  return { key: credentials.key, secret: credentials.secret, base: url.origin };
+}
+
+export async function alpacaConfig(ctx: Context): Promise<AlpacaConfig | null> {
+  const resolved = await resolveAlpacaCredentials(ctx);
+  return buildAlpacaConfig(ctx, resolved.credentials);
 }
 
 export function alpacaDelayed(ctx: Context, feed: "iex" | "sip"): boolean {

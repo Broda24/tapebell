@@ -880,6 +880,170 @@
   flex-wrap: wrap;
 }
 
+.market-credential-form {
+  gap: 10px;
+}
+
+.market-credential-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.market-credential-grid .market-field input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  font: 12px var(--mono);
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+
+.market-credential-grid .market-field input:disabled {
+  opacity: 0.55;
+}
+
+.market-credential-actions {
+  align-items: center;
+  gap: 8px;
+}
+
+.market-danger-row {
+  gap: 8px;
+}
+
+.market-credential-notice {
+  align-items: flex-start;
+}
+
+.market-credential-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.market-credential-notice > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.market-secure-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.market-secure-hint svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: #65dabc;
+}
+
+.market-config-paths {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.market-config-path {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.market-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.market-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px 10px;
+  background: var(--bg);
+}
+
+.market-config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.market-config-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.market-config-env {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.market-env-chip {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 7px;
+  background: var(--field);
+  font-size: 11px;
+}
+
+.market-env-chip code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.market-env-chip small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.market-env-chip-on {
+  border-color: #2c5a4f;
+}
+
+.market-env-chip-on small {
+  color: #65dabc;
+}
+
+@media (max-width: 1200px) {
+  .market-config-paths {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .market-credential-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1200px) {
   .market-two-column {
     grid-template-columns: 1fr;
@@ -1207,6 +1371,12 @@
   top: 0;
   background: var(--chrome);
   z-index: 1;
+}
+
+/* Der leere Platzhalter-Ticker hält leere Vela-Zellen ohne Fehlertoast
+   auflösbar, ist aber kein auswählbares Instrument im Symboldialog. */
+.market-vela .vela-sp-row:has(.vela-sp-ticker:empty) {
+  display: none;
 }
 
 @media (max-width: 900px) {

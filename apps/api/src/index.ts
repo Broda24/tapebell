@@ -1,6 +1,7 @@
 import { snapshot, defaults, type ApiError } from "@tapebell/contracts";
 import type { Context } from "./context";
 import { handle as market } from "./market";
+import { alpacaEnvForRequest } from "./market/secrets";
 import { handle as pine } from "./pine";
 import { requireCompanion } from "./pine/http";
 import { handle as finance } from "./finance";
@@ -74,13 +75,20 @@ export async function handle(
           request.method !== "HEAD"))
     )
       return fail("forbidden", 403);
-    const ctx: Context = {
+    const baseCtx: Context = {
       owner,
       url,
       request,
       db,
       env,
     };
+    // Stored D20 Alpaca credentials (and the saved D20 feed) are overlaid in
+    // memory for modules that read ALPACA_* from Context.env. Service calls
+    // never receive this overlay; nothing is serialized or logged.
+    const ctx: Context =
+      !service && (moduleName === "finance" || moduleName === "insights")
+        ? { ...baseCtx, env: await alpacaEnvForRequest(baseCtx) }
+        : baseCtx;
     if (service && !companion) {
       const denied = await requireCompanion(ctx);
       if (denied) return denied;
