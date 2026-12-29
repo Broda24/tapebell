@@ -687,7 +687,8 @@ export function WorkspaceActions({
           ? formatTime(savedAt, p.zone, p.locale)
           : "noch nicht gespeichert"}{" "}
         · Server: {revision > 0 ? `Stand ${revision}` : "nicht gesichert"}
-        {dirty ? " · lokal geändert" : ""}
+        {dirty ? " · Serverabgleich ausstehend" : ""}
+        {controller.localStatus === "error" && " · lokale Sicherung fehlgeschlagen"}
       </span>
       <div className="market-row">
         {templates && (

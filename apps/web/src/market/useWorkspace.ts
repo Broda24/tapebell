@@ -80,12 +80,13 @@ export interface WorkspaceController {
   ready: boolean;
   initError: string | null;
   savedAt: number | null;
+  localStatus: "idle" | "changed" | "saving" | "saved" | "error";
   revision: number;
   dirty: boolean;
   syncing: boolean;
   notice: string | null;
   conflict: WorkspaceConflict | null;
-  saveNow: () => Promise<void>;
+  saveNow: () => Promise<boolean>;
   saveServer: () => Promise<void>;
   loadServer: () => Promise<void>;
   dismissNotice: () => void;
@@ -115,7 +116,7 @@ export function useWorkspace(
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<VelaWorkspace | null>(null);
   const syncRef = useRef<{
-    flush: () => Promise<void>;
+    flush: () => Promise<boolean>;
     baseline: () => void;
   } | null>(null);
   const providerRef = useRef<TapebellProvider | null>(null);
@@ -124,7 +125,6 @@ export function useWorkspace(
   const store = storeRef.current;
 
   const revisionRef = useRef(0);
-  const savedAtRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const syncingRef = useRef(false);
   const noticeTimer = useRef<number | undefined>(undefined);
@@ -133,6 +133,7 @@ export function useWorkspace(
   const [ready, setReady] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [localStatus, setLocalStatus] = useState<WorkspaceController["localStatus"]>("idle");
   const [revision, setRevision] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -167,7 +168,8 @@ export function useWorkspace(
     let cancelled = false;
     let timer: number | undefined;
     let lastSavedJson = "";
-    let pendingState: unknown = null;
+    let writeId = 0;
+    let pending = false;
     const opts = optionsRef.current;
 
     const seed = opts.seedSymbol ?? opts.symbol;
@@ -285,36 +287,44 @@ export function useWorkspace(
 
     wsRef.current = workspace;
     setWs(workspace);
+    setLocalStatus("idle");
+    setSavedAt(null);
     revisionRef.current = 0;
     dirtyRef.current = false;
 
-    const persistLocal = async (force = false): Promise<void> => {
-      if (!wsRef.current) return;
-      const state = pendingState ?? workspace.getState();
-      pendingState = null;
-      const json = JSON.stringify(state);
-      if (!force && json === lastSavedJson) return;
-      const at = Date.now();
-      const rev = revisionRef.current;
-      const isDirty = dirtyRef.current;
+    const persistLocal = async (): Promise<boolean> => {
+      if (cancelled || wsRef.current !== workspace) return false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      const currentWrite = ++writeId;
+      pending = true;
+      setLocalStatus("saving");
       try {
+        const state = workspace.getState();
+        const json = JSON.stringify(state);
+        const at = Date.now();
         await saveLocalWorkspace({
           id: opts.id,
           state,
-          revision: rev,
+          revision: revisionRef.current,
           savedAt: at,
-          dirty: isDirty,
+          dirty: dirtyRef.current,
         });
+        if (cancelled) return false;
         lastSavedJson = json;
-        if (cancelled) return;
-        savedAtRef.current = at;
         setSavedAt(at);
+        if (currentWrite !== writeId || timer !== undefined) return false;
+        pending = false;
+        setLocalStatus("saved");
+        return true;
       } catch {
-        if (!cancelled) {
+        if (!cancelled && currentWrite === writeId) {
+          setLocalStatus("error");
           showNotice(
             "Lokales Speichern fehlgeschlagen. Browser-Speicher prüfen.",
           );
         }
+        return false;
       }
     };
 
@@ -323,7 +333,7 @@ export function useWorkspace(
         window.clearTimeout(timer);
         timer = undefined;
       }
-      pendingState = null;
+      pending = false;
       try {
         lastSavedJson = JSON.stringify(workspace.getState());
       } catch {
@@ -339,8 +349,9 @@ export function useWorkspace(
         return;
       }
       const json = JSON.stringify(state);
-      if (json === lastSavedJson) return;
-      pendingState = state;
+      if (!pending && json === lastSavedJson) return;
+      pending = true;
+      setLocalStatus((previous) => previous === "error" ? previous : "changed");
       dirtyRef.current = true;
       setDirty(true);
       if (timer) window.clearTimeout(timer);
@@ -357,7 +368,7 @@ export function useWorkspace(
         window.clearTimeout(timer);
         timer = undefined;
       }
-      if (dirtyRef.current) void persistLocal();
+      if (pending) void persistLocal();
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();
@@ -365,7 +376,7 @@ export function useWorkspace(
     window.addEventListener("beforeunload", flush);
     document.addEventListener("visibilitychange", onVisibility);
     syncRef.current = {
-      flush: () => persistLocal(true),
+      flush: persistLocal,
       baseline,
     };
 
@@ -378,8 +389,8 @@ export function useWorkspace(
           baseline();
           revisionRef.current = local.revision;
           setRevision(local.revision);
-          savedAtRef.current = local.savedAt;
           setSavedAt(local.savedAt);
+          setLocalStatus("saved");
           dirtyRef.current = local.dirty;
           setDirty(local.dirty);
         }
@@ -399,7 +410,7 @@ export function useWorkspace(
       offState();
       window.removeEventListener("beforeunload", flush);
       document.removeEventListener("visibilitychange", onVisibility);
-      if (dirtyRef.current && wsRef.current) {
+      if (pending && wsRef.current) {
         try {
           const state = workspace.getState();
           void saveLocalWorkspace({
@@ -407,7 +418,7 @@ export function useWorkspace(
             state,
             revision: revisionRef.current,
             savedAt: Date.now(),
-            dirty: true,
+            dirty: dirtyRef.current,
           }).catch(() => undefined);
         } catch {
           // Chart already torn down; the last debounced save remains.
@@ -543,7 +554,7 @@ export function useWorkspace(
   }, [ws, ready, targetBars, options.layout]);
 
   const saveNow = useCallback(async () => {
-    await syncRef.current?.flush();
+    return (await syncRef.current?.flush()) ?? false;
   }, []);
 
   const saveServer = useCallback(async () => {
@@ -564,23 +575,11 @@ export function useWorkspace(
       });
       revisionRef.current = record.revision;
       setRevision(record.revision);
-      dirtyRef.current = false;
-      setDirty(false);
+      const changed = JSON.stringify(workspace.getState()) !== JSON.stringify(state);
+      dirtyRef.current = changed;
+      setDirty(changed);
       setConflict(null);
-      syncRef.current?.baseline();
-      const at = Date.now();
-      savedAtRef.current = at;
-      setSavedAt(at);
-      await saveLocalWorkspace({
-        id,
-        state,
-        revision: record.revision,
-        savedAt: at,
-        dirty: false,
-      }).catch(() => undefined);
-      showNotice(
-        `Arbeitsbereich auf dem Server gesichert.`,
-      );
+      if (await syncRef.current?.flush()) showNotice("Arbeitsbereich auf dem Server gesichert.");
     } catch (error) {
       if (error instanceof MarketError && error.status === 409) {
         const current = error.body?.current as
@@ -626,17 +625,7 @@ export function useWorkspace(
       dirtyRef.current = false;
       setDirty(false);
       setConflict(null);
-      const at = Date.now();
-      savedAtRef.current = at;
-      setSavedAt(at);
-      await saveLocalWorkspace({
-        id,
-        state: workspace.getState(),
-        revision: record.revision,
-        savedAt: at,
-        dirty: false,
-      }).catch(() => undefined);
-      showNotice(`Serverstand geladen.`);
+      if (await syncRef.current?.flush()) showNotice("Serverstand geladen.");
     } catch (error) {
       if (error instanceof MarketError && error.status === 404) {
         showNotice("Noch kein Workspace auf dem Server gespeichert.");
@@ -716,6 +705,7 @@ export function useWorkspace(
     ready,
     initError,
     savedAt,
+    localStatus,
     revision,
     dirty,
     syncing,

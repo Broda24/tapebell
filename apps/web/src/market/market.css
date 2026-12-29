@@ -1715,8 +1715,17 @@
 }
 
 .market-status-local {
-  color: #65dabc;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
+}
+.market-status-local[data-status="saved"] {
+  color: #65dabc;
+}
+.market-status-local:is([data-status="error"], [data-status="changed"]) {
+  color: #f0c36b;
 }
 
 .market-status-workspace {

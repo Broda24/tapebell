@@ -134,6 +134,8 @@ export function ChartsPage({
     dismissNotice,
     showNotice,
     saveNow,
+    localStatus,
+    savedAt,
   } = controller;
   const [selected, setSelected] = useState(seedSymbol);
   const [confirmed, setConfirmed] = useState("");
@@ -421,8 +423,18 @@ export function ChartsPage({
     setStudioOpen(true);
   };
   const handleLocalSave = () => {
-    void saveNow().then(() => showNotice("Arbeitsbereich lokal gespeichert."));
+    void saveNow().then((saved) => {
+      if (saved) showNotice("Arbeitsbereich lokal gespeichert.");
+    });
   };
+  const localLabel = {
+    idle: "Lokal ungesichert",
+    saving: "Speichert lokal …",
+    changed: "Ungespeichert",
+    error: "Speicherfehler",
+    saved: "Lokal gespeichert",
+  }[localStatus];
+  const lastSave = savedAt ? formatTime(savedAt, p.zone, p.locale) : "noch nie";
 
   useEffect(() => {
     if (ready && confirmed && selected === confirmed) onActiveSymbol?.(confirmed);
@@ -719,7 +731,7 @@ export function ChartsPage({
         {
           label: "Speichern",
           icon: <Save />,
-          disabled: !ready,
+          disabled: !ready || localStatus === "saving",
           onClick: handleLocalSave,
         },
         {
@@ -902,6 +914,12 @@ export function ChartsPage({
               </Tool>
             </div>
           )}
+          {localStatus === "error" && (
+            <div className="market-banner market-banner-warn" role="alert">
+              Lokal nicht gespeichert. Letzte Sicherung: {lastSave}.
+              <Button onClick={handleLocalSave}>Erneut speichern</Button>
+            </div>
+          )}
           <TradingPanel p={p} onOpenSymbol={openSymbol} go={go} />
         </div>
 
@@ -909,7 +927,13 @@ export function ChartsPage({
           <div className="market-side-status" title={status.title}>
             <div className="market-status-row">
               <span className="market-status-heading">Arbeitsbereich</span>
-              <span className="market-status-local">Lokal gespeichert</span>
+              <span
+                className="market-status-local"
+                data-status={localStatus}
+                title={`Letzte lokale Sicherung: ${lastSave}`}
+              >
+                {localLabel}
+              </span>
               <span className="market-status-workspace">
                 {p.market} · Desk 01
               </span>
