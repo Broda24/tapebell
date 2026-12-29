@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, Building2, Search } from "lucide-react";
+import { Building2, Search } from "lucide-react";
 import { Button } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { EChart, CHART_COLORS } from "./charts";
@@ -10,6 +10,8 @@ import {
   fmtCompact,
   fmtDate,
   fmtDateOnly,
+  fmtFinancialCompact,
+  fmtFinancialExact,
   fmtNumber,
   type LocaleProfile,
 } from "./format";
@@ -45,7 +47,7 @@ const LINES: {
   { line: "operatingIncome", label: "Operatives Ergebnis", group: "Ergebnis" },
   { line: "netIncome", label: "Nettogewinn", group: "Ergebnis" },
   { line: "epsDiluted", label: "Verwässertes EPS", group: "Je Aktie" },
-  { line: "dividendsPerShare", label: "Dividende je Aktie", group: "Je Aktie" },
+  { line: "dividendsPerShare", label: "Dividende", group: "Je Aktie" },
   { line: "totalAssets", label: "Bilanzsumme", group: "Bilanz" },
   { line: "totalLiabilities", label: "Verbindlichkeiten", group: "Bilanz" },
   { line: "totalEquity", label: "Eigenkapital", group: "Bilanz" },
@@ -66,20 +68,38 @@ function periodKey(period: FinancialPeriod): string {
   return `${period.periodType}:${period.periodEnd}`;
 }
 
+function periodLabel(period: FinancialPeriod, locale: string): string {
+  const raw = period.fiscalPeriod?.trim();
+  if (!raw) {
+    return period.periodType === "quarter" ? "Quartal" : "Geschäftsjahr";
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return fmtDateOnly(raw, locale);
+  return raw;
+}
+
+function chartPeriodLabel(period: FinancialPeriod, locale: string): string {
+  return period.fiscalPeriod?.trim()
+    ? periodLabel(period, locale)
+    : fmtDateOnly(period.periodEnd, locale);
+}
+
+function computedPeriodLabel(period: FinancialPeriod, locale: string): string {
+  return period.fiscalPeriod?.trim()
+    ? periodTitle(period, locale)
+    : fmtDateOnly(period.periodEnd, locale);
+}
+
 function periodTitle(period: FinancialPeriod, locale: string): string {
-  const type = period.periodType === "quarter" ? "Quartal" : "Geschäftsjahr";
   const date = fmtDateOnly(period.periodEnd, locale);
-  const label = period.fiscalPeriod ?? type;
+  const label = periodLabel(period, locale);
   return label === date ? label : `${label} · ${date}`;
 }
 
 function periodOptionLabel(period: FinancialPeriod, locale: string): string {
   const unit = periodUnit(period);
   const date = fmtDateOnly(period.periodEnd, locale);
-  const head =
-    period.fiscalPeriod && period.fiscalPeriod !== date
-      ? `${period.fiscalPeriod} · ${date}`
-      : date;
+  const label = periodLabel(period, locale);
+  const head = label !== date ? `${label} · ${date}` : date;
   return `${head} · ${unit}`;
 }
 
@@ -112,10 +132,12 @@ function StatementValue({
   value,
   locale,
   unit,
+  perShare,
 }: {
   value: number | null;
   locale: string;
   unit: string;
+  perShare: boolean;
 }) {
   if (value === null) {
     return (
@@ -127,10 +149,25 @@ function StatementValue({
       </span>
     );
   }
-  const digits = Math.abs(value) < 100 ? 4 : 2;
+  if (perShare) {
+    const digits = Math.abs(value) < 100 ? 4 : 2;
+    return (
+      <>
+        <span title={`Exakter Wert: ${fmtFinancialExact(value, locale, unit)}`}>
+          {fmtNumber(value, locale, digits)}
+        </span>
+        <small className="insights-cell-sub">{unit}</small>
+      </>
+    );
+  }
+  const plainDigits = Math.abs(value) < 100 ? 4 : 2;
   return (
     <>
-      {fmtNumber(value, locale, digits)}
+      <span
+        title={`Exakter Wert: ${fmtFinancialExact(value, locale, unit)}`}
+      >
+        {fmtFinancialCompact(value, locale, undefined, plainDigits)}
+      </span>
       <small className="insights-cell-sub">{unit}</small>
     </>
   );
@@ -141,17 +178,24 @@ function DeltaCell({
   right,
   ok,
   locale,
+  unit,
 }: {
   left: number | null;
   right: number | null;
   ok: boolean;
   locale: string;
+  unit: string;
 }) {
   if (!ok) return <Dash label="Währung oder Einheit nicht vergleichbar" />;
   if (left === null || right === null)
     return <Dash label="Wert für Vergleich fehlt" />;
   const abs = left - right;
   const pct = right !== 0 ? (abs / Math.abs(right)) * 100 : null;
+  const absValue = Math.abs(abs);
+  const display =
+    absValue >= 1_000_000
+      ? fmtFinancialCompact(abs, locale)
+      : fmtNumber(abs, locale, 2);
   return (
     <span
       className={
@@ -161,9 +205,10 @@ function DeltaCell({
             ? "insights-tone-down"
             : "insights-tone-flat"
       }
+      title={`Exakter Wert: ${abs > 0 ? "+" : ""}${fmtFinancialExact(abs, locale, unit)}`}
     >
       {abs > 0 ? "+" : ""}
-      {fmtNumber(abs, locale, 2)}
+      {display}
       <small className="insights-cell-sub">
         {pct === null
           ? "Prozent nicht definiert (Basis 0)"
@@ -246,26 +291,50 @@ function ComputedRatios({
   );
 }
 
+function RevenueValue({
+  value,
+  currency,
+  locale,
+}: {
+  value: number | null;
+  currency: string | null;
+  locale: string;
+}) {
+  if (value === null) return <Dash />;
+  const unit = currency ?? undefined;
+  return (
+    <span title={`Exakter Wert: ${fmtFinancialExact(value, locale, unit)}`}>
+      {fmtFinancialCompact(value, locale, unit)}
+    </span>
+  );
+}
+
 function EarningsRow({
   event,
   profile,
+  currency,
+  showSessionColumn,
+  showPeriodColumn,
 }: {
   event: EarningsEvent;
   profile: LocaleProfile;
+  currency: string | null;
+  showSessionColumn: boolean;
+  showPeriodColumn: boolean;
 }) {
+  const hasTime = event.time !== null;
+  const when = hasTime
+    ? fmtDate(event.time, profile)
+    : event.date
+      ? fmtDateOnly(event.date, profile.locale)
+      : "Datum unbekannt";
   return (
     <tr>
       <td>
-        {event.time !== null
-          ? fmtDate(event.time, profile)
-          : event.date
-            ? `${fmtDateOnly(event.date, profile.locale)} · ohne Uhrzeit`
-            : "Datum unbekannt"}
-        <small className="insights-cell-sub">
-          {event.time !== null
-            ? `lokale Zeit ${profile.zone}`
-            : "geschätzter oder unbekannter Termin"}
-        </small>
+        {when}
+        {!hasTime && event.date && (
+          <small className="insights-cell-sub">ohne Uhrzeit</small>
+        )}
       </td>
       <td>
         <Badge
@@ -280,8 +349,16 @@ function EarningsRow({
           {EARNINGS_STATUS_LABELS[event.status] ?? event.status}
         </Badge>
       </td>
-      <td>{EARNINGS_SESSION_LABELS[event.session] ?? event.session}</td>
-      <td>{event.fiscalPeriod ?? "—"}</td>
+      {showSessionColumn && (
+        <td>
+          {event.session === "unknown" ? (
+            <Dash label="Zeitlage unbekannt" />
+          ) : (
+            (EARNINGS_SESSION_LABELS[event.session] ?? event.session)
+          )}
+        </td>
+      )}
+      {showPeriodColumn && <td>{event.fiscalPeriod ?? <Dash />}</td>}
       <td>
         {event.epsEstimate === null ? (
           <Dash />
@@ -297,26 +374,18 @@ function EarningsRow({
         )}
       </td>
       <td>
-        {event.revenueEstimate === null ? (
-          <Dash />
-        ) : (
-          fmtNumber(event.revenueEstimate, profile.locale, 0)
-        )}
+        <RevenueValue
+          value={event.revenueEstimate}
+          currency={currency}
+          locale={profile.locale}
+        />
       </td>
       <td>
-        {event.revenueActual === null ? (
-          <Dash />
-        ) : (
-          fmtNumber(event.revenueActual, profile.locale, 0)
-        )}
-      </td>
-      <td>
-        {event.source}
-        <small className="insights-cell-sub">
-          {event.updatedAt
-            ? `Stand ${fmtDate(event.updatedAt, profile)}`
-            : "Stand unbekannt"}
-        </small>
+        <RevenueValue
+          value={event.revenueActual}
+          currency={currency}
+          locale={profile.locale}
+        />
       </td>
     </tr>
   );
@@ -428,8 +497,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
   const revenueOption = useMemo(() => {
     if (!chartPeriods.length) return null;
     const labels = chartPeriods.map((period) =>
-      period.fiscalPeriod ??
-      fmtDateOnly(period.periodEnd, profile.locale),
+      chartPeriodLabel(period, profile.locale),
     );
     const hasValue = chartPeriods.some(
       (period) =>
@@ -519,8 +587,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
     if (series.every((item) => item.values.every((value) => value === null)))
       return null;
     const labels = chartPeriods.map((period) =>
-      period.fiscalPeriod ??
-      fmtDateOnly(period.periodEnd, profile.locale),
+      chartPeriodLabel(period, profile.locale),
     );
     return {
       backgroundColor: "transparent",
@@ -571,6 +638,28 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
   const leftRevenue = leftPeriod?.values.revenue ?? null;
   const leftNetIncome = leftPeriod?.values.netIncome ?? null;
   const leftEps = leftPeriod?.values.epsDiluted ?? null;
+  const earnings = data?.earnings ?? [];
+  const showSessionColumn = earnings.some(
+    (event) => event.session !== "unknown",
+  );
+  const showPeriodColumn = earnings.some((event) =>
+    Boolean(event.fiscalPeriod),
+  );
+  const unknownSessionCount = earnings.filter(
+    (event) => event.session === "unknown",
+  ).length;
+  const earningsSources = [
+    ...new Set(earnings.map((event) => event.source).filter(Boolean)),
+  ];
+  const latestEarningsUpdate = earnings.reduce<number | null>(
+    (latest, event) =>
+      event.updatedAt !== null &&
+      (latest === null || event.updatedAt > latest)
+        ? event.updatedAt
+        : latest,
+    null,
+  );
+  const earningsCurrency = data?.currency ?? null;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -596,7 +685,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
         </div>
         <div className="insights-page-actions">
           <Button type="button" onClick={() => go("D25")}>
-            Kalender <ArrowUpRight aria-hidden="true" />
+            Kalender öffnen
           </Button>
         </div>
       </header>
@@ -683,10 +772,18 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                   {leftRevenue === null ? (
                     <Dash />
                   ) : (
-                    fmtCompact(leftRevenue, profile.locale)
+                    <span
+                      title={`Exakter Wert: ${fmtFinancialExact(leftRevenue, profile.locale, periodUnit(leftPeriod))}`}
+                    >
+                      {fmtFinancialCompact(leftRevenue, profile.locale)}
+                    </span>
                   )}
                 </strong>
-                <small>{leftPeriod ? periodTitle(leftPeriod, profile.locale) : "—"}</small>
+                <small>
+                  {leftPeriod
+                    ? `${periodTitle(leftPeriod, profile.locale)} · ${periodUnit(leftPeriod)}`
+                    : "—"}
+                </small>
               </div>
               <div>
                 <span>Nettogewinn</span>
@@ -694,7 +791,11 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                   {leftNetIncome === null ? (
                     <Dash />
                   ) : (
-                    fmtCompact(leftNetIncome, profile.locale)
+                    <span
+                      title={`Exakter Wert: ${fmtFinancialExact(leftNetIncome, profile.locale, periodUnit(leftPeriod))}`}
+                    >
+                      {fmtFinancialCompact(leftNetIncome, profile.locale)}
+                    </span>
                   )}
                 </strong>
                 <small>{periodUnit(leftPeriod)}</small>
@@ -945,7 +1046,6 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                     {def.label}
                                     <small className="insights-cell-sub">
                                       {def.group}
-                                      {perShare ? " · je Aktie" : ""}
                                     </small>
                                   </td>
                                   <td>
@@ -953,6 +1053,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                       <StatementValue
                                         value={leftValue}
                                         locale={profile.locale}
+                                        perShare={perShare}
                                         unit={
                                           perShare
                                             ? "je Aktie"
@@ -968,6 +1069,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                       <StatementValue
                                         value={rightValue}
                                         locale={profile.locale}
+                                        perShare={perShare}
                                         unit={
                                           perShare
                                             ? "je Aktie"
@@ -984,6 +1086,11 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                       right={rightValue}
                                       ok={canCompare}
                                       locale={profile.locale}
+                                      unit={
+                                        perShare
+                                          ? "je Aktie"
+                                          : periodUnit(leftPeriod)
+                                      }
                                     />
                                   </td>
                                 </tr>
@@ -996,7 +1103,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                         <div className="insights-computed">
                           <h3>
                             Berechnete Margen ·{" "}
-                            {leftPeriod.fiscalPeriod ?? leftPeriod.periodEnd}
+                            {computedPeriodLabel(leftPeriod, profile.locale)}
                           </h3>
                           <ComputedRatios
                             period={leftPeriod}
@@ -1020,51 +1127,69 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
               >
                 <PanelHeader
                   title="Earnings-Termine"
-                  subtitle={`${active} · Datum, Zeitlage und Status getrennt · lokale Zeit ${p.zone}`}
-                  actions={
-                    <Button
-                      type="button"
-                      className="insights-small-btn"
-                      onClick={() => go("D25")}
-                    >
-                      Kalender <ArrowUpRight aria-hidden="true" />
-                    </Button>
-                  }
+                  subtitle={`${active} · Termine, Schätzungen und Status · lokale Zeit ${p.zone}`}
                 />
                 <div className="insights-card-body">
-                  {data.earnings.length === 0 ? (
+                  {earnings.length === 0 ? (
                     <EmptyState title="Keine Earnings-Termine geladen.">
                       Es wurden keine Termine für {active} geliefert.
                       Fehlende Termine werden nicht als bestätigt oder geschätzt
                       dargestellt; Hinweise stehen in den Datenlücken.
                     </EmptyState>
                   ) : (
-                    <div className="insights-table-scroll">
-                      <table className="insights-table insights-earnings-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">Termin (lokal)</th>
-                            <th scope="col">Status</th>
-                            <th scope="col">Zeitlage</th>
-                            <th scope="col">Periode</th>
-                            <th scope="col">EPS-Schätzung</th>
-                            <th scope="col">EPS ist</th>
-                            <th scope="col">Umsatz-Schätzung</th>
-                            <th scope="col">Umsatz ist</th>
-                            <th scope="col">Quelle / Stand</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.earnings.map((event, index) => (
-                            <EarningsRow
-                              key={`${event.symbol}-${event.date ?? "?"}-${event.time ?? index}`}
-                              event={event}
-                              profile={profile}
-                            />
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <>
+                      <div className="insights-table-scroll">
+                        <table className="insights-table insights-earnings-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">Termin (lokal)</th>
+                              <th scope="col">Status</th>
+                              {showSessionColumn && (
+                                <th scope="col">Zeitlage</th>
+                              )}
+                              {showPeriodColumn && (
+                                <th scope="col">Periode</th>
+                              )}
+                              <th scope="col">EPS-Schätzung</th>
+                              <th scope="col">EPS ist</th>
+                              <th scope="col">Umsatz-Schätzung</th>
+                              <th scope="col">Umsatz ist</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {earnings.map((event, index) => (
+                              <EarningsRow
+                                key={`${event.symbol}-${event.date ?? "?"}-${event.time ?? index}`}
+                                event={event}
+                                profile={profile}
+                                currency={earningsCurrency}
+                                showSessionColumn={showSessionColumn}
+                                showPeriodColumn={showPeriodColumn}
+                              />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="insights-earnings-footnote">
+                        <span>
+                          Quelle:{" "}
+                          {earningsSources.length
+                            ? earningsSources.join(", ")
+                            : "unbekannt"}
+                        </span>
+                        <span>
+                          {latestEarningsUpdate !== null
+                            ? `Stand ${fmtDate(latestEarningsUpdate, profile)}`
+                            : "Stand unbekannt"}
+                        </span>
+                        {!showSessionColumn && unknownSessionCount > 0 && (
+                          <span>Zeitlage: nicht gemeldet</span>
+                        )}
+                        {showSessionColumn && unknownSessionCount > 0 && (
+                          <span>„—“ bei Zeitlage: nicht gemeldet</span>
+                        )}
+                      </div>
+                    </>
                   )}
                   <p className="insights-fineprint">
                     „Bestätigt“ nur bei entsprechender Quellenangabe;

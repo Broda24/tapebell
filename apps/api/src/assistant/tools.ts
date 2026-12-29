@@ -528,11 +528,44 @@ async function readInternalJson(
   }
 }
 
+function looseQuoteNumber(value: unknown): number | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (isFiniteNumber(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function sanitizeQuoteBookPayload(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const issue =
+    o.issue === "missing" ||
+    o.issue === "crossed" ||
+    o.issue === "implausible_spread" ||
+    o.issue === null
+      ? o.issue
+      : null;
+  const numberOrNull = (value: unknown): number | null =>
+    looseQuoteNumber(value) ?? null;
+  return {
+    rawBid: numberOrNull(o.rawBid),
+    rawAsk: numberOrNull(o.rawAsk),
+    spread: numberOrNull(o.spread),
+    spreadPercent: numberOrNull(o.spreadPercent),
+    issue,
+  };
+}
+
 function sanitizeQuote(data: Record<string, unknown>): ToolExecution {
+  const bid = looseQuoteNumber(data.bid);
+  const ask = looseQuoteNumber(data.ask);
   if (
     typeof data.symbol !== "string" ||
-    !isFiniteNumber(data.bid) ||
-    !isFiniteNumber(data.ask) ||
+    bid === undefined ||
+    ask === undefined ||
     !isFiniteNumber(data.price) ||
     !isFiniteNumber(data.time) ||
     typeof data.feed !== "string" ||
@@ -544,17 +577,19 @@ function sanitizeQuote(data: Record<string, unknown>): ToolExecution {
       code: "upstream_invalid",
       message: "Kursdaten entsprechen nicht dem vereinbarten Format.",
     };
+  const book = sanitizeQuoteBookPayload(data.book);
   return {
     ok: true,
     data: {
       symbol: data.symbol.slice(0, 40),
-      bid: data.bid,
-      ask: data.ask,
+      bid,
+      ask,
       price: data.price,
       time: data.time,
       feed: data.feed.slice(0, 80),
       delayed: data.delayed,
       currency: data.currency.slice(0, 12),
+      book,
     },
   };
 }

@@ -33,6 +33,48 @@ export function fmtCompact(
   }).format(value);
 }
 
+/**
+ * Compact German-style large-number format for financial statements.
+ * Values below one million keep the caller's plain precision.
+ */
+export function fmtFinancialCompact(
+  value: number | null | undefined,
+  locale: string,
+  currency?: string | null,
+  plainDigits = 2,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  const abs = Math.abs(value);
+  let text: string;
+  if (abs >= 1e12) {
+    text = `${fmtNumber(value / 1e12, locale, 2)} Bio.`;
+  } else if (abs >= 1e9) {
+    text = `${fmtNumber(value / 1e9, locale, 2)} Mrd.`;
+  } else if (abs >= 1e6) {
+    text = `${fmtNumber(value / 1e6, locale, 2)} Mio.`;
+  } else {
+    text = fmtNumber(value, locale, plainDigits);
+  }
+  return currency ? `${text} ${currency}` : text;
+}
+
+/** Full-precision number for tooltips next to a compact financial value. */
+export function fmtFinancialExact(
+  value: number | null | undefined,
+  locale: string,
+  currency?: string | null,
+  digits?: number,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  const places =
+    digits ??
+    (Math.abs(value) < 100 ? 4 : Number.isInteger(value) ? 0 : 2);
+  const text = fmtNumber(value, locale, places);
+  return currency ? `${text} ${currency}` : text;
+}
+
 export function fmtSignedPercent(
   value: number | null | undefined,
   locale: string,
@@ -397,23 +439,90 @@ export function operatorLabel(operator: string): string {
   }
 }
 
+const GAP_AREA_LABELS: Record<string, string> = {
+  calendar: "Kalender",
+  earnings: "Earnings",
+  fundamentals: "Fundamentaldaten",
+  options: "Optionen",
+  pine: "Pine-Filter",
+  screener: "Screener",
+  universe: "Marktuniversum",
+  yieldCurve: "Zinskurve",
+};
+
+export function gapAreaLabel(area: string): string {
+  return GAP_AREA_LABELS[area] ?? area;
+}
+
+const GAP_TOKEN_LABELS: Record<string, string> = {
+  time_of_day_unknown: "Uhrzeit des Termins unbekannt",
+  time_of_day: "Uhrzeit des Termins",
+  session_unknown: "Zeitlage unbekannt",
+  stale: "Daten sind veraltet",
+  partial: "Daten unvollständig",
+  unavailable: "nicht verfügbar",
+  unconfigured: "nicht eingerichtet",
+};
+
+function humanizeGapToken(token: string): string {
+  const known = GAP_TOKEN_LABELS[token.toLowerCase()];
+  if (known) return known;
+  return token
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 export function displayError(message: string): string {
   const cleaned = message
     .replace(/\s*\(HTTP \d{3}\)\s*/gi, " ")
     .replace(/\s*\(\d{3}\)\s*/g, " ")
-    .replace(/HTTP \d{3}/gi, "Dienstfehler")
+    .replace(/\bHTTP\s+\d{3}\b/gi, " ")
+    .replace(/\bDienstfehler\b/gi, "Dienst nicht verfügbar")
+    .replace(/\bRequest failed\b/gi, "Anfrage fehlgeschlagen")
     .replace(/\s+/g, " ")
     .trim();
   return cleaned || "Dienst nicht verfügbar.";
 }
 
 export function detailMessage(message: string): string {
-  return displayError(message)
+  let cleaned = displayError(message)
+    .replace(
+      /Der yfinance Companion unterstützt keine Kalenderdaten[^.]*\.?/gi,
+      "Kalenderquelle nicht eingerichtet.",
+    )
+    .replace(
+      /Der yfinance Companion unterstützt keine Zinskurvendaten[^.]*\.?/gi,
+      "Zinsdatenquelle nicht eingerichtet.",
+    )
+    .replace(
+      /Keine Kalenderquelle konfiguriert[^.]*\.?/gi,
+      "Kalenderquelle nicht eingerichtet.",
+    )
+    .replace(
+      /Keine Zinskurvenquelle konfiguriert[^.]*\.?/gi,
+      "Zinsdatenquelle nicht eingerichtet.",
+    )
+    .replace(/\bQuelle nicht konfiguriert\b[^.]*\.?/gi, "Datenquelle nicht eingerichtet.")
     .replace(
       /\b(?:INSIGHTS|COMPANION|MARKET|ALPACA|APP)_[A-Z0-9_]+\b/g,
       "Konfiguration",
     )
-    .replace(/\bHTTP\s+\d{3}\b/g, "Dienstfehler");
+    .replace(/\(kind=[^)]+\)/gi, "")
+    .replace(/\byfinance Companion\b/gi, "Datenquelle")
+    .replace(/\bCompanion\b/g, "Datenquelle")
+    .replace(
+      /\b(earnings|fundamentals|options|calendar|yieldCurve|screener|pine):([a-z][a-z0-9_]*)\b/gi,
+      (_match, area: string, token: string) =>
+        `${gapAreaLabel(area)}: ${humanizeGapToken(token)}`,
+    )
+    .replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (token) =>
+      humanizeGapToken(token),
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "Hinweis ohne Beschreibung.";
+  if (!/[.!?]$/.test(cleaned)) cleaned += ".";
+  return cleaned;
 }
 
 export function sentimentToneClass(

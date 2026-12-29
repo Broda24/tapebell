@@ -49,6 +49,51 @@ import {
 } from "./watchlists";
 import type { WorkspaceController } from "./useWorkspace";
 
+/** Localized timestamp with a four-digit year (API/search meta "Abrufstand"). */
+export function formatFullTimestamp(
+  ms: number | null | undefined,
+  p: Pick<Profile, "locale" | "zone" | "clock24">,
+): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
+  try {
+    return new Intl.DateTimeFormat(p.locale, {
+      timeZone: p.zone,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: p.clock24 ? "h23" : "h12",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+function sourceDisplayNames(
+  source: string,
+  sources: string[] = [],
+): string[] {
+  const raw = sources.length
+    ? sources
+    : source
+        .split("+")
+        .map((item) => item.trim())
+        .filter(Boolean);
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const item of raw) {
+    const key = item.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (key === "yfinance" || key === "yahoo") labels.push("Yahoo Finance");
+    else if (key === "alpaca") labels.push("Alpaca");
+    else if (key === "local") labels.push("lokale Instrumente");
+    else labels.push(item.trim());
+  }
+  return labels;
+}
+
 export function useTickerFeed(
   store: MarketStatusStore,
   symbol: string | null,
@@ -70,40 +115,57 @@ export function FeedStatusPill({
 }) {
   const state = useTickerFeed(store, symbol);
   if (!state || state.state === "idle") {
-    return <span className={`market-pill ${className}`}>Kein Feed aktiv</span>;
+    return (
+      <span className={`market-pill ${className}`} title="Kein Feed aktiv">
+        Kein Feed aktiv
+      </span>
+    );
   }
   if (state.state === "loading") {
     return (
-      <span className={`market-pill ${className}`}>Daten werden geladen …</span>
+      <span
+        className={`market-pill ${className}`}
+        title="Daten werden geladen"
+      >
+        Daten werden geladen …
+      </span>
     );
   }
   if (state.state === "cache") {
+    const text = `Offline-Stand ${formatTime(state.cachedAt, p.zone, p.locale)}`;
     return (
-      <span className={`market-pill market-pill-warn ${className}`}>
+      <span
+        className={`market-pill market-pill-warn ${className}`}
+        title={text}
+      >
         <AlertTriangle />
-        Offline-Stand {formatTime(state.cachedAt, p.zone, p.locale)}
+        {text}
       </span>
     );
   }
   if (state.state === "error") {
+    const text = `Feedfehler${state.lastError ? `: ${state.lastError}` : ""}`;
     return (
       <span
         className={`market-pill market-pill-error ${className}`}
         role="alert"
+        title={text}
       >
         <AlertTriangle />
-        Feedfehler{state.lastError ? `: ${state.lastError}` : ""}
+        {text}
       </span>
     );
   }
+  const text = `${state.feed ?? "Feed"}${state.delayed ? " · verzögert" : ""}${
+    state.lastFetch ? ` · ${formatTime(state.lastFetch, p.zone, p.locale)}` : ""
+  }`;
   return (
-    <span className={`market-pill market-pill-ok ${className}`}>
+    <span
+      className={`market-pill market-pill-ok ${className}`}
+      title={text}
+    >
       <CheckCircle2 />
-      {state.feed ?? "Feed"}
-      {state.delayed ? " · verzögert" : ""}
-      {state.lastFetch
-        ? ` · ${formatTime(state.lastFetch, p.zone, p.locale)}`
-        : ""}
+      {text}
     </span>
   );
 }
@@ -143,6 +205,7 @@ export function SymbolSearchPanel({
   canAdd,
   addLabel = "Zur Watchlist",
   initialQuery = "",
+  watchlistSymbols,
 }: {
   p: Profile;
   selectedSymbol?: string | null;
@@ -152,6 +215,8 @@ export function SymbolSearchPanel({
   canAdd?: (result: SearchResult) => boolean;
   addLabel?: string;
   initialQuery?: string;
+  /** Optional optimistic watchlist; defaults to the profile watchlist. */
+  watchlistSymbols?: string[];
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("all");
@@ -302,8 +367,28 @@ export function SymbolSearchPanel({
         >
           {filtered.map((result, index) => {
             const selected = selectedSymbol === result.symbol;
-            const addAllowed = canAdd ? canAdd(result) : true;
+            const currentWatchlist = watchlistSymbols ?? p.watchlist;
+            const inWatchlist = currentWatchlist.includes(
+              result.symbol.trim().toUpperCase(),
+            );
+            const addAllowed =
+              !inWatchlist && (canAdd ? canAdd(result) : true);
             const activeOption = index === activeIndex;
+            const exchangeLabel =
+              result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt";
+            const currencyLabel = result.currency ?? "Währung unbekannt";
+            const assetText = assetLabel(
+              result.quoteType ?? result.assetClass,
+            );
+            const sourceLabel =
+              result.source === "local"
+                ? "lokale Instrumente"
+                : result.source === "yfinance"
+                  ? "Yahoo Finance"
+                  : result.source === "alpaca"
+                    ? "Alpaca"
+                    : result.source;
+            const metaTitle = `${exchangeLabel} · ${currencyLabel} · ${assetText} · Quelle ${sourceLabel}`;
             return (
               <li
                 key={`${result.exchangeCode ?? result.exchange ?? ""}:${result.symbol}:${index}`}
@@ -325,21 +410,33 @@ export function SymbolSearchPanel({
                   role="option"
                   aria-selected={activeOption}
                   className="market-result-main"
-                  title={`${result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt"} · ${result.currency ?? "Währung unbekannt"} · ${assetLabel(result.quoteType ?? result.assetClass)} · Quelle ${result.source}`}
+                  title={metaTitle}
                   onMouseEnter={() => setActive(index)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onPick?.(result)}
                   onFocus={() => setActive(index)}
                 >
-                  <span className="market-symbol">{result.symbol}</span>
-                  <span className="market-result-name">
-                    {result.name ?? "Name unbekannt"}
+                  <span className="market-result-head">
+                    <span className="market-symbol">{result.symbol}</span>
+                    <span
+                      className="market-result-name"
+                      title={result.name ?? "Name unbekannt"}
+                    >
+                      {result.name ?? "Name unbekannt"}
+                    </span>
                   </span>
-                  <span className="market-result-meta">
-                    {result.exchange ?? result.exchangeCode ?? "—"} ·{" "}
-                    {result.currency ?? "Währung unbekannt"} ·{" "}
-                    {assetLabel(result.quoteType ?? result.assetClass)}
-                    {result.source === "local" ? " · lokal" : ""}
+                  <span className="market-result-meta" title={metaTitle}>
+                    <span>{exchangeLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{currencyLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{assetText}</span>
+                    {result.source ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{sourceLabel}</span>
+                      </>
+                    ) : null}
                   </span>
                 </button>
                 {(onAdd || onOpenChart) && (
@@ -347,19 +444,29 @@ export function SymbolSearchPanel({
                     {onAdd && (
                       <Button
                         disabled={!addAllowed}
+                        aria-label={
+                          inWatchlist
+                            ? `${result.symbol} ist bereits in der Watchlist`
+                            : `${result.symbol} ${addLabel}`
+                        }
                         title={
-                          addAllowed
-                            ? "In Watchlist aufnehmen"
-                            : "Bereits in Watchlist oder Liste voll"
+                          inWatchlist
+                            ? "Bereits in der Watchlist"
+                            : addAllowed
+                              ? "In Watchlist aufnehmen"
+                              : "Watchlist voll oder Symbol nicht verfügbar"
                         }
                         onClick={() => onAdd(result)}
                       >
-                        <Plus />
-                        <span>{addLabel}</span>
+                        {inWatchlist ? <CheckCircle2 /> : <Plus />}
+                        <span>{inWatchlist ? "In Watchlist" : addLabel}</span>
                       </Button>
                     )}
                     {onOpenChart && (
-                      <Button onClick={() => onOpenChart(result)}>
+                      <Button
+                        onClick={() => onOpenChart(result)}
+                        title={`${result.symbol} im Chart öffnen`}
+                      >
                         Im Chart
                       </Button>
                     )}
@@ -371,13 +478,14 @@ export function SymbolSearchPanel({
         </ul>
       )}
       {fetchedAt !== null && filtered.length > 0 && (
-        <p className="market-muted market-small">
-          Quelle: {search.source || "Symbolsuche"}
-          {search.sources.length > 1 ? ` (${search.sources.join(" + ")})` : ""} ·
-          Stand {formatTime(fetchedAt, p.zone, p.locale)} ·{" "}
+        <p className="market-muted market-small market-search-source">
+          Quelle:{" "}
+          {sourceDisplayNames(search.source, search.sources).join(" + ") ||
+            "Symbolsuche"}{" "}
+          · Stand {formatFullTimestamp(fetchedAt, p)}
           {search.missing.length
-            ? `Fehlende Angaben: ${search.missing.slice(0, 4).join(", ")}`
-            : "alle Pflichtangaben vorhanden"}
+            ? ` · unvollständige Angaben: ${search.missing.slice(0, 4).join(", ")}`
+            : ""}
         </p>
       )}
     </div>
@@ -891,7 +999,11 @@ export function WatchlistEditor({
       </div>
 
       <div className="market-row market-wrap market-watch-tools">
-        <Button disabled={disabled} onClick={openRename}>
+        <Button
+          disabled={disabled || !active}
+          title={`Aktive Liste „${active}“ umbenennen`}
+          onClick={openRename}
+        >
           Umbenennen
         </Button>
         <Tool
@@ -923,17 +1035,11 @@ export function WatchlistEditor({
           Entfernen
         </Button>
         <span className="market-muted market-small">
-          Aktiv: {active} · {total}/{MAX_TOTAL_SYMBOLS} Symbole gesamt ·{" "}
-          {lists.length}/{MAX_WATCHLISTS} Listen
+          Aktiv: {active} · {total}/{MAX_TOTAL_SYMBOLS} Symbole · {lists.length}/
+          {MAX_WATCHLISTS} Listen
         </span>
       </div>
 
-      {state.migrated && (
-        <p className="market-muted market-small" role="status">
-          Bestehende Watchlist wird als aktive Liste „{active}“ geführt und beim
-          nächsten Speichern als benannte Liste übernommen.
-        </p>
-      )}
       {error && (
         <p className="market-error" role="alert">
           {error}
@@ -972,7 +1078,12 @@ export function WatchlistEditor({
             </button>
             <div className="market-row">
               {onOpenChart && (
-                <Button disabled={disabled} onClick={() => onOpenChart(symbol)}>
+                <Button
+                  disabled={disabled}
+                  title={`${symbol} im Chart öffnen`}
+                  aria-label={`${symbol} im Chart öffnen`}
+                  onClick={() => onOpenChart(symbol)}
+                >
                   Chart
                 </Button>
               )}
@@ -1019,11 +1130,9 @@ export function WatchlistEditor({
         ))}
       </ul>
       <p className="market-muted market-small">
-        Benannte Watchlists werden lokal gespeichert (max. {MAX_WATCHLISTS}{" "}
-        Listen, 100 Symbole je Liste, {MAX_TOTAL_SYMBOLS} gesamt). Umschalten
-        ändert die aktive Liste für alle Ansichten. Bei einem Server-Konflikt
-        bleibt der lokale Stand erhalten und wird in den Einstellungen beim
-        manuellen Abgleich gemeldet.
+        Lokal gespeichert: maximal {MAX_WATCHLISTS} Listen, 100 Symbole je Liste
+        und {MAX_TOTAL_SYMBOLS} Symbole insgesamt. Die aktive Liste gilt für
+        alle Ansichten.
       </p>
 
       {dialog && (

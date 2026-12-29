@@ -4,15 +4,74 @@ import { Button } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
   describeMarketError,
-  formatAge,
-  formatTime,
   getFeedEvents,
   getFeedStatus,
   postFeedEvent,
   reasonLabel,
 } from "./client";
-import type { FeedEvent, FeedStatus } from "./types";
+import type { FeedEvent, FeedStatus, SessionWindow } from "./types";
 import "./routing.css";
+
+function formatStamp(ms: number | null, zone: string, locale: string): string {
+  if (ms === null) return "—";
+  try {
+    return new Date(ms).toLocaleString(locale, {
+      timeZone: zone,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+function formatAgeLong(ms: number | null): string {
+  if (ms === null) return "—";
+  if (ms < 60_000) return `${Math.max(0, Math.round(ms / 1000))} s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min`;
+  if (ms < 86_400_000) return `${Math.round(ms / 3_600_000)} Std.`;
+  const days = Math.round(ms / 86_400_000);
+  return days === 1 ? "1 Tag" : `${days} Tage`;
+}
+
+const ZONE_LABELS: Record<string, string> = {
+  "America/New_York": "New York",
+  "America/Chicago": "Chicago",
+  "America/Los_Angeles": "Los Angeles",
+  "Europe/Berlin": "Berlin",
+  "Europe/Zurich": "Zürich",
+  "Europe/London": "London",
+  "Asia/Tokyo": "Tokio",
+  UTC: "UTC",
+  "Etc/UTC": "UTC",
+};
+
+function formatClockRange(value: string): string {
+  const match = /^(\d{2}):?(\d{2})\s*[-–]\s*(\d{2}):?(\d{2})$/.exec(
+    value.trim(),
+  );
+  if (!match) return value;
+  return `${match[1]}:${match[2]}–${match[3]}:${match[4]}`;
+}
+
+function formatSession(
+  timezone: string | null | undefined,
+  session: SessionWindow | null | undefined,
+): string {
+  const zone = timezone
+    ? (ZONE_LABELS[timezone] ?? timezone)
+    : "Zeitzone unbekannt";
+  if (!session?.regular) return `${zone} · Sitzung unbekannt`;
+  const extended = session.extended
+    ? `, erweitert ${formatClockRange(session.extended)}`
+    : "";
+  return `${zone} · ${formatClockRange(session.regular)}${extended}`;
+}
 
 const INTERVALS: Array<{ id: string; label: string }> = [
   { id: "1", label: "1 Minute" },
@@ -178,6 +237,13 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
       : status?.preferred === "yfinance"
         ? "yfinance"
         : "Automatisch";
+  const intervalLabel = status
+    ? (INTERVALS.find((item) => item.id === status.interval)?.label ??
+      status.interval)
+    : "";
+  const reasonLabelText = status
+    ? ROUTE_REASON_LABELS[status.routeReason]
+    : undefined;
 
   return (
     <div className="market-root market-routing routing-page">
@@ -492,14 +558,24 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                   <p>Gewählte Route, Quelle und Begründung.</p>
                 </div>
               </header>
-              <dl className="market-facts">
+              <dl className="market-facts routing-facts">
                 <div>
                   <dt>Symbol</dt>
                   <dd className="market-mono">{status.symbol}</dd>
                 </div>
                 <div>
                   <dt>Intervall</dt>
-                  <dd className="market-mono">{status.interval}</dd>
+                  <dd>
+                    {intervalLabel}
+                    {intervalLabel !== status.interval && (
+                      <small
+                        className="routing-tech"
+                        title="Technischer Intervallcode"
+                      >
+                        {status.interval}
+                      </small>
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt>Datenquelle</dt>
@@ -518,14 +594,20 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                 <div>
                   <dt>Begründung</dt>
                   <dd>
-                    {ROUTE_REASON_LABELS[status.routeReason] ??
-                      status.routeReason}{" "}
-                    (<span className="market-mono">{status.routeReason}</span>)
+                    {reasonLabelText ?? status.routeReason}
+                    {reasonLabelText && (
+                      <small
+                        className="routing-tech"
+                        title="Technischer Routencode"
+                      >
+                        {status.routeReason}
+                      </small>
+                    )}
                   </dd>
                 </div>
                 <div>
                   <dt>Präferenz</dt>
-                  <dd>{status.preferred}</dd>
+                  <dd>{preferredLabel}</dd>
                 </div>
                 <div>
                   <dt>Verzögerung</dt>
@@ -540,13 +622,22 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                 <div>
                   <dt>Kursanpassung</dt>
                   <dd>
-                    {status.adjustment === "split"
-                      ? "split-bereinigt (Alpaca)"
-                      : status.adjustment === "raw"
-                        ? "Rohkurse, ausdrücklich unangepasst"
-                        : status.adjustment === "unverified"
-                          ? "Preisbasis nicht verifiziert (yfinance, keine doppelte Anpassung)"
-                          : "—"}
+                    {status.adjustment === "split" ? (
+                      <span title="Historische Kurse sind um Aktiensplits rückwirkend bereinigt (Alpaca).">
+                        split-bereinigt (Alpaca)
+                      </span>
+                    ) : status.adjustment === "raw" ? (
+                      "Rohkurse, ausdrücklich unangepasst"
+                    ) : status.adjustment === "unverified" ? (
+                      "Preisbasis nicht verifiziert (yfinance, keine doppelte Anpassung)"
+                    ) : (
+                      "—"
+                    )}
+                    {status.adjustment === "split" && (
+                      <small className="routing-tech-note">
+                        Kurse sind um Aktiensplits rückwirkend angepasst.
+                      </small>
+                    )}
                   </dd>
                 </div>
               </dl>
@@ -600,11 +691,14 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               </div>
               <div>
                 <dt>Zeitzone / Sitzung</dt>
-                <dd>
-                  {status.timezone ?? "unbekannt"} ·{" "}
-                  {status.session?.regular
-                    ? `${status.session.regular}${status.session.extended ? ` (erweitert ${status.session.extended})` : ""}`
-                    : "Sitzung unbekannt"}
+                <dd
+                  title={
+                    status.timezone
+                      ? `IANA-Zeitzone: ${status.timezone}`
+                      : undefined
+                  }
+                >
+                  {formatSession(status.timezone, status.session)}
                 </dd>
               </div>
               <div>
@@ -618,15 +712,15 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               <div>
                 <dt>Erste / letzte Bar</dt>
                 <dd>
-                  {formatTime(status.firstBarTime, p.zone, p.locale)} →{" "}
-                  {formatTime(status.lastBarTime, p.zone, p.locale)}
+                  {formatStamp(status.firstBarTime, p.zone, p.locale)} →{" "}
+                  {formatStamp(status.lastBarTime, p.zone, p.locale)}
                 </dd>
               </div>
               <div>
                 <dt>Datenalter</dt>
                 <dd>
-                  {formatAge(status.ageMs)} (Abruf{" "}
-                  {formatTime(status.lastFetchAt, p.zone, p.locale)})
+                  {formatAgeLong(status.ageMs)} (Abruf{" "}
+                  {formatStamp(status.lastFetchAt, p.zone, p.locale)})
                 </dd>
               </div>
               <div>
@@ -637,7 +731,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                     : status.gaps
                         .map(
                           (gap) =>
-                            `${formatTime(gap.from, p.zone, p.locale)} → ${formatTime(gap.to, p.zone, p.locale)}`,
+                            `${formatStamp(gap.from, p.zone, p.locale)} → ${formatStamp(gap.to, p.zone, p.locale)}`,
                         )
                         .join("; ")}
                 </dd>
@@ -690,7 +784,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               <tbody>
                 {events.map((event) => (
                   <tr key={event.id}>
-                    <td>{formatTime(event.occurredAt, p.zone, p.locale)}</td>
+                    <td>{formatStamp(event.occurredAt, p.zone, p.locale)}</td>
                     <td>{event.symbol}</td>
                     <td>{eventLabel(event.kind)}</td>
                     <td className="market-mono">

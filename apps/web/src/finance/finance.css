@@ -246,6 +246,13 @@
 
 .fin-empty p {
   max-width: 62ch;
+  margin: 0;
+}
+
+.fin-empty-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .fin-badge {
@@ -979,6 +986,82 @@
   padding: 0;
 }
 
+/* D12 Top-of-Book: feste Spalten, Werte nicht mitten in der Zahl umbrechen */
+.fin-topbook-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px 16px;
+}
+
+.fin-topbook-grid > div {
+  min-width: 0;
+}
+
+.fin-topbook-grid strong {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-topbook-grid .fin-quote-wide {
+  grid-column: span 2;
+}
+
+.fin-topbook-grid > .fin-notice,
+.fin-topbook-grid > small,
+.fin-topbook-grid > .fin-tech-details {
+  grid-column: 1 / -1;
+}
+
+.fin-quote-missing {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.fin-quote-warn {
+  color: #f5b86b;
+}
+
+.fin-tech-details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.fin-tech-details > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.fin-tech-details code {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #151619;
+  font-family: var(--mono);
+  font-size: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fin-quote-strip .fin-quote-cell-note {
+  display: block;
+  grid-column: auto;
+  color: #f5b86b;
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.fin-quote-strip .fin-quote-meta {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
 .fin-buying-power {
   display: flex;
   flex-direction: column;
@@ -1090,11 +1173,15 @@
   overflow: hidden;
 }
 
+.fin-depth-page {
+  padding-bottom: 18px;
+}
+
 .fin-depth-chart-body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 10px 10px;
+  padding: 6px 10px 8px;
 }
 
 .fin-depth-chart-body .fin-status,
@@ -1390,6 +1477,21 @@
   .fin-review-kpis,
   .fin-grid-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .fin-topbook-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fin-topbook-grid .fin-quote-wide {
+    grid-column: 1 / -1;
+  }
+
+  .fin-topbook-grid strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

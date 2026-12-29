@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { EChart, chartPalette } from "./charts";
 import {
+  fmtBookedDay,
   fmtClock,
   fmtDateTime,
   fmtDecimal,
@@ -157,7 +158,7 @@ export function RiskPage({ p, go }: FeatureProps) {
   );
   const [fxRate, setFxRate] = useState("");
   const [fxDate, setFxDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
+    fmtBookedDay(new Date().toISOString().slice(0, 10), p.locale),
   );
   const [fxBusy, setFxBusy] = useState(false);
   const [fxError, setFxError] = useState("");
@@ -317,7 +318,7 @@ export function RiskPage({ p, go }: FeatureProps) {
     }
     const asOf = parseLocalDate(fxDate, p.locale);
     if (!asOf) {
-      setFxError("FX-Datum ist ungültig (z. B. 2026-12-28).");
+      setFxError("FX-Datum ist ungültig (z. B. 28.12.2026).");
       return;
     }
     if (fxBase === fxQuote) {
@@ -329,7 +330,7 @@ export function RiskPage({ p, go }: FeatureProps) {
       await fin("fx", { base: fxBase, quote: fxQuote, rate, asOf });
       setFxRate("");
       setFxNotice(
-        `FX-Kurs ${fxBase}→${fxQuote} vom ${asOf} gespeichert (manuell).`,
+        `FX-Kurs ${fxBase}→${fxQuote} vom ${fmtBookedDay(asOf, p.locale)} gespeichert (manuell).`,
       );
       fxState.reload();
       if (risk) void computeRisk(quotes);
@@ -346,7 +347,9 @@ export function RiskPage({ p, go }: FeatureProps) {
 
   async function removeFx(rate: FxRate) {
     if (
-      !confirm(`FX-Kurs ${rate.base}→${rate.quote} vom ${rate.asOf} löschen?`)
+      !confirm(
+        `FX-Kurs ${rate.base}→${rate.quote} vom ${fmtBookedDay(rate.asOf, p.locale)} löschen?`,
+      )
     )
       return;
     setFxError("");
@@ -358,7 +361,7 @@ export function RiskPage({ p, go }: FeatureProps) {
         asOf: rate.asOf,
       });
       setFxNotice(
-        `FX-Kurs ${rate.base}→${rate.quote} vom ${rate.asOf} gelöscht.`,
+        `FX-Kurs ${rate.base}→${rate.quote} vom ${fmtBookedDay(rate.asOf, p.locale)} gelöscht.`,
       );
       fxState.reload();
       if (risk) void computeRisk(quotes);
@@ -546,10 +549,11 @@ export function RiskPage({ p, go }: FeatureProps) {
       )}
 
       {base && totalPortfolios === 0 && (
-        <FinEmpty>
+        <FinEmpty title="Noch kein manuelles Depot">
           <p>
-            Noch kein manuelles Depot vorhanden. Risiko und Konzentration werden
-            nur aus manuellen Buchungen berechnet (Paper-Konten sind getrennt).
+            Risiko und Konzentration werden nur aus manuellen Buchungen
+            berechnet. Lege im Portfolio ein Depot an und erfasse Buchungen oder
+            importiere eine CSV-Datei; Paper- und Replay-Konten sind getrennt.
           </p>
           <Button className="primary" onClick={() => go("D13")}>
             Depot im Portfolio anlegen
@@ -813,7 +817,14 @@ export function RiskPage({ p, go }: FeatureProps) {
                         <div className="fin-risk-panel-body">
                           <div className="fin-summary-grid fin-summary-compact">
                             <span>HHI (Summe Gewichte²)</span>
-                            <strong>{analytics.concentration.hhi}</strong>
+                            <strong>
+                              {fmtDecimal(
+                                analytics.concentration.hhi,
+                                p.locale,
+                                2,
+                                4,
+                              )}
+                            </strong>
                             <span>Größter Posten</span>
                             <strong>
                               {analytics.concentration.topLabel ?? "—"}{" "}
@@ -1446,11 +1457,11 @@ export function RiskPage({ p, go }: FeatureProps) {
                           onChange={(event) => setFxRate(event.target.value)}
                         />
                       </Field>
-                      <Field label="Gültig ab (UTC-Datum)">
+                      <Field label="Gültig ab (Datum, UTC)">
                         <input
                           required
                           value={fxDate}
-                          placeholder="JJJJ-MM-TT"
+                          placeholder="z. B. 28.12.2026"
                           onChange={(event) => setFxDate(event.target.value)}
                         />
                       </Field>
@@ -1492,7 +1503,7 @@ export function RiskPage({ p, go }: FeatureProps) {
                               <td>{rate.base}</td>
                               <td>{rate.quote}</td>
                               <td>{fmtDecimal(rate.rate, p.locale, 2, 10)}</td>
-                              <td>{rate.asOf}</td>
+                              <td>{fmtBookedDay(rate.asOf, p.locale)}</td>
                               <td>
                                 <FinBadge tone="info">{rate.source}</FinBadge>
                               </td>
@@ -1500,7 +1511,7 @@ export function RiskPage({ p, go }: FeatureProps) {
                                 <Button
                                   className="fin-small-btn"
                                   onClick={() => void removeFx(rate)}
-                                  aria-label={`FX-Kurs ${rate.base} ${rate.quote} ${rate.asOf} löschen`}
+                                  aria-label={`FX-Kurs ${rate.base} ${rate.quote} vom ${fmtBookedDay(rate.asOf, p.locale)} löschen`}
                                 >
                                   <Trash2 />
                                 </Button>
@@ -1549,7 +1560,7 @@ export function RiskPage({ p, go }: FeatureProps) {
                           p.locale,
                           p.privacy,
                         )}{" "}
-                        zum {valuation.asOf}
+                        zum {fmtBookedDay(valuation.asOf, p.locale)}
                         {valuation.day !== null
                           ? ` · Tagesergebnis ${fmtSignedMoney(
                               valuation.day,

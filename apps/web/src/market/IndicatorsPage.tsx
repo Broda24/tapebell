@@ -42,6 +42,87 @@ interface IndicatorRow {
 
 type DockTab = "add" | "active" | "style";
 
+// Vela's IndicatorHandle.inputs exposes English source titles even with the
+// German locale registered; translate the labels shown in this dock.
+const INPUT_TITLE_DE: Record<string, string> = {
+  "up color": "Farbe steigend",
+  "down color": "Farbe fallend",
+  "height %": "Höhe %",
+  "width %": "Breite %",
+  "value area %": "Wertbereich %",
+  rows: "Zeilen",
+  "point of control": "Point of Control",
+  color: "Farbe",
+  volume: "Volumen",
+};
+
+function localizedInputTitle(title: string): string {
+  return INPUT_TITLE_DE[title.trim().toLowerCase()] ?? title;
+}
+
+function normalizeHexColor(value: string): string {
+  const raw = value.trim();
+  if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(raw)) {
+    return `#${raw
+      .slice(1)
+      .split("")
+      .map((part) => `${part}${part}`)
+      .join("")}`.toLowerCase();
+  }
+  return "#000000";
+}
+
+function ColorInput({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  label: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  const pickerValue = normalizeHexColor(draft);
+  return (
+    <div className="market-color-field">
+      <input
+        type="color"
+        value={pickerValue}
+        aria-label={label}
+        title={label}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDraft(next);
+          onChange(next);
+        }}
+      />
+      <input
+        type="text"
+        className="market-color-hex"
+        value={draft}
+        maxLength={9}
+        placeholder="#26a69a"
+        aria-label={`${label} (Hex-Wert)`}
+        title={`${label} als Hex-Wert`}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDraft(next);
+          if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(next.trim())) {
+            onChange(next.trim().toLowerCase());
+          }
+        }}
+        onBlur={() => {
+          if (draft.trim() !== value) setDraft(value);
+        }}
+      />
+    </div>
+  );
+}
+
 /** D04 – Indikatoren und Chartarten auf dem Original-Vela-Chart. */
 export function IndicatorsPage({ p, symbol }: FeatureProps) {
   const navigationSymbol = useNavigationSymbol(symbol, p);
@@ -394,6 +475,11 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                     onChange={(event) => setFilter(event.target.value)}
                   />
                 </div>
+                <div className="market-row market-between market-indicator-count">
+                  <span className="market-muted market-small" aria-live="polite">
+                    {filteredCatalog.length} von {catalog.length} Indikatoren
+                  </span>
+                </div>
                 <div className="market-catalog market-catalog-flat">
                   {filteredCatalog.length === 0 && (
                     <p className="market-muted">Keine passenden Indikatoren.</p>
@@ -401,7 +487,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                   {filteredCatalog.map((item) => (
                     <div key={item.type} className="market-catalog-row">
                       <div>
-                        <strong>{item.title}</strong>
+                        <strong title={item.title}>{item.title}</strong>
                         <small className="market-muted">
                           {item.type}
                           {item.beta ? " · Beta" : ""}
@@ -447,8 +533,8 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                 )}
                 {active.map((indicator) => (
                   <div key={indicator.id} className="market-indicator-card">
-                    <div className="market-row market-grow">
-                      <strong>{indicator.title}</strong>
+                    <div className="market-row market-grow market-indicator-card-head">
+                      <strong title={indicator.title}>{indicator.title}</strong>
                       <small className="market-muted">
                         {indicator.nativeType
                           ? `Vela nativ · ${indicator.nativeType}`
@@ -498,6 +584,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                         {indicator.inputs.map((input) => {
                           const value =
                             indicator.values[input.key] ?? input.defval;
+                          const label = localizedInputTitle(input.title);
                           if (input.type === "bool") {
                             return (
                               <label key={input.key} className="market-check">
@@ -512,14 +599,28 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                                     )
                                   }
                                 />
-                                {input.title}
+                                <span title={label}>{label}</span>
                               </label>
+                            );
+                          }
+                          if (input.type === "color") {
+                            return (
+                              <div key={input.key} className="market-field">
+                                <span title={label}>{label}</span>
+                                <ColorInput
+                                  value={String(value ?? "")}
+                                  label={label}
+                                  onChange={(next) =>
+                                    changeInput(indicator.id, input, next)
+                                  }
+                                />
+                              </div>
                             );
                           }
                           if (input.options && input.options.length > 0) {
                             return (
                               <label key={input.key} className="market-field">
-                                <span>{input.title}</span>
+                                <span title={label}>{label}</span>
                                 <select
                                   value={String(value)}
                                   onChange={(event) =>
@@ -543,11 +644,13 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                             input.type === "int" || input.type === "float";
                           return (
                             <label key={input.key} className="market-field">
-                              <span>{input.title}</span>
+                              <span title={label}>{label}</span>
                               <input
                                 type={numeric ? "number" : "text"}
                                 value={String(value)}
                                 step={input.type === "int" ? 1 : "any"}
+                                aria-label={label}
+                                title={label}
                                 onChange={(event) =>
                                   changeInput(
                                     indicator.id,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowUpRight,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
   Plus,
@@ -461,6 +461,50 @@ function InstrumentDetail({
   const priceTime = quote?.time ?? (pricedRow ? pricedRow.time : lastBar?.time) ?? null;
   const feedLabel = source?.feed ?? feed?.feed ?? meta?.feed ?? null;
   const delayed = source?.delayed ?? feed?.delayed ?? meta?.delayed ?? null;
+  // The quote endpoint may return null or stale sides; never present a missing,
+  // crossed or implausibly wide bid/ask as if it were a tradeable quote.
+  const book = quote?.book ?? null;
+  const rawBid = quote?.bid ?? book?.rawBid ?? null;
+  const rawAsk = quote?.ask ?? book?.rawAsk ?? null;
+  const validSide = (value: number | null | undefined): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0;
+  let bidAskText = "—";
+  let bidAskWarning: string | null = null;
+  if (quote) {
+    if (book?.issue) {
+      bidAskText = "nicht verfügbar";
+      bidAskWarning =
+        book.issue === "missing"
+          ? "Geld- oder Briefkurs fehlt."
+          : book.issue === "crossed"
+            ? "Geld- und Briefkurs sind gekreuzt."
+            : `Spread unplausibel breit${
+                typeof book.spreadPercent === "number"
+                  ? ` (${book.spreadPercent.toFixed(1)} %)`
+                  : ""
+              }.`;
+    } else if (!validSide(rawBid) || !validSide(rawAsk)) {
+      bidAskText = "nicht verfügbar";
+      bidAskWarning = "Geld- oder Briefkurs fehlt.";
+    } else if (rawAsk < rawBid) {
+      bidAskText = "nicht verfügbar";
+      bidAskWarning = "Geld- und Briefkurs sind gekreuzt.";
+    } else {
+      const mid = (rawBid + rawAsk) / 2;
+      const spreadPct =
+        typeof book?.spreadPercent === "number" && Number.isFinite(book.spreadPercent)
+          ? book.spreadPercent
+          : mid > 0
+            ? ((rawAsk - rawBid) / mid) * 100
+            : Infinity;
+      if (!Number.isFinite(spreadPct) || spreadPct > 5) {
+        bidAskText = "nicht verfügbar";
+        bidAskWarning = `Spread unplausibel breit (${spreadPct.toFixed(1)} %).`;
+      } else {
+        bidAskText = `${fmtPrice(rawBid, quote.currency, p.locale)} / ${fmtPrice(rawAsk, quote.currency, p.locale)}`;
+      }
+    }
+  }
 
   return (
     <div className="market-instrument">
@@ -482,7 +526,7 @@ function InstrumentDetail({
           title="Im Chart anzeigen"
           onClick={() => onOpenSymbol(symbol)}
         >
-          <ArrowUpRight />
+          <ArrowRight />
         </Button>
       </div>
 
@@ -511,8 +555,14 @@ function InstrumentDetail({
       <dl className="market-instrument-facts">
         <div>
           <dt>Geld / Brief</dt>
-          <dd>
-            {quote ? `${fmtPrice(quote.bid, quote.currency, p.locale)} / ${fmtPrice(quote.ask, quote.currency, p.locale)}` : "—"}
+          <dd
+            className={bidAskWarning ? "market-quote-warn" : undefined}
+            title={bidAskWarning ?? bidAskText}
+          >
+            {bidAskText}
+            {bidAskWarning && (
+              <span className="market-quote-warning">{bidAskWarning}</span>
+            )}
           </dd>
         </div>
         <div>
@@ -870,7 +920,7 @@ export function TradingPanel({
                 </Tool>
               </>
             ) : (
-              <span className="market-muted market-small">Kein Handelskonto</span>
+              <span className="market-muted market-small">Kein Paper-Konto</span>
             )}
           </div>
         )}
@@ -904,14 +954,14 @@ export function TradingPanel({
           {noAccount && (
             <div className="market-trade-empty market-trade-empty-inline">
               <span>
-                <strong>Kein Handelskonto.</strong>{" "}
+                <strong>Kein Paper-Konto.</strong>{" "}
                 <span className="market-muted">
-                  Konto anlegen oder Order prüfen.
+                  Paper-Konto anlegen oder Order prüfen.
                 </span>
               </span>
               <div className="market-row">
                 <Button className="primary" onClick={() => go("D10")}>
-                  Konto anlegen
+                  Paper-Konto anlegen
                 </Button>
                 <Button onClick={() => go("D11")}>Orderprüfung</Button>
                 <Button onClick={() => go("D14")}>Handel</Button>
@@ -1034,7 +1084,7 @@ export function TradingPanel({
                       <th>Seite</th>
                       <th>Typ</th>
                       <th>Menge</th>
-                      <th>Gefüllt</th>
+                      <th>Ausgeführt</th>
                       <th>Preis</th>
                       <th>Status</th>
                       <th>Erstellt</th>

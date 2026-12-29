@@ -21,6 +21,20 @@ verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 - `summary-data.test.ts`: kein Altwert nach Entfernen aller Buchungen,
   Basisdatum/-wert und Zahlungsfluss-Hinweis, Performance-Kennzeichnung und
   Ausblenden eines währungsfremden Benchmarks.
+- `insights-audit-news.test.ts`: Marktnachrichten mit `scope=market` ohne
+  Watchlist-Bezug, Companion-Fallback nur über konfiguriertes Universum und
+  ehrlicher Gap ohne Quelle.
+- `insights-audit-earnings.test.ts`: marktweite Earnings heute über Kalender
+  oder begrenztes Universum, Leerzustand mit verständlichem Gap und
+  Kurz-TTL-Cache für wiederholte Dashboard-Aufrufe.
+- `market-quote-validation.test.ts`: gekreuzte/fehlende/zu breite Bücher,
+  Spread-Grenzwerte (5 %, 9,9 %, 10 %, 10,1 %), nullable `bid`/`ask` samt
+  `book` in `parseQuote`, Ausführungs-Ablehnung mit `invalid_book` und
+  Options-IV ohne gültige Marks.
+- `market-quote-history-full.test.ts`: `full=1` liest gespeicherte Historie
+  ohne zusätzliche Upstream-Last, begrenzt den initialen Abruf und meldet
+  unvollständige Historie über `history.limits`/`warning`; PostgreSQL-
+  Integration, ohne `TAPEBELL_TEST_DB=1` übersprungen.
 
 Die Tests nutzen `node:test` und werden mit dem vorhandenen `esbuild` gebündelt.
 Die PostgreSQL-Tests laufen nur mit `TAPEBELL_TEST_DB=1` gegen eine isolierte

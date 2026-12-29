@@ -34,6 +34,7 @@ import {
 import { useLoad } from "./hooks";
 import {
   FinBadge,
+  FinEmpty,
   FinError as FinErrorBox,
   FinLoading,
   FinNotice,
@@ -421,6 +422,7 @@ export function ReviewPage({
   };
 
   const locked = handoff !== null;
+  const hasAccounts = accounts.length > 0;
   const serverQuote = review?.quote ?? null;
   const buyingPowerCheck =
     review?.checks.find(
@@ -439,9 +441,11 @@ export function ReviewPage({
           <RefreshCw />
           Konten neu laden
         </Button>
-        <Button onClick={() => setCreating((value) => !value)}>
-          {creating ? "Formular schließen" : "Konto anlegen"}
-        </Button>
+        {(hasAccounts || creating) && (
+          <Button onClick={() => setCreating((value) => !value)}>
+            {creating ? "Formular schließen" : "Konto anlegen"}
+          </Button>
+        )}
         <Button onClick={() => go("D10")}>Orders</Button>
       </FinPageHead>
 
@@ -493,10 +497,17 @@ export function ReviewPage({
         <FinLoading label="Konten werden geladen …" />
       )}
       {accountsState.data && accounts.length === 0 && !creating && (
-        <FinNotice tone="warn">
-          Noch kein Handels- oder Replay-Konto vorhanden. Lege zuerst ein Konto an
-          – die Orderprüfung legt keine Order ohne Konto an.
-        </FinNotice>
+        <FinEmpty title="Noch kein Paper- oder Replay-Konto">
+          <p>
+            Für die Orderprüfung wird ein Paper- oder Replay-Konto benötigt. Ein
+            Paper-Konto simuliert Orders mit aktuellen Kursen, ein Replay-Konto
+            mit eigener Uhr – intern ohne Broker. Die Prüfung legt keine Order
+            ohne Konto an.
+          </p>
+          <Button className="primary" onClick={() => setCreating(true)}>
+            Konto anlegen
+          </Button>
+        </FinEmpty>
       )}
 
       {accounts.length > 0 && (
@@ -521,9 +532,10 @@ export function ReviewPage({
           <strong>
             {result.duplicate
               ? "Order war bereits angelegt (idempotent, keine Doppelbuchung)."
-              : "Order im Handelskonto angelegt."}
+              : "Order im Paper-Konto angelegt."}
           </strong>{" "}
-          Order-ID {result.orderId}. Neue Fills: {result.fills?.length ?? 0}.
+          Order-ID {result.orderId}. Neue Ausführungen:{" "}
+          {result.fills?.length ?? 0}.
           Guthaben:{" "}
           {fmtMoney(
             result.snapshot.cash,
@@ -662,14 +674,23 @@ export function ReviewPage({
                   }}
                 >
                   <option value="gtc">GTC (bis Storno)</option>
-                  <option value="day">Tag (UTC-Tageswechsel)</option>
+                  <option value="day">Tag (bis 00:00 UTC)</option>
                 </select>
               </Field>
             </div>
+            {timeInForce === "day" && (
+              <p className="fin-hint fin-hint-tight">
+                Tag-Order: gültig bis zum Tageswechsel um 00:00 UTC, nicht bis
+                Börsenschluss.
+              </p>
+            )}
 
             {!locked && side === "buy" && (
               <div className="fin-bracket">
-                <label className="fin-check-label">
+                <label
+                  className="fin-check-label"
+                  title="OCO (One Cancels Other): Gekoppelte Ausstiegsorders; wird eine Order ausgeführt, storniert die Simulation die andere."
+                >
                   <input
                     type="checkbox"
                     checked={useBracket}
@@ -680,6 +701,11 @@ export function ReviewPage({
                   />
                   Bracket: Take-Profit und Stop-Loss als OCO-Ausstiegsorders
                 </label>
+                <p className="fin-hint fin-hint-tight">
+                  OCO (One Cancels Other): Take-Profit und Stop-Loss sind
+                  gekoppelt. Wird eine Ausstiegsorder ausgeführt, wird die andere
+                  automatisch storniert.
+                </p>
                 {useBracket && (
                   <>
                     <div className="fin-grid">
@@ -707,8 +733,8 @@ export function ReviewPage({
                       </Field>
                     </div>
                     <p className="fin-hint">
-                      OCO-Paar je Einstiegs-Fill (TP-Limit, SL-Stop, GTC). Bei
-                      gleichzeitiger Berührung wird konservativ zuerst der
+                      OCO-Paar je Einstiegs-Ausführung (TP-Limit, SL-Stop, GTC).
+                      Bei gleichzeitiger Berührung wird konservativ zuerst der
                       Stop-Loss ausgeführt.
                     </p>
                   </>

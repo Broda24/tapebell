@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   Vela,
+  type InputSchema,
   type ReplayBounds,
   type ReplayState,
   type ScriptRun,
@@ -20,10 +21,12 @@ import {
   VELA_VERSION,
   errorMessage,
   formatDateTime,
+  intervalLabel,
   parsePineError,
   type InputValues,
   type PineError,
 } from "./types";
+import { velaLocale } from "./pineLocale";
 import {
   TAPE_PROVIDER,
   TapebellProvider,
@@ -36,6 +39,7 @@ export interface AppliedMeta {
   source: string;
   inputs: InputValues;
   props: InputValues;
+  inputSchema: readonly InputSchema[];
 }
 
 export interface ApplyResult {
@@ -62,6 +66,8 @@ interface PineChartProps {
   interval: string;
   locale: string;
   zone: string;
+  /** Optional: tatsächlich geladene Bars der umgebenden Ansicht (z. B. Debugger). */
+  availableBars?: number;
   onRun?: (run: ScriptRun, meta: AppliedMeta) => void;
   onFeedStatus?: (status: FeedStatus) => void;
   className?: string;
@@ -69,7 +75,16 @@ interface PineChartProps {
 
 export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
   function PineChart(
-    { symbol, interval, locale, zone, onRun, onFeedStatus, className },
+    {
+      symbol,
+      interval,
+      locale,
+      zone,
+      availableBars,
+      onRun,
+      onFeedStatus,
+      className,
+    },
     ref,
   ) {
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -115,6 +130,7 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
           drawings: false,
           theme: "dark",
           defaultLanguage: "pine",
+          locale: velaLocale(locale),
         });
       } catch (error) {
         setChartError(
@@ -182,6 +198,10 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
     }, []);
 
     useEffect(() => {
+      chartRef.current?.setLocale(velaLocale(locale));
+    }, [locale]);
+
+    useEffect(() => {
       const chart = chartRef.current;
       const targetSymbol = `${TAPE_PROVIDER}:${symbol}`;
       const key = `${targetSymbol}|${interval}`;
@@ -208,7 +228,13 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
               error: { message: "Chart ist noch nicht bereit." },
             };
           const id = `pine-preview-${Date.now()}-${++counterRef.current}`;
-          const meta: AppliedMeta = { id, source, inputs, props };
+          const meta: AppliedMeta = {
+            id,
+            source,
+            inputs,
+            props,
+            inputSchema: [],
+          };
           metaMapRef.current.set(id, meta);
           let result: ScriptRunResult;
           let timer: ReturnType<typeof setTimeout> | null = null;
@@ -265,6 +291,8 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
               // Bereits entfernt.
             }
           }
+          const handle = chart.indicators().find((entry) => entry.id === id);
+          if (handle) meta.inputSchema = [...handle.inputs];
           activeMetaRef.current = meta;
           activeResultRef.current = result;
           resultsRef.current.set(id, result);
@@ -352,7 +380,10 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
                   : "Feed nicht als verzögert markiert"}
               </span>
               <span>
-                {series.bars.length} Bars · letzte{" "}
+                {availableBars && availableBars > series.bars.length
+                  ? `Vorschau: ${series.bars.length} Bars (von ${availableBars} geladen)`
+                  : `${series.bars.length} Bars`}{" "}
+                · letzte{" "}
                 {formatDateTime(
                   series.bars[series.bars.length - 1]?.time,
                   locale,
@@ -363,7 +394,7 @@ export const PineChart = forwardRef<PineChartHandle, PineChartProps>(
           ) : (
             <span>Keine Marktmetadaten geladen</span>
           )}
-          <span>{interval}</span>
+          <span>{intervalLabel(interval)}</span>
         </div>
       </div>
     );

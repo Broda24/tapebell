@@ -303,12 +303,16 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
           </span>
           <Button
             className={tool === "fibretracement" ? "primary" : ""}
+            title="Fibonacci-Retracement zeichnen"
+            aria-pressed={tool === "fibretracement"}
             onClick={() => arm("fibretracement")}
           >
             Fibonacci
           </Button>
           <Button
             className={tool === "trendline" ? "primary" : ""}
+            title="Trendlinie zeichnen"
+            aria-pressed={tool === "trendline"}
             onClick={() => arm("trendline")}
           >
             Trendlinie
@@ -323,14 +327,28 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
               {item.label}
             </Button>
           ))}
-          <Button onClick={() => arm(null)}>Auswahl</Button>
-          <Button onClick={undo} disabled={!canUndo}>
+          <Button
+            onClick={() => arm(null)}
+            title="Auswahlwerkzeug aktivieren"
+            aria-pressed={!tool && !drawMode}
+          >
+            Auswahl
+          </Button>
+          <Button onClick={undo} disabled={!canUndo} title="Letzte Zeichnung rückgängig machen">
             Rückgängig
           </Button>
-          <Button onClick={redo} disabled={!canRedo}>
+          <Button onClick={redo} disabled={!canRedo} title="Rückgängig gemachte Zeichnung wiederholen">
             Wiederholen
           </Button>
-          <Button onClick={clearAll} disabled={drawings.length === 0}>
+          <Button
+            onClick={clearAll}
+            disabled={drawings.length === 0}
+            title={
+              drawings.length === 0
+                ? "Keine Zeichnungen vorhanden"
+                : `Alle ${drawings.length} Zeichnungen löschen`
+            }
+          >
             <Trash2 />
             Alles löschen
           </Button>
@@ -402,6 +420,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                     : "market-drawings-tab"
                 }
                 onClick={() => setSideTab("tree")}
+                title="Objektbaum anzeigen"
               >
                 Objektbaum <span>{drawings.length}</span>
               </button>
@@ -415,6 +434,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                     : "market-drawings-tab"
                 }
                 onClick={() => setSideTab("tools")}
+                title="Werkzeugkatalog anzeigen"
               >
                 Werkzeuge <span>{toolCatalog.length}</span>
               </button>

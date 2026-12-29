@@ -10,6 +10,7 @@ import {
 } from "./analytics";
 import { marketSessions } from "./calendar";
 import { Diag, positiveInteger, SYMBOL_PATTERN } from "./http";
+import { buildMarketEarnings } from "./marketEarnings";
 import {
   alpacaConfig,
   fetchDailyBars,
@@ -682,6 +683,18 @@ export async function buildDashboard(
     return at - bt;
   });
 
+  const marketEarnings = await buildMarketEarnings(ctx, {
+    now,
+    zone,
+    universe: {
+      configured: universe.configured,
+      entries: universe.entries.map((entry) => ({
+        symbol: entry.symbol,
+        name: entry.name,
+      })),
+    },
+  });
+
   const sentiment = computeSentiment({
     indexSymbols: settings.indexSymbols,
     quotes,
@@ -732,6 +745,7 @@ export async function buildDashboard(
       tabs: allowedTabs,
     },
     earnings: earnings.slice(0, 20),
+    marketEarnings,
     readState: {
       lastSeenAt: readState.lastSeenAt,
       seenCount: readState.seenCount,

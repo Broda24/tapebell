@@ -50,8 +50,19 @@ export function FinError({
   );
 }
 
-export function FinEmpty({ children }: { children: ReactNode }) {
-  return <div className="fin-empty">{children}</div>;
+export function FinEmpty({
+  title,
+  children,
+}: {
+  title?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="fin-empty">
+      {title && <strong className="fin-empty-title">{title}</strong>}
+      {children}
+    </div>
+  );
 }
 
 export function FinBadge({

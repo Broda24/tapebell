@@ -60,10 +60,20 @@ export async function api<T>(
   return response.json();
 }
 // UTC milliseconds, oldest first; intervals are Vela minutes or D/W/M.
-export function bars(symbol: string, interval = "D", signal?: AbortSignal) {
-  return api<Series>(
-    "market/bars?" + new URLSearchParams({ symbol, interval }),
-    undefined,
-    signal,
-  );
+export function bars(
+  symbol: string,
+  interval = "D",
+  signal?: AbortSignal,
+  options?: { full?: boolean; limit?: number },
+) {
+  const params = new URLSearchParams({ symbol, interval });
+  if (options?.full) params.set("full", "1");
+  if (
+    options?.limit !== undefined &&
+    Number.isFinite(options.limit) &&
+    options.limit > 0
+  ) {
+    params.set("limit", String(Math.round(options.limit)));
+  }
+  return api<Series>("market/bars?" + params.toString(), undefined, signal);
 }

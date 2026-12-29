@@ -1,5 +1,7 @@
 /** Shared server-side contracts for the insights module. All times are UTC milliseconds. */
 
+import type { QuoteBook } from "../market/types";
+
 export type GapCode =
   | "unconfigured"
   | "unavailable"
@@ -58,6 +60,7 @@ export type Quote = {
   currency: string | null;
   source: string;
   name?: string | null;
+  book?: QuoteBook | null;
 };
 
 export type DailyBar = {
@@ -150,6 +153,16 @@ export type EarningsEvent = {
   revenueActual: number | null;
   source: string;
   updatedAt: number | null;
+  name?: string | null;
+};
+
+export type MarketEarningsBlock = {
+  date: string;
+  events: EarningsEvent[];
+  source: string;
+  configured: boolean;
+  asOf: number | null;
+  gaps: Gap[];
 };
 
 export type AlertItem = {
@@ -316,6 +329,13 @@ export type CalendarEvent = {
   source: string;
   url: string | null;
   updatedAt: number | null;
+  symbol?: string | null;
+  name?: string | null;
+  session?: "before" | "after" | "during" | "unknown";
+  epsEstimate?: number | null;
+  epsActual?: number | null;
+  revenueEstimate?: number | null;
+  revenueActual?: number | null;
 };
 
 export type YieldPoint = {

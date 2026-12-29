@@ -41,6 +41,7 @@ interface PreviewData {
   title: string;
   kind: "indicator" | "strategy";
   plots: Array<{ key: string; value: number | null }>;
+  inputSchema: AppliedMeta["inputSchema"];
   varsCount: number;
   strategy: StrategySummaryResult | null;
   trades: PreviewTrade[];
@@ -284,6 +285,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
       title: run.title || "Ohne Titel",
       kind: run.kind,
       plots,
+      inputSchema: meta.inputSchema,
       varsCount: Object.keys(run.vars).length,
       strategy,
       trades,
@@ -530,9 +532,14 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
               value={templateId}
               onChange={(event) => chooseTemplate(event.target.value)}
               aria-label="Skriptvorlage"
+              title={templateById(templateId).label}
             >
               {SCRIPT_TEMPLATES.map((template) => (
-                <option key={template.id} value={template.id}>
+                <option
+                  key={template.id}
+                  value={template.id}
+                  title={`${template.label} – ${template.description}`}
+                >
                   {template.label}
                 </option>
               ))}
@@ -849,9 +856,43 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
                       <small className="pine-muted">
                         Angewendet{" "}
                         {formatDateTime(preview.ranAt, p.locale, p.zone)} ·{" "}
-                        {Object.keys(preview.meta.inputs).length} Eingaben ·{" "}
-                        {preview.varsCount} Variablen
+                        {preview.inputSchema.length === 1
+                          ? "1 Eingabe im Skript"
+                          : `${preview.inputSchema.length} Eingaben im Skript`}
+                        {Object.keys(preview.meta.inputs).length > 0 &&
+                          ` · ${Object.keys(preview.meta.inputs).length} Override(s)`}{" "}
+                        · {preview.varsCount} Variablen
                       </small>
+                      {preview.inputSchema.length > 0 && (
+                        <details className="pine-input-details">
+                          <summary>
+                            Skript-Eingaben ({preview.inputSchema.length})
+                          </summary>
+                          <ul>
+                            {preview.inputSchema.map((input) => {
+                              const overrideKey =
+                                input.key in preview.meta.inputs
+                                  ? input.key
+                                  : input.title in preview.meta.inputs
+                                    ? input.title
+                                    : null;
+                              return (
+                                <li key={input.key}>
+                                  <code>{input.key}</code>{" "}
+                                  {input.title !== input.key
+                                    ? `${input.title} · `
+                                    : ""}
+                                  Standard{" "}
+                                  {formatInputValue(input.defval, p.locale)}
+                                  {overrideKey
+                                    ? ` · Override ${formatInputValue(preview.meta.inputs[overrideKey]!, p.locale)}`
+                                    : ""}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </details>
+                      )}
 
                       {preview.strategy && (
                         <div className="pine-metric-grid">
@@ -1098,6 +1139,18 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
       </div>
     </div>
   );
+}
+
+function formatInputValue(
+  value: string | number | boolean,
+  locale: string,
+): string {
+  if (typeof value === "number")
+    return value.toLocaleString(locale || "de-DE", {
+      maximumFractionDigits: 6,
+    });
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return value;
 }
 
 function isStrategySource(value: string): boolean {

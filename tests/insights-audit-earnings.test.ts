@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test, { afterEach } from "node:test";
+import type { Context } from "../apps/api/src/context";
+import { buildMarketEarnings } from "../apps/api/src/insights/marketEarnings";
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function makeContext(env: Record<string, string | undefined>): Context {
+  const url = new URL("http://127.0.0.1:8080/api/insights/dashboard");
+  return {
+    request: new Request(url),
+    url,
+    owner: "earnings-tester",
+    db: {} as Context["db"],
+    env,
+  };
+}
+
+const NOW = Date.UTC(2026, 11, 29, 12, 0);
+
+test("market earnings without calendar or universe reports a clear gap", async () => {
+  const result = await buildMarketEarnings(makeContext({}), {
+    now: NOW,
+    zone: "Europe/Berlin",
+    universe: { configured: false, entries: [] },
+  });
+  assert.equal(result.date, "2026-12-29");
+  assert.equal(result.configured, false);
+  assert.equal(result.asOf, null);
+  assert.deepEqual(result.events, []);
+  assert.equal(result.gaps.length, 1);
+  assert.equal(result.gaps[0]?.code, "unconfigured");
+  assert.equal(
+    result.gaps[0]?.message,
+    "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig.",
+  );
+});
+
+test("market earnings prefer the earnings calendar for today", async () => {
+  const requests: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    requests.push(url.toString());
+    return Response.json({
+      source: "Test Calendar",
+      events: [
+        {
+          id: "acme",
+          type: "earnings",
+          title: "Acme Corp",
+          symbol: "ACME",
+          name: "Acme Corp",
+          date: "2026-12-29",
+          time: Date.UTC(2026, 11, 29, 21, 30),
+          session: "after",
+          status: "confirmed",
+          epsEstimate: 1.25,
+          revenueEstimate: 500_000_000,
+        },
+        {
+          id: "tomorrow",
+          type: "earnings",
+          title: "Other Corp",
+          symbol: "OTHR",
+          date: "2026-12-30",
+        },
+        {
+          id: "macro",
+          type: "macro",
+          title: "Consumer confidence",
+          date: "2026-12-29",
+        },
+      ],
+    });
+  };
+  const result = await buildMarketEarnings(
+    makeContext({
+      INSIGHTS_CALENDAR_URL: "http://127.0.0.1:9999/calendar",
+    }),
+    {
+      now: NOW,
+      zone: "Europe/Berlin",
+      universe: {
+        configured: true,
+        entries: [{ symbol: "ACME", name: "Acme Corporation" }],
+      },
+    },
+  );
+  assert.equal(requests.length, 1);
+  const requested = new URL(requests[0]!);
+  assert.equal(requested.searchParams.get("from"), "2026-12-29");
+  assert.equal(requested.searchParams.get("to"), "2026-12-29");
+  assert.equal(result.configured, true);
+  assert.equal(result.source, "Test Calendar");
+  assert.ok(result.asOf !== null);
+  assert.equal(result.events.length, 1);
+  const event = result.events[0]!;
+  assert.equal(event.symbol, "ACME");
+  assert.equal(event.name, "Acme Corp");
+  assert.equal(event.date, "2026-12-29");
+  assert.equal(event.time, Date.UTC(2026, 11, 29, 21, 30));
+  assert.equal(event.session, "after");
+  assert.equal(event.status, "confirmed");
+  assert.equal(event.epsEstimate, 1.25);
+  assert.equal(event.revenueEstimate, 500_000_000);
+});
+
+test("market earnings fall back to bounded universe symbols with an honest gap", async () => {
+  const requests: URL[] = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.origin === "http://market:8080") {
+      if (url.searchParams.get("kind") === "calendar") {
+        return new Response(JSON.stringify({ error: "invalid_kind" }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.searchParams.get("kind") === "earnings") {
+        const symbol = url.searchParams.get("symbol");
+        return Response.json({
+          symbol,
+          earnings: [
+            {
+              date: "2026-12-29",
+              time: Date.UTC(2026, 11, 29, 20, 0),
+              session: "after",
+              status: "estimated",
+              epsEstimate: 2.1,
+            },
+            {
+              date: "2027-01-15",
+              epsEstimate: 3.0,
+            },
+          ],
+        });
+      }
+    }
+    return new Response(null, { status: 404 });
+  };
+  const ctx = makeContext({
+    MARKET_COMPANION_TOKEN: "test-token",
+    INSIGHTS_MARKET_EARNINGS_SYMBOL_LIMIT: "1",
+  });
+  const result = await buildMarketEarnings(ctx, {
+    now: NOW,
+    zone: "Europe/Berlin",
+    universe: {
+      configured: true,
+      entries: [
+        { symbol: "AAPL", name: "Apple Inc." },
+        { symbol: "MSFT", name: "Microsoft Corp." },
+      ],
+    },
+  });
+  const earningsCalls = requests.filter(
+    (url) => url.searchParams.get("kind") === "earnings",
+  );
+  assert.equal(earningsCalls.length, 1);
+  assert.equal(earningsCalls[0]?.searchParams.get("symbol"), "AAPL");
+  // Repeated dashboard refresh inside the short TTL reuses the cached result.
+  await buildMarketEarnings(ctx, {
+    now: NOW + 30_000,
+    zone: "Europe/Berlin",
+    universe: {
+      configured: true,
+      entries: [
+        { symbol: "AAPL", name: "Apple Inc." },
+        { symbol: "MSFT", name: "Microsoft Corp." },
+      ],
+    },
+  });
+  assert.equal(
+    requests.filter((url) => url.searchParams.get("kind") === "earnings")
+      .length,
+    1,
+  );
+  assert.equal(result.configured, true);
+  assert.match(result.source, /Marktuniversum/);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0]?.symbol, "AAPL");
+  assert.equal(result.events[0]?.name, "Apple Inc.");
+  assert.equal(result.events[0]?.date, "2026-12-29");
+  assert.equal(result.events[0]?.session, "after");
+  assert.equal(result.events[0]?.epsEstimate, 2.1);
+  assert.ok(
+    result.gaps.some(
+      (gap) =>
+        gap.code === "omitted" &&
+        gap.message.includes("Markt-Earnings-Limit von 1"),
+    ),
+  );
+});

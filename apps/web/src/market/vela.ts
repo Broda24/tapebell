@@ -1,6 +1,5 @@
 import { PineWorkerEngine } from "@luxalgo/vela-pinets";
-import { registerLocale, registerSymbolRanking } from "@luxalgo/vela/plugin";
-import de from "@luxalgo/vela/locales/de";
+import { registerSymbolRanking } from "@luxalgo/vela/plugin";
 import {
   VelaWorkspace,
   type CellSeed,
@@ -8,20 +7,27 @@ import {
   type VelaWorkspaceOptions,
 } from "@luxalgo/vela/workspace";
 import type { Profile } from "@tapebell/contracts";
+import { ensureVelaLocale } from "../velaLocale";
 import type { TapebellProvider } from "./provider";
 import { PROVIDER_NAME } from "./provider";
 
-let localeRegistered = false;
+export { ensureVelaLocale };
 
-export function ensureVelaLocale(): void {
-  if (localeRegistered) return;
-  registerLocale(de);
+/** Requested chart depth; Vela streams older chunks behind the first paint. */
+export const CHART_HISTORY_BARS = 50_000;
+/** Multi-chart cells stay lighter; full depth is available in the single chart. */
+export const CHART_MULTI_HISTORY_BARS = 2_000;
+
+let symbolRankingRegistered = false;
+
+function ensureSymbolRanking(): void {
+  if (symbolRankingRegistered) return;
   // Die leere Ticker-ID hält leere Chartzellen ohne Vela-Fehlertoast
   // auflösbar, darf aber nicht im Symbol-Picker erscheinen.
   registerSymbolRanking((pool) =>
     pool.filter((symbol) => symbol.ticker.trim() !== ""),
   );
-  localeRegistered = true;
+  symbolRankingRegistered = true;
 }
 
 export interface MarketWorkspaceOptions {
@@ -40,11 +46,15 @@ export function createMarketWorkspace(
   options: MarketWorkspaceOptions,
 ): VelaWorkspace {
   ensureVelaLocale();
+  ensureSymbolRanking();
   const workspaceOptions: VelaWorkspaceOptions = {
     layout: options.layout,
     cells: options.cells,
     timeframe: options.timeframe ?? "D",
-    bars: 500,
+    bars:
+      options.layout === false
+        ? CHART_HISTORY_BARS
+        : CHART_MULTI_HISTORY_BARS,
     theme: "dark",
     locale: options.p.locale,
     hourCycle: options.p.clock24 ? "h23" : "h12",

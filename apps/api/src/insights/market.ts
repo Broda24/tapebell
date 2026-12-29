@@ -5,6 +5,7 @@ import {
   companionQuote as companionQuoteRequest,
   type CompanionFailureReason,
 } from "../market/companion";
+import { sanitizeQuoteBook } from "../market/validate";
 import {
   envValue,
   fetchJson,
@@ -385,19 +386,25 @@ export function parseAlpacaSnapshotQuote(
     parseTime(dailyBar?.t) ??
     parseTime(minuteBar?.t) ??
     parseTime(latestQuote?.t);
+  const book = sanitizeQuoteBook(
+    price,
+    finiteNumber(latestQuote?.bp),
+    finiteNumber(latestQuote?.ap),
+  );
   return {
     symbol,
     price,
     previousClose,
     change,
     changePercent,
-    bid: finiteNumber(latestQuote?.bp),
-    ask: finiteNumber(latestQuote?.ap),
+    bid: book.bid,
+    ask: book.ask,
     time,
     feed: cfg.feed,
     delayed: cfg.delayed,
     currency: "USD",
     source: `Alpaca (${cfg.feed}, ${cfg.adjustment})`,
+    book: book.book,
   };
 }
 
@@ -474,19 +481,21 @@ function quoteFromValues(
     change !== null && previousClose !== null
       ? (change / previousClose) * 100
       : null;
+  const book = sanitizeQuoteBook(values.price, values.bid, values.ask);
   return {
     symbol,
     price: values.price,
     previousClose,
     change,
     changePercent,
-    bid: values.bid,
-    ask: values.ask,
+    bid: book.bid,
+    ask: book.ask,
     time: values.time,
     feed: values.feed,
     delayed: values.delayed,
     currency: values.currency,
     source: values.source,
+    book: book.book,
   };
 }
 
@@ -562,6 +571,12 @@ async function internalQuote(
     change !== null && previousClose !== null && previousClose > 0
       ? (change / previousClose) * 100
       : null;
+  const rawBook = asRecord(rec.book);
+  const rawBid =
+    finiteNumber(rawBook?.rawBid) ?? finiteNumber(rec.bid);
+  const rawAsk =
+    finiteNumber(rawBook?.rawAsk) ?? finiteNumber(rec.ask);
+  const book = sanitizeQuoteBook(price, rawBid, rawAsk);
   return {
     quote: {
       symbol,
@@ -569,13 +584,14 @@ async function internalQuote(
       previousClose,
       change,
       changePercent,
-      bid: finiteNumber(rec.bid),
-      ask: finiteNumber(rec.ask),
+      bid: book.bid,
+      ask: book.ask,
       time,
       feed,
       delayed: typeof rec.delayed === "boolean" ? rec.delayed : null,
       currency,
       source: `market.quote${feed ? ` (${feed})` : ""}`,
+      book: book.book,
     },
   };
 }
@@ -1078,6 +1094,12 @@ export function finalizeQuotes(
     const bars = barsBatch?.bars[symbol] ?? [];
     if (existing) {
       const quote: Quote = { ...existing };
+      if (!quote.book) {
+        const book = sanitizeQuoteBook(quote.price, quote.bid, quote.ask);
+        quote.bid = book.bid;
+        quote.ask = book.ask;
+        quote.book = book.book;
+      }
       if (quote.previousClose === null && bars.length > 0) {
         const previousClose = previousCloseForQuote(symbol, quote.time, bars);
         const price = quote.price;

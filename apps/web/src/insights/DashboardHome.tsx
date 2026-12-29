@@ -73,7 +73,7 @@ const MODULE_KEYS = [
   ["watchlist", "Watchlist"],
   ["heatmap", "Sektor-Heatmap"],
   ["events", "Heute wichtig"],
-  ["earnings", "Nächste Earnings"],
+  ["earnings", "Earnings"],
   ["opportunities", "Chancen"],
   ["news", "Nachrichten"],
   ["movers", "Gewinner / Verlierer"],
@@ -86,6 +86,19 @@ const DEFAULT_VISIBILITY: Visibility = Object.fromEntries(
   MODULE_KEYS.map(([key]) => [key, true]),
 ) as Visibility;
 const VISIBILITY_KEY = "tapebell:dashboard:visibility:v1";
+
+type GapLike = DashboardData["gaps"][number];
+type MarketEarningsBlock = {
+  date: string;
+  events: EarningsEvent[];
+  source: string;
+  configured: boolean;
+  asOf: number | null;
+  gaps: GapLike[];
+};
+type DashboardWithMarketEarnings = DashboardData & {
+  marketEarnings?: MarketEarningsBlock;
+};
 
 function loadVisibility(): Visibility {
   try {
@@ -153,6 +166,101 @@ function shortSource(source: string | null | undefined): string {
   return source.split(" (")[0]!.split(" · ")[0]!.slice(0, 24);
 }
 
+function sourceLabel(source: string | null | undefined): string {
+  if (!source) return "Quelle unbekannt";
+  const value = source.trim();
+  if (/^INSIGHTS_NEWS_URL$/i.test(value) || /^news$/i.test(value))
+    return "Nachrichtenquelle";
+  if (/^INSIGHTS_CALENDAR_URL$/i.test(value)) return "Kalenderquelle";
+  if (/^INSIGHTS_/i.test(value)) return "Datenquelle";
+  if (/^ALPACA_/i.test(value)) return "Marktdatenquelle";
+  if (/^MARKET_/i.test(value)) return "Marktdatenquelle";
+  if (/finance\.summary|\/api\/finance/i.test(value)) return "Finanzdienst";
+  if (/yfinance Companion \(news\)/i.test(value)) return "yfinance Companion";
+  if (/yfinance Companion \(earnings\)/i.test(value)) return "yfinance Companion";
+  if (/^Earnings heute$/i.test(value)) return "Earnings heute";
+  return shortSource(value);
+}
+
+const AREA_LABELS: Record<string, string> = {
+  quotes: "Kurse",
+  bars: "Tagesbars",
+  universe: "Marktuniversum",
+  news: "Nachrichten",
+  earnings: "Earnings",
+  calendar: "Kalender",
+  portfolio: "Depot",
+  options: "Optionsdaten",
+  indices: "Indizes",
+  volatility: "Volatilität",
+  today: "Heutige Ereignisse",
+  watchlist: "Watchlist",
+};
+
+function friendlyArea(area: string): string {
+  if (AREA_LABELS[area]) return AREA_LABELS[area]!;
+  const cleaned = cleanUserText(area);
+  return cleaned || "Datenquelle";
+}
+
+function looksTechnical(raw: string): boolean {
+  return /INSIGHTS_[A-Z0-9_]+|MARKET_[A-Z0-9_]+|ALPACA_[A-Z0-9_]+|\/api\/|HTTP\s*\d{3}|\bHTTP\b|\bENV\b|MARKET_COMPANION|\bToken\b|nicht konfiguriert|unconfigured/i.test(
+    raw,
+  );
+}
+
+function friendlyGapText(
+  gap: GapLike | null | undefined,
+  fallback: string,
+): { text: string; setup: boolean } {
+  if (!gap) return { text: fallback, setup: false };
+  const raw = gap.message.trim();
+  const setup = gap.code === "unconfigured";
+  if (!raw || looksTechnical(raw)) return { text: fallback, setup: setup || looksTechnical(raw) };
+  return { text: raw, setup };
+}
+
+function friendlyError(
+  error: string | null | undefined,
+  fallback = "Dienst vorübergehend nicht verfügbar. Bitte später erneut versuchen.",
+): string {
+  if (!error) return fallback;
+  if (looksTechnical(error) || /\(\d{3}\)/.test(error)) return fallback;
+  return error;
+}
+
+const TECHNICAL_LABELS: Record<string, string> = {
+  time_of_day_unknown: "Earnings-Zeitpunkt noch unbekannt",
+  time_unknown: "Earnings-Zeitpunkt noch unbekannt",
+  date_unknown: "Earnings-Datum noch unbekannt",
+  earnings_date_unknown: "Earnings-Datum noch unbekannt",
+  no_upcoming_earnings: "Keine anstehenden Earnings gefunden",
+  unknown: "unbekannt",
+};
+
+function cleanUserText(value: string | null | undefined): string {
+  let text = (value ?? "").trim();
+  if (!text) return "";
+  if (/^Datenquelle\s*[—–-]?$/i.test(text)) return "";
+  text = text.replace(/\s*·?\s*Datenquelle\s*[—–-]?\s*$/i, "").trim();
+  text = text.replace(/\bearnings:([a-z0-9_]+)\b/gi, (_match, code: string) => {
+    const key = code.toLowerCase();
+    return TECHNICAL_LABELS[key] ?? `Earnings: ${key.replace(/_/g, " ")}`;
+  });
+  // Never leak raw ENV names, HTTP codes or token labels into primary text.
+  text = text.replace(
+    /\b(?:INSIGHTS|ALPACA|MARKET|FINANCE)_[A-Z0-9_]+\b/gi,
+    "Datenquelle",
+  );
+  text = text.replace(/\bHTTP\s*\d{3}\b/gi, "Dienstfehler");
+  text = text.replace(/\bToken\b/gi, "Zugang");
+  text = text.replace(/\b([a-z0-9]+(?:_[a-z0-9]+)+)\b/g, (match) =>
+    match.split("_").join(" "),
+  );
+  if (/^Datenquelle\s*[—–-]?$/i.test(text)) return "";
+  return text;
+}
+
 function formatTriggerValue(
   field: string,
   value: number | boolean | null,
@@ -174,10 +282,10 @@ const MODULE_HINTS: Record<ModuleKey, string> = {
   metrics: "Depotwert, Vorbewertung, Indizes und Marktstimmung",
   watchlist: "Favoriten mit Kurs, Verlauf und Tagesänderung",
   heatmap: "Sektoren und Einzelwerte als Heatmap",
-  events: "Alarme, Risiken und offene Orders",
-  earnings: "Anstehende Termine für Depot und Watchlist",
+  events: "Alarme, Risiken, offene Orders und weitere heutige Ereignisse wie Earnings",
+  earnings: "Earnings heute marktweit sowie eigene Termine für Depot und Watchlist",
   opportunities: "Treffer aus gespeicherten Screener-Regeln",
-  news: "Meldungen mit Portfolio- oder Watchlist-Bezug",
+  news: "Meldungen für dich (Depot/Watchlist) und für den Gesamtmarkt",
   movers: "Größte Tagesgewinner und -verlierer",
   options: "Optionsketten-Aktivität nach Volumen × Markpreis",
   calendar: "Makro- und Zentralbanktermine",
@@ -252,6 +360,29 @@ function Empty({ children }: { children: ReactNode }) {
   return <div className="dh-empty">{children}</div>;
 }
 
+function GapEmpty({
+  gap,
+  fallback,
+  onSetup,
+}: {
+  gap?: GapLike | null;
+  fallback: string;
+  onSetup: () => void;
+}) {
+  const info = friendlyGapText(gap, fallback);
+  return (
+    <Empty>
+      <p>{info.text}</p>
+      {info.setup && (
+        <button type="button" className="dh-link" onClick={onSetup}>
+          In Datenquellen einrichten
+          <ArrowRight aria-hidden="true" />
+        </button>
+      )}
+    </Empty>
+  );
+}
+
 function sessionHeadline(session: DashboardData["session"] | undefined, market: string): string {
   const state = session?.state ?? "closed";
   if (state === "open") return market === "USA" ? "US-Handel geöffnet" : `${market}-Handel geöffnet`;
@@ -272,7 +403,9 @@ function moversCurrency(cells: MarketCell[]): string {
 }
 
 function earningsName(event: EarningsEvent): string {
-  return event.name?.trim() ? event.name : "Name unbekannt";
+  const name = event.name?.trim();
+  if (name) return name;
+  return event.symbol.trim() || "Unternehmen nicht angegeben";
 }
 
 function earningsStatusText(event: EarningsEvent): string {
@@ -283,10 +416,24 @@ function earningsStatusText(event: EarningsEvent): string {
         ? "Nach Börsenschluss"
         : event.session === "during"
           ? "Während der Sitzung"
-          : "Zeitlage unbekannt";
+          : "Zeitpunkt unbekannt";
   if (event.status === "estimated") return `${session} · geschätzt`;
   if (event.status === "unknown") return `${session} · unbestätigt`;
   return session;
+}
+
+function earningsSecondary(event: EarningsEvent, p: Profile): string {
+  const parts: string[] = [];
+  const name = event.name?.trim();
+  if (name && name !== event.symbol) parts.push(name);
+  if (event.epsEstimate !== null) {
+    parts.push(`EPS-Schätzung ${fmtNumber(event.epsEstimate, p.locale, 2)}`);
+  } else if (event.revenueEstimate !== null) {
+    parts.push(
+      `Umsatz-Schätzung ${fmtCompact(event.revenueEstimate, p.locale)}`,
+    );
+  }
+  return parts.join(" · ");
 }
 
 function weekdayShort(event: { date: string | null; time: number | null }, p: Profile): string {
@@ -340,9 +487,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [expandedHeat, setExpandedHeat] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
+  const [earningsOpen, setEarningsOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
   const [depotOpen, setDepotOpen] = useState(false);
   const [newsTab, setNewsTab] = useState<"personal" | "market">("personal");
+  const [earningsTab, setEarningsTab] = useState<"today" | "mine">("today");
   const [heatPeriod, setHeatPeriod] = useState<"1D" | "1W" | "1M">("1D");
   const [heatWeight, setHeatWeight] = useState<"equal" | "volume">("volume");
   const [addOpen, setAddOpen] = useState(false);
@@ -358,7 +507,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     }
   }, [visibility]);
 
-  const dashboardResource = useResource<DashboardData>(
+  const dashboardResource = useResource<DashboardWithMarketEarnings>(
     `dh:dashboard:${symbolKey}|${p.market}|${p.zone}`,
     (signal) => {
       const query = new URLSearchParams({
@@ -366,7 +515,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         market: p.market,
         zone: p.zone,
       });
-      return api<DashboardData>(
+      return api<DashboardWithMarketEarnings>(
         `insights/dashboard?${query.toString()}`,
         undefined,
         signal,
@@ -427,13 +576,12 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     25_000,
   );
 
-  const newsResource = useResource<NewsResponse>(
-    `dh:news:${symbolKey}|${portfolioSymbols}`,
+  const personalNewsResource = useResource<NewsResponse>(
+    `dh:news:personal:${symbolKey}|${portfolioSymbols}`,
     (signal) => {
       const query = new URLSearchParams({
         watchlist: symbolKey,
         portfolio: portfolioSymbols,
-        market: p.market,
         limit: "20",
       });
       return api<NewsResponse>(
@@ -443,6 +591,17 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       );
     },
     24_000,
+  );
+
+  const marketNewsResource = useResource<NewsResponse>(
+    "dh:news:market",
+    (signal) =>
+      api<NewsResponse>(
+        `insights/news?${new URLSearchParams({ scope: "market", limit: "20" }).toString()}`,
+        undefined,
+        signal,
+      ),
+    30_000,
   );
 
   const oppsResource = useResource<OpportunitiesResponse>(
@@ -488,7 +647,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           gaps: [
             {
               area: "options",
-              code: "unconfigured" as const,
+              code: "partial" as const,
               message:
                 "Keine Watchlist- oder Depot-Symbole für Optionsaktivität vorhanden.",
             },
@@ -649,6 +808,24 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const portfolioNotes = [
     ...new Set([...(finance?.notes ?? []), ...(portfolio?.notes ?? [])]),
   ];
+  const portfolioPositions = portfolio?.positions
+    ? portfolio.positions.map((pos) => ({
+        symbol: pos.symbol,
+        quantity: pos.quantity,
+        price: pos.price ?? null,
+        currency: pos.currency ?? null,
+        value: pos.value ?? null,
+      }))
+    : (finance?.positions ?? []).map((pos) => ({
+        symbol: pos.symbol,
+        quantity: pos.quantity,
+        price: null as number | null,
+        currency: null as string | null,
+        value: null as number | null,
+      }));
+  const depotLoading =
+    (dashboardResource.loading && !dash) ||
+    (financeResource.loading && !finance && !portfolio);
 
   const performance = performanceResource.data;
   const ytdSeries = performance?.available
@@ -675,29 +852,39 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
 
   const sectors = market?.sectors ?? [];
 
-  // Today's relevant events (alarms, risks, open orders, feed gaps).
+  // Today's relevant events (alarms, risks, open orders, today's earnings).
+  // Technical feed failures stay in diagnostics instead of becoming user events.
   const todayItems = useMemo(() => {
     if (!dash) return [];
     const items: Array<{
       id: string;
-      kind: "Alarm" | "Risiko" | "Order" | "Feed";
+      kind: "Alarm" | "Risiko" | "Order" | "Earnings";
       title: string;
       detail: string;
       time: number | null;
       symbol: string | null;
     }> = [];
     for (const alert of dash.today.alerts) {
+      const title =
+        cleanUserText(alert.title) ||
+        cleanUserText(alert.lastMessage) ||
+        "Alarm";
+      const detailParts = [
+        alert.symbol,
+        cleanUserText(alert.lastMessage),
+        cleanUserText(alert.status),
+        alert.enabled === false ? "pausiert" : null,
+        alert.lastValue !== null
+          ? formatTriggerValue("price", alert.lastValue, null, p.locale)
+          : null,
+      ].filter(
+        (part): part is string => Boolean(part && part !== title),
+      );
       items.push({
         id: `alert-${alert.id}`,
         kind: "Alarm",
-        title: alert.title,
-        detail: [
-          alert.symbol,
-          alert.lastMessage ?? alert.status ?? (alert.enabled === false ? "pausiert" : "aktiv"),
-          alert.lastValue !== null ? formatTriggerValue("price", alert.lastValue, null, p.locale) : null,
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        title,
+        detail: [...new Set(detailParts)].join(" · "),
         time: alert.lastEventAt ?? alert.lastCheck,
         symbol: alert.symbol,
       });
@@ -717,20 +904,30 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       items.push({
         id: `risk-${risk.id}`,
         kind: "Risiko",
-        title: risk.title,
-        detail: risk.detail,
+        title: cleanUserText(risk.title) || "Risiko",
+        detail: cleanUserText(risk.detail),
         time: null,
         symbol: null,
       });
     }
-    for (const gap of dash.today.feedFailures) {
+    for (const event of dash.marketEarnings?.events ?? []) {
+      const name = event.name?.trim();
+      const label = event.symbol || name || "Unternehmen";
+      const detailParts = [
+        name && name !== event.symbol ? name : null,
+        earningsStatusText(event),
+        event.epsEstimate !== null
+          ? `EPS-Schätzung ${fmtNumber(event.epsEstimate, p.locale, 2)}`
+          : null,
+        sourceLabel(event.source),
+      ].filter((part): part is string => Boolean(part));
       items.push({
-        id: `feed-${gap.code}-${gap.message}`,
-        kind: "Feed",
-        title: gap.message,
-        detail: gap.symbols?.slice(0, 6).join(", ") ?? "Datenquelle",
-        time: null,
-        symbol: null,
+        id: `earnings-${event.symbol}-${event.date ?? ""}-${event.time ?? event.session}`,
+        kind: "Earnings",
+        title: `${label} · Earnings heute`,
+        detail: detailParts.join(" · "),
+        time: event.time,
+        symbol: event.symbol || null,
       });
     }
     return items.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
@@ -751,15 +948,185 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         return at - bt;
       });
     const pool = upcoming.length ? upcoming : events;
-    return pool.slice(0, 4);
+    return pool;
   }, [calendarResource.data]);
 
-  const newsItems = newsResource.data?.items ?? [];
-  const personalNews = newsItems.filter(
+  const activeNewsResource =
+    newsTab === "personal" ? personalNewsResource : marketNewsResource;
+  const activeNewsData = activeNewsResource.data;
+  const personalNewsItems = (personalNewsResource.data?.items ?? []).filter(
     (item) => item.relevance.portfolio || item.relevance.watchlist,
   );
+  const marketNewsItems = marketNewsResource.data?.items ?? [];
   const displayedNews =
-    newsTab === "personal" ? personalNews : newsItems;
+    newsTab === "personal" ? personalNewsItems : marketNewsItems;
+  const activeNewsGaps = activeNewsData?.gaps ?? [];
+
+  const marketEarnings = dash?.marketEarnings;
+  const marketEarningsEvents = marketEarnings?.events ?? [];
+  const myEarningsEvents = dash?.earnings ?? [];
+  const activeEarningsEvents =
+    earningsTab === "today" ? marketEarningsEvents : myEarningsEvents;
+  const activeEarningsGaps =
+    earningsTab === "today"
+      ? (marketEarnings?.gaps ?? [])
+      : (dash?.gaps.filter((gap) => gap.area === "earnings") ?? []);
+
+  const diagnosisSources = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        role: string;
+        name: string;
+        configured: boolean;
+        ok: boolean;
+        asOf: number | null;
+        message?: string;
+      }
+    >();
+    const add = (item: {
+      role: string;
+      name: string;
+      configured: boolean;
+      ok: boolean;
+      asOf: number | null;
+      message?: string;
+    }) => {
+      const key = `${item.role}|${item.name}`;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { ...item });
+        return;
+      }
+      existing.configured = existing.configured || item.configured;
+      existing.ok = existing.ok || item.ok;
+      if (
+        item.asOf !== null &&
+        (existing.asOf === null || item.asOf > existing.asOf)
+      )
+        existing.asOf = item.asOf;
+      if (!existing.message && item.message) existing.message = item.message;
+    };
+    for (const source of dash?.sources ?? []) {
+      add({
+        role: source.role,
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    for (const source of market?.sources ?? []) {
+      add({
+        role: source.role,
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    for (const source of optionsResource.data?.sources ?? []) {
+      add({
+        role: source.role,
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    for (const source of calendarResource.data?.sources ?? []) {
+      add({
+        role: source.role,
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    if (personalNewsResource.data) {
+      const source = personalNewsResource.data.source;
+      add({
+        role: "Nachrichten (Für mich)",
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    if (marketNewsResource.data) {
+      const source = marketNewsResource.data.source;
+      add({
+        role: "Nachrichten (Gesamtmarkt)",
+        name: source.name,
+        configured: source.configured,
+        ok: source.ok,
+        asOf: source.asOf,
+        message: source.message,
+      });
+    }
+    if (marketEarnings) {
+      add({
+        role: "Earnings heute",
+        name: marketEarnings.source,
+        configured: marketEarnings.configured,
+        ok:
+          marketEarnings.configured &&
+          !marketEarnings.gaps.some((gap) => gap.code === "unavailable"),
+        asOf: marketEarnings.asOf,
+        message: marketEarnings.gaps[0]?.message,
+      });
+    }
+    return [...map.values()];
+  }, [
+    dash,
+    market,
+    optionsResource.data,
+    calendarResource.data,
+    personalNewsResource.data,
+    marketNewsResource.data,
+    marketEarnings,
+  ]);
+
+  const diagnosisGaps = useMemo(() => {
+    const map = new Map<string, GapLike>();
+    const add = (gap: GapLike) => {
+      const key = `${gap.area}|${gap.code}|${gap.message}`;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { ...gap });
+        return;
+      }
+      if (gap.symbols?.length) {
+        existing.symbols = [
+          ...new Set([...(existing.symbols ?? []), ...gap.symbols]),
+        ].slice(0, 60);
+      }
+    };
+    for (const gap of dash?.gaps ?? []) add(gap);
+    for (const gap of dash?.today.feedFailures ?? []) add(gap);
+    for (const gap of market?.gaps ?? []) add(gap);
+    for (const gap of personalNewsResource.data?.gaps ?? []) add(gap);
+    for (const gap of marketNewsResource.data?.gaps ?? []) add(gap);
+    for (const gap of calendarResource.data?.gaps ?? []) add(gap);
+    for (const gap of marketEarnings?.gaps ?? []) add(gap);
+    for (const gap of oppsResource.data?.gaps ?? []) add(gap);
+    for (const gap of optionsResource.data?.gaps ?? []) add(gap);
+    return [...map.values()];
+  }, [
+    dash,
+    market,
+    personalNewsResource.data,
+    marketNewsResource.data,
+    calendarResource.data,
+    marketEarnings,
+    oppsResource.data,
+    optionsResource.data,
+  ]);
 
   const movers = useMemo(() => {
     const valid = flatCells.filter(
@@ -791,14 +1158,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const renderHeatmap = (expanded: boolean) => (
     <div className={`dh-heat ${expanded ? "dh-heat-expanded" : ""}`}>
       {sectors.length === 0 ? (
-        <Empty>
-          {marketResource.loading
-            ? "Marktbreite und Sektoren werden geladen …"
-            : marketResource.error
-              ? `Sektordaten nicht verfügbar: ${marketResource.error}`
-              : market?.gaps[0]?.message ??
-                "Kein Marktuniversum konfiguriert; keine Heatmap-Daten verfügbar."}
-        </Empty>
+        marketResource.loading ? (
+          <Empty>Marktbreite und Sektoren werden geladen …</Empty>
+        ) : marketResource.error ? (
+          <Empty>
+            Sektordaten sind derzeit nicht verfügbar.{" "}
+            {friendlyError(marketResource.error)}
+          </Empty>
+        ) : (
+          <GapEmpty
+            gap={market?.gaps.find((gap) => gap.area === "universe") ?? market?.gaps[0]}
+            fallback="Für Heatmap und Marktbreite fehlt ein Marktuniversum. Richte es in den Datenquellen ein."
+            onSetup={() => go("D20")}
+          />
+        )
       ) : (
         sectors.map((sector) => (
           <section
@@ -913,7 +1286,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               marketResource.reload();
               financeResource.reload();
               calendarResource.reload();
-              newsResource.reload();
+              personalNewsResource.reload();
+              marketNewsResource.reload();
               oppsResource.reload();
               optionsResource.reload();
               performanceResource.reload();
@@ -928,21 +1302,21 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         <div className="dh-error-row">
           {dashboardResource.error && (
             <ErrorNote
-              message={dashboardResource.error}
+              message={friendlyError(dashboardResource.error)}
               onRetry={dashboardResource.reload}
               stale={Boolean(dash)}
             />
           )}
           {marketResource.error && (
             <ErrorNote
-              message={marketResource.error}
+              message={friendlyError(marketResource.error)}
               onRetry={marketResource.reload}
               stale={Boolean(market)}
             />
           )}
           {financeResource.error && !dash?.portfolio && (
             <ErrorNote
-              message={financeResource.error}
+              message={friendlyError(financeResource.error)}
               onRetry={financeResource.reload}
             />
           )}
@@ -1224,7 +1598,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                           <td>
                             <Sparkline
                               values={row?.sparkline ?? null}
-                              width={58}
+                              width={44}
                               height={18}
                               label={`${symbol} Verlauf`}
                             />
@@ -1263,7 +1637,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             )}
             {dash?.gaps.some((gap) => gap.area === "watchlist") && (
               <p className="dh-inline-warn">
-                {dash.gaps.find((gap) => gap.area === "watchlist")!.message}
+                {friendlyGapText(
+                  dash.gaps.find((gap) => gap.area === "watchlist"),
+                  "Hinweis zur Watchlist: nicht alle Titel konnten geladen werden.",
+                ).text}
               </p>
             )}
             <div className="dh-card-foot-row">
@@ -1273,7 +1650,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   className="dh-link"
                   onClick={() => go("D03")}
                 >
-                  Alle {p.watchlist.length} Titel anzeigen
+                  {p.watchlist.length <= 9
+                    ? "Watchlist verwalten"
+                    : `Alle ${p.watchlist.length} Titel anzeigen`}
                   <ArrowRight aria-hidden="true" />
                 </button>
               ) : (
@@ -1347,7 +1726,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           >
             <PanelState
               loading={marketResource.loading && !market}
-              error={marketResource.error}
+              error={marketResource.error ? friendlyError(marketResource.error) : null}
               onRetry={marketResource.reload}
             >
               {renderHeatmap(false)}
@@ -1385,6 +1764,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   <span>
                     {dash.today.alerts.length} Alarme · {dash.today.orders.length} Orders ·{" "}
                     {dash.today.risks.length} Risiken
+                    {marketEarningsEvents.length
+                      ? ` · ${marketEarningsEvents.length} Earnings heute`
+                      : ""}
                   </span>
                 ) : undefined
               }
@@ -1392,80 +1774,175 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               {!dash && dashboardResource.loading ? (
                 <Loading label="Ereignisse werden geladen …" />
               ) : todayItems.length === 0 ? (
-                <Empty>Keine wichtigen Ereignisse vorhanden.</Empty>
+                <Empty>Keine wichtigen Ereignisse für heute vorhanden.</Empty>
               ) : (
-                <ul className="dh-event-list">
-                  {todayItems.slice(0, 4).map((item) => (
-                    <li key={item.id}>
-                      <span className={`dh-event-kind dh-event-${item.kind.toLowerCase()}`}>
-                        {item.kind}
-                      </span>
-                      <span className="dh-event-text" title={item.detail}>
-                        <button
-                          type="button"
-                          className="dh-event-title"
-                          onClick={() =>
-                            item.symbol ? openSymbol(item.symbol) : setEventsOpen(true)
-                          }
-                        >
-                          {item.title}
-                        </button>
-                        {item.detail && <small>{item.detail}</small>}
-                      </span>
-                      <time>
-                        {item.time ? fmtTime(item.time, localeProfile) : "—"}
-                      </time>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="dh-event-list">
+                    {todayItems.slice(0, 4).map((item) => (
+                      <li key={item.id}>
+                        <span className={`dh-event-kind dh-event-${item.kind.toLowerCase()}`}>
+                          {item.kind}
+                        </span>
+                        <span className="dh-event-text" title={item.detail}>
+                          <button
+                            type="button"
+                            className="dh-event-title"
+                            onClick={() =>
+                              item.symbol ? openSymbol(item.symbol) : setEventsOpen(true)
+                            }
+                          >
+                            {item.title}
+                          </button>
+                          {item.detail && <small>{item.detail}</small>}
+                        </span>
+                        <time>
+                          {item.time ? fmtTime(item.time, localeProfile) : "—"}
+                        </time>
+                      </li>
+                    ))}
+                  </ul>
+                  {todayItems.length > 4 && (
+                    <button
+                      type="button"
+                      className="dh-link dh-list-more"
+                      onClick={() => setEventsOpen(true)}
+                    >
+                      +{todayItems.length - 4} weitere
+                      <ArrowRight aria-hidden="true" />
+                    </button>
+                  )}
+                </>
               )}
             </Card>
           )}
 
           {visibility.earnings && (
             <Card
-              title="Nächste Earnings"
-              subtitle="Depot + Watchlist"
+              title="Earnings"
+              subtitle={
+                <span className="dh-tabs" role="tablist" aria-label="Earnings-Ansicht">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={earningsTab === "today"}
+                    className={earningsTab === "today" ? "dh-tab-active" : ""}
+                    onClick={() => setEarningsTab("today")}
+                  >
+                    Earnings heute
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={earningsTab === "mine"}
+                    className={earningsTab === "mine" ? "dh-tab-active" : ""}
+                    onClick={() => setEarningsTab("mine")}
+                  >
+                    Meine Earnings
+                  </button>
+                </span>
+              }
               source={
-                dash ? (
+                earningsTab === "today" ? (
+                  marketEarnings ? (
+                    <span>
+                      {marketEarningsEvents.length} Termine heute · Quelle{" "}
+                      {sourceLabel(marketEarnings.source)}
+                      {marketEarnings.asOf
+                        ? ` · Stand ${fmtDate(marketEarnings.asOf, localeProfile)}`
+                        : ""}
+                    </span>
+                  ) : dashboardResource.loading ? (
+                    "Earnings heute werden geladen"
+                  ) : undefined
+                ) : dash ? (
                   <span>
-                    {dash.earnings.length} kommende Termine · Quelle yfinance Companion
+                    {myEarningsEvents.length} kommende Termine · Quelle{" "}
+                    {sourceLabel(
+                      myEarningsEvents[0]?.source ??
+                        "yfinance Companion (earnings)",
+                    )}
+                    {myEarningsEvents[0]?.updatedAt
+                      ? ` · Stand ${fmtDate(myEarningsEvents[0].updatedAt, localeProfile)}`
+                      : ""}
                   </span>
                 ) : undefined
               }
             >
               {!dash && dashboardResource.loading ? (
                 <Loading label="Earnings werden geladen …" />
-              ) : (dash?.earnings ?? []).length === 0 ? (
-                <Empty>
-                  {dash?.gaps.find((gap) => gap.area === "earnings")?.message ??
-                    "Keine anstehenden Earnings-Termine für Depot und Watchlist."}
-                </Empty>
+              ) : activeEarningsEvents.length === 0 ? (
+                <GapEmpty
+                  gap={activeEarningsGaps[0]}
+                  fallback={
+                    earningsTab === "today"
+                      ? activeEarningsGaps[0]?.code === "unconfigured" ||
+                        marketEarnings?.configured === false
+                        ? "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig."
+                        : "Keine Earnings-Termine für heute verfügbar."
+                      : activeEarningsGaps[0]?.code === "unconfigured"
+                        ? "Für Earnings fehlt eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                        : "Keine anstehenden Earnings-Termine für Depot und Watchlist."
+                  }
+                  onSetup={() => go("D20")}
+                />
               ) : (
-                <ul className="dh-earnings-list">
-                  {(dash?.earnings ?? []).slice(0, 4).map((event) => (
-                    <li key={`${event.symbol}-${event.date ?? event.time}`}>
-                      <span className="dh-earnings-date">{earningsDay(event)}</span>
-                      <span className="dh-earnings-name">
-                        <button
-                          type="button"
-                          className="dh-event-title"
-                          onClick={() => openSymbol(event.symbol)}
+                <>
+                  <ul className="dh-earnings-list">
+                    {activeEarningsEvents.slice(0, 4).map((event) => {
+                      const secondary = earningsSecondary(event, p);
+                      const priceLabel =
+                        earningsTab === "today" && event.time
+                          ? fmtTime(event.time, localeProfile)
+                          : earningsDay(event);
+                      return (
+                        <li
+                          key={`${event.symbol}-${event.date ?? event.time}-${event.session}`}
                         >
-                          {event.symbol}
-                        </button>
-                        <small>{earningsName(event)}</small>
-                      </span>
-                      <span
-                        className={`dh-earnings-session ${
-                          event.status === "estimated" ? "dh-earnings-estimated" : ""
-                        }`}
-                      >
-                        {earningsStatusText(event)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                          <span className="dh-earnings-date">{priceLabel}</span>
+                          <span className="dh-earnings-name">
+                            {event.symbol ? (
+                              <button
+                                type="button"
+                                className="dh-event-title"
+                                onClick={() => openSymbol(event.symbol)}
+                              >
+                                {event.symbol}
+                              </button>
+                            ) : (
+                              <span className="dh-sym">{earningsName(event)}</span>
+                            )}
+                            {secondary && <small title={secondary}>{secondary}</small>}
+                          </span>
+                          <span
+                            className={`dh-earnings-session ${
+                              event.status === "estimated" ? "dh-earnings-estimated" : ""
+                            }`}
+                            title={`${earningsStatusText(event)}${
+                              earningsTab !== "today" && event.time
+                                ? ` · ${fmtTime(event.time, localeProfile)}`
+                                : ""
+                            }`}
+                          >
+                            {earningsStatusText(event)}
+                            {earningsTab !== "today" && event.time
+                              ? ` · ${fmtTime(event.time, localeProfile)}`
+                              : ""}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {activeEarningsEvents.length > 4 && (
+                    <button
+                      type="button"
+                      className="dh-link dh-list-more"
+                      onClick={() => setEarningsOpen(true)}
+                    >
+                      +{activeEarningsEvents.length - 4} weitere
+                      <ArrowRight aria-hidden="true" />
+                    </button>
+                  )}
+                </>
               )}
             </Card>
           )}
@@ -1500,24 +1977,26 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             >
               <PanelState
                 loading={oppsResource.loading && !oppsResource.data}
-                error={oppsResource.error}
+                error={oppsResource.error ? friendlyError(oppsResource.error) : null}
                 onRetry={oppsResource.reload}
               >
                 {(oppsResource.data?.hits ?? []).length === 0 ? (
-                  <Empty>
-                    {oppsResource.data && oppsResource.data.rules === 0 ? (
-                      <>
-                        Noch keine gespeicherten Screener-Regeln. Lege im
-                        Screener eine Regel an, damit Treffer hier erscheinen.
-                      </>
-                    ) : oppsResource.data?.gaps[0]?.message ? (
-                      oppsResource.data.gaps[0].message
-                    ) : (
-                      "Keine Treffer aus gespeicherten Screener-Regeln."
-                    )}
-                  </Empty>
+                  oppsResource.data && oppsResource.data.rules === 0 ? (
+                    <Empty>
+                      Noch keine gespeicherten Screener-Regeln. Lege im
+                      Screener eine Regel an, damit Treffer hier erscheinen.
+                    </Empty>
+                  ) : oppsResource.data?.gaps[0] ? (
+                    <GapEmpty
+                      gap={oppsResource.data.gaps[0]}
+                      fallback="Für Chancen fehlt eine erreichbare Datenquelle. Richte sie in den Datenquellen ein."
+                      onSetup={() => go("D20")}
+                    />
+                  ) : (
+                    <Empty>Keine Treffer aus gespeicherten Screener-Regeln.</Empty>
+                  )
                 ) : (
-                  <div className="dh-table-scroll">
+                  <div className="dh-table-scroll dh-scroll-tall">
                     <table className="dh-table dh-opps-table">
                       <thead>
                         <tr>
@@ -1529,7 +2008,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                         </tr>
                       </thead>
                       <tbody>
-                        {(oppsResource.data?.hits ?? []).slice(0, 6).map((hit) => {
+                        {(oppsResource.data?.hits ?? []).map((hit) => {
                           const change = quoteBySymbol.get(hit.symbol) ?? null;
                           const measure = `${hit.trigger.label} ${operatorLabel(hit.trigger.operator)} ${formatTriggerValue(hit.trigger.field, hit.trigger.threshold, hit.trigger.unit, p.locale)}${
                             hit.trigger.observed !== null
@@ -1611,76 +2090,105 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 </button>
               }
               source={
-                newsResource.data ? (
+                activeNewsData ? (
                   <span>
-                    Quelle {newsResource.data.source?.name ?? "unbekannt"} ·{" "}
-                    {newsResource.data.source?.asOf
-                      ? fmtDate(newsResource.data.source.asOf, localeProfile)
+                    Quelle {sourceLabel(activeNewsData.source?.name)} ·{" "}
+                    {activeNewsData.source?.asOf
+                      ? fmtDate(activeNewsData.source.asOf, localeProfile)
                       : "Stand unbekannt"}
-                    {newsResource.data.gaps.length
-                      ? ` · ${newsResource.data.gaps.length} Hinweise`
+                    {activeNewsData.gaps.length
+                      ? ` · ${activeNewsData.gaps.length} Hinweise`
                       : ""}
                   </span>
                 ) : undefined
               }
             >
               <PanelState
-                loading={newsResource.loading && !newsResource.data}
-                error={newsResource.error}
-                onRetry={newsResource.reload}
+                loading={activeNewsResource.loading && !activeNewsData}
+                error={
+                  activeNewsResource.error
+                    ? friendlyError(activeNewsResource.error)
+                    : null
+                }
+                onRetry={activeNewsResource.reload}
               >
                 {displayedNews.length === 0 ? (
-                  <Empty>
-                    {newsResource.data?.gaps[0]?.message ??
-                      (newsTab === "personal"
-                        ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
-                        : "Keine Nachrichten verfügbar.")}
-                  </Empty>
+                  <GapEmpty
+                    gap={activeNewsGaps[0]}
+                    fallback={
+                      activeNewsGaps[0]?.code === "unconfigured"
+                        ? newsTab === "personal"
+                          ? "Für Meldungen zu Depot und Watchlist fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                          : "Für Marktnachrichten fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                        : newsTab === "personal"
+                          ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
+                          : "Keine Marktnachrichten verfügbar."
+                    }
+                    onSetup={() => go("D20")}
+                  />
                 ) : (
-                  <ul className="dh-news-list">
-                    {displayedNews.slice(0, 4).map((item) => (
-                      <li key={item.id}>
-                        <time>
-                          {item.publishedAt
-                            ? fmtTime(item.publishedAt, localeProfile)
-                            : "—"}
-                        </time>
-                        <div className="dh-news-text">
-                          {item.url ? (
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={item.summary ?? item.title}
-                            >
-                              {item.title}
-                              <ExternalLink aria-hidden="true" />
-                            </a>
-                          ) : (
-                            <span className="dh-news-title" title={item.title}>
-                              {item.title}
+                  <>
+                    <ul className="dh-news-list">
+                      {displayedNews.slice(0, 4).map((item) => {
+                        const tag =
+                          newsTab === "personal"
+                            ? item.relevance.portfolio
+                              ? "Depot"
+                              : item.relevance.watchlist
+                                ? "Watchlist"
+                                : null
+                            : null;
+                        return (
+                          <li key={item.id}>
+                            <time>
+                              {item.publishedAt
+                                ? fmtTime(item.publishedAt, localeProfile)
+                                : "—"}
+                            </time>
+                            <div className="dh-news-text">
+                              {item.url ? (
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={item.summary ?? item.title}
+                                >
+                                  {item.title}
+                                  <ExternalLink aria-hidden="true" />
+                                </a>
+                              ) : (
+                                <span className="dh-news-title" title={item.title}>
+                                  {item.title}
+                                </span>
+                              )}
+                              <small>
+                                {[
+                                  item.symbols.slice(0, 3).join(" · "),
+                                  item.source,
+                                  tag,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </small>
+                            </div>
+                            <span className="dh-news-arrow" aria-hidden="true">
+                              <ArrowRight />
                             </span>
-                          )}
-                          <small>
-                            {[
-                              item.symbols.slice(0, 3).join(" · "),
-                              item.source,
-                              item.relevance.portfolio
-                                ? "Depot"
-                                : item.relevance.watchlist
-                                  ? "Watchlist"
-                                  : "Markt",
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </small>
-                        </div>
-                        <span className="dh-news-arrow" aria-hidden="true">
-                          <ArrowRight />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {displayedNews.length > 4 && (
+                      <button
+                        type="button"
+                        className="dh-link dh-list-more"
+                        onClick={() => setNewsOpen(true)}
+                      >
+                        +{displayedNews.length - 4} weitere
+                        <ArrowRight aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
                 )}
               </PanelState>
             </Card>
@@ -1700,9 +2208,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             error={marketResource.error}
             onRetry={marketResource.reload}
             emptyReason={
-              market?.gaps.find((gap) => gap.area === "universe")?.message ??
-              "Keine Marktbewegungen verfügbar (Marktuniversum nicht konfiguriert oder Quote fehlt)."
+              friendlyGapText(
+                market?.gaps.find((gap) => gap.area === "universe") ??
+                  market?.gaps[0],
+                "Keine Marktbewegungen verfügbar. Für Gewinner und Verlierer fehlt ein Marktuniversum oder ein Kurs.",
+              ).text
             }
+            setupNeeded={
+              friendlyGapText(
+                market?.gaps.find((gap) => gap.area === "universe") ??
+                  market?.gaps[0],
+                "Keine Marktbewegungen verfügbar.",
+              ).setup
+            }
+            onSetup={() => go("D20")}
             source={
               market
                 ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
@@ -1726,9 +2245,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             error={marketResource.error}
             onRetry={marketResource.reload}
             emptyReason={
-              market?.gaps.find((gap) => gap.area === "universe")?.message ??
-              "Keine Marktbewegungen verfügbar (Marktuniversum nicht konfiguriert oder Quote fehlt)."
+              friendlyGapText(
+                market?.gaps.find((gap) => gap.area === "universe") ??
+                  market?.gaps[0],
+                "Keine Marktbewegungen verfügbar. Für Gewinner und Verlierer fehlt ein Marktuniversum oder ein Kurs.",
+              ).text
             }
+            setupNeeded={
+              friendlyGapText(
+                market?.gaps.find((gap) => gap.area === "universe") ??
+                  market?.gaps[0],
+                "Keine Marktbewegungen verfügbar.",
+              ).setup
+            }
+            onSetup={() => go("D20")}
             source={
               market
                 ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
@@ -1776,16 +2306,23 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             >
               <PanelState
                 loading={optionsResource.loading && !optionsResource.data}
-                error={optionsResource.error}
+                error={
+                  optionsResource.error ? friendlyError(optionsResource.error) : null
+                }
                 onRetry={optionsResource.reload}
               >
                 {(optionsResource.data?.items ?? []).length === 0 ? (
-                  <Empty>
-                    {optionsResource.data?.gaps[0]?.message ??
-                      "Keine Optionsdaten für die aktuellen Watchlist- oder Depot-Symbole verfügbar."}
-                  </Empty>
+                  <GapEmpty
+                    gap={optionsResource.data?.gaps[0]}
+                    fallback={
+                      optionsResource.data?.gaps[0]?.code === "unconfigured"
+                        ? "Für Optionsdaten fehlt eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                        : "Keine Optionsdaten für die aktuellen Watchlist- oder Depot-Symbole verfügbar."
+                    }
+                    onSetup={() => go("D20")}
+                  />
                 ) : (
-                  <div className="dh-table-scroll">
+                  <div className="dh-table-scroll dh-scroll-tall">
                     <table className="dh-table dh-options-table">
                       <thead>
                         <tr>
@@ -1797,7 +2334,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                         </tr>
                       </thead>
                       <tbody>
-                        {(optionsResource.data?.items ?? []).slice(0, 4).map((item) => (
+                        {(optionsResource.data?.items ?? []).map((item) => (
                           <tr
                             key={item.id}
                             title={`Geschätzt aus Kettensnapshot: Volumen ${item.volume} × ${item.priceBasis === "last" ? "Letzter Kurs" : "Markpreis"} ${item.price} × Multiplikator; kein Tick-Handel.`}
@@ -1840,7 +2377,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               source={
                 calendarResource.data ? (
                   <span>
-                    {calendarResource.data.sources[0]?.name ?? "Kalenderquelle"} ·{" "}
+                    {sourceLabel(calendarResource.data.sources[0]?.name)} ·{" "}
                     {calendarResource.data.sources[0]?.asOf
                       ? fmtDate(calendarResource.data.sources[0].asOf!, localeProfile)
                       : "Stand unbekannt"}
@@ -1853,52 +2390,63 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             >
               <PanelState
                 loading={calendarResource.loading && !calendarResource.data}
-                error={calendarResource.error}
+                error={
+                  calendarResource.error
+                    ? friendlyError(calendarResource.error)
+                    : null
+                }
                 onRetry={calendarResource.reload}
               >
                 {calendarEvents.length === 0 ? (
-                  <Empty>
-                    {calendarResource.data?.gaps[0]?.message ??
-                      "Keine Konjunktur- oder Kalendertermine verfügbar."}
-                  </Empty>
+                  <GapEmpty
+                    gap={calendarResource.data?.gaps[0]}
+                    fallback={
+                      calendarResource.data?.gaps[0]?.code === "unconfigured"
+                        ? "Für Konjunkturtermine fehlt eine Kalenderquelle. Richte sie in den Datenquellen ein."
+                        : "Keine Konjunktur- oder Kalendertermine verfügbar."
+                    }
+                    onSetup={() => go("D20")}
+                  />
                 ) : (
-                  <table className="dh-table dh-calendar-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Tag</th>
-                        <th scope="col">Ereignis</th>
-                        <th scope="col">UTC</th>
-                        <th scope="col">Relevanz</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {calendarEvents.map((event) => (
-                        <tr key={event.id}>
-                          <td>{weekdayShort(event, p)}</td>
-                          <td>
-                            <span title={`${event.title} · Quelle ${event.source}${event.country ? ` · ${event.country}` : ""}`}>
-                              {event.title}
-                            </span>
-                          </td>
-                          <td className="dh-num">
-                            {event.time
-                              ? new Intl.DateTimeFormat("de-DE", {
-                                  timeZone: "UTC",
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                  hourCycle: "h23",
-                                }).format(new Date(event.time))
-                              : "—"}
-                          </td>
-                          <td
-                            className={`dh-importance dh-importance-${event.importance}`}
-                          >
-                            {IMPORTANCE_LABELS[event.importance] ?? event.importance}
-                          </td>
+                  <div className="dh-table-scroll dh-calendar-scroll">
+                    <table className="dh-table dh-calendar-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Tag</th>
+                          <th scope="col">Ereignis</th>
+                          <th scope="col">UTC</th>
+                          <th scope="col">Relevanz</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {calendarEvents.map((event) => (
+                          <tr key={event.id}>
+                            <td>{weekdayShort(event, p)}</td>
+                            <td>
+                              <span title={`${event.title} · Quelle ${event.source}${event.country ? ` · ${event.country}` : ""}`}>
+                                {event.title}
+                              </span>
+                            </td>
+                            <td className="dh-num">
+                              {event.time
+                                ? new Intl.DateTimeFormat("de-DE", {
+                                    timeZone: "UTC",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    hourCycle: "h23",
+                                  }).format(new Date(event.time))
+                                : "—"}
+                            </td>
+                            <td
+                              className={`dh-importance dh-importance-${event.importance}`}
+                            >
+                              {IMPORTANCE_LABELS[event.importance] ?? event.importance}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </PanelState>
             </Card>
@@ -1927,47 +2475,58 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 ? ` (Vorbewertung ${dayOfMonth(dayBaseAsOf < 1e12 ? dayBaseAsOf * 1000 : dayBaseAsOf, p)}: ${fmtMoney(dayBaseValue, portfolioCurrency, localeProfile)}; inkl. Zahlungsflüsse, keine Tagesrendite)`
                 : ""}
             </p>
-            {(finance?.positions?.length ?? portfolio?.positions.length ?? 0) > 0 ? (
-              <table className="dh-table dh-depot-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Symbol</th>
-                    <th scope="col">Stück</th>
-                    <th scope="col">Kurs</th>
-                    <th scope="col">Wert</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(portfolio?.positions ?? []).map((pos) => (
-                    <tr key={pos.symbol}>
-                      <td>
-                        <strong className="dh-sym">{pos.symbol}</strong>
-                      </td>
-                      <td className="dh-num">
-                        {p.privacy
-                          ? "••••"
-                          : fmtNumber(pos.quantity, p.locale, 2)}
-                      </td>
-                      <td className="dh-num">
-                        {pos.price === null
-                          ? "—"
-                          : p.privacy
-                            ? "••••"
-                            : `${fmtNumber(pos.price, p.locale, 2)} ${pos.currency ?? ""}`}
-                      </td>
-                      <td className="dh-num">
-                        {pos.value === null
-                          ? "—"
-                          : p.privacy
-                            ? "••••"
-                            : fmtNumber(pos.value, p.locale, 2)}
-                      </td>
+            {depotLoading ? (
+              <Loading label="Depot wird geladen …" />
+            ) : portfolioPositions.length > 0 ? (
+              <div className="dh-table-scroll dh-scroll-tall">
+                <table className="dh-table dh-depot-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Symbol</th>
+                      <th scope="col">Stück</th>
+                      <th scope="col">Kurs</th>
+                      <th scope="col">Wert</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {portfolioPositions.map((pos) => (
+                      <tr key={pos.symbol}>
+                        <td>
+                          <strong className="dh-sym">{pos.symbol}</strong>
+                        </td>
+                        <td className="dh-num">
+                          {p.privacy
+                            ? "••••"
+                            : fmtNumber(pos.quantity, p.locale, 2)}
+                        </td>
+                        <td className="dh-num">
+                          {pos.price === null
+                            ? "—"
+                            : p.privacy
+                              ? "••••"
+                              : `${fmtNumber(pos.price, p.locale, 2)} ${pos.currency ?? ""}`}
+                        </td>
+                        <td className="dh-num">
+                          {pos.value === null
+                            ? "—"
+                            : p.privacy
+                              ? "••••"
+                              : fmtNumber(pos.value, p.locale, 2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
-              <p>Keine offenen Positionen in der Depotübersicht.</p>
+              <p>
+                {financeResource.error
+                  ? friendlyError(
+                      financeResource.error,
+                      "Keine offenen Positionen in der Depotübersicht verfügbar.",
+                    )
+                  : "Keine offenen Positionen in der Depotübersicht."}
+              </p>
             )}
             {missingPortfolio.length > 0 && (
               <>
@@ -1985,14 +2544,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </p>
             ))}
             <div className="dh-modal-actions">
-              <Button type="button" onClick={() => go("D13")}>
-                Depot öffnen
-              </Button>
               <Button
                 type="button"
                 className="primary"
-                onClick={() => setDepotOpen(false)}
+                onClick={() => go("D13")}
               >
+                Depot öffnen
+              </Button>
+              <Button type="button" onClick={() => setDepotOpen(false)}>
                 Schließen
               </Button>
             </div>
@@ -2046,48 +2605,132 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
 
       {moreOpen && (
         <Modal title="Datenquellen und Hinweise" close={() => setMoreOpen(false)}>
-          <div className="dh-more-modal">
-            <h3>Depot</h3>
-            <p>
-              Basiswährung {portfolioCurrency} · Quelle{" "}
-              {finance?.source ?? portfolio?.source ?? "unbekannt"}
-              {finance?.stale ? " · gespeicherter Stand" : ""}
-            </p>
-            {missingPortfolio.length > 0 && (
-              <ul>
-                {missingPortfolio.slice(0, 8).map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            )}
-            {portfolioNotes.map((note) => (
-              <p key={note} className="dh-modal-note">
-                {note}
+          <div className="dh-more-modal dh-diagnosis">
+            <section>
+              <h3>Depot</h3>
+              <p>
+                Basiswährung {portfolioCurrency} · Quelle{" "}
+                {sourceLabel(finance?.source ?? portfolio?.source)}
+                {finance?.stale ? " · gespeicherter Stand" : ""}
               </p>
-            ))}
-            <h3>Markt und Datenlücken</h3>
-            {dash?.sources.map((source) => (
-              <p key={source.name}>
-                {source.role}: {source.name} ·{" "}
-                {source.configured ? (source.ok ? "OK" : "nicht verfügbar") : "nicht konfiguriert"}
-                {source.message ? ` · ${source.message}` : ""}
-              </p>
-            ))}
-            {market?.sources.map((source) => (
-              <p key={`m-${source.name}`}>
-                {source.role}: {source.name} ·{" "}
-                {source.configured ? (source.ok ? "OK" : "nicht verfügbar") : "nicht konfiguriert"}
-                {source.message ? ` · ${source.message}` : ""}
-              </p>
-            ))}
-            {[...(dash?.gaps ?? []), ...(market?.gaps ?? [])]
-              .slice(0, 12)
-              .map((gap, index) => (
-                <p key={`gap-${index}`} className="dh-modal-note">
-                  {gap.area}: {gap.message}
+              {missingPortfolio.length > 0 && (
+                <>
+                  <h4>Fehlende Kurse oder FX-Kurse</h4>
+                  <ul>
+                    {missingPortfolio.slice(0, 10).map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {portfolioNotes.map((note) => (
+                <p key={note} className="dh-modal-note">
+                  {note}
                 </p>
               ))}
+            </section>
+            <section>
+              <h3>Quellen</h3>
+              {diagnosisSources.length === 0 ? (
+                <p>Keine Quelleninformationen verfügbar.</p>
+              ) : (
+                <ul className="dh-diag-list">
+                  {diagnosisSources.map((source) => {
+                    const role = looksTechnical(source.role)
+                      ? "Quelle"
+                      : cleanUserText(source.role);
+                    const message =
+                      source.message && !looksTechnical(source.message)
+                        ? cleanUserText(source.message)
+                        : null;
+                    return (
+                      <li key={`${source.role}|${source.name}`}>
+                        <strong>{role}</strong> · {sourceLabel(source.name)} ·{" "}
+                        {source.configured
+                          ? source.ok
+                            ? "OK"
+                            : "nicht verfügbar"
+                          : "nicht konfiguriert"}
+                        {source.asOf
+                          ? ` · Stand ${fmtDate(source.asOf, localeProfile)}`
+                          : ""}
+                        {message ? ` · ${message}` : ""}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+            <section>
+              <h3>Datenlücken und Fehler</h3>
+              {diagnosisGaps.length === 0 ? (
+                <p>Keine Hinweise.</p>
+              ) : (
+                <ul className="dh-diag-list">
+                  {diagnosisGaps.map((gap) => (
+                    <li
+                      key={`${gap.area}|${gap.code}|${gap.message}`}
+                      title={`${gap.area} · ${gap.code}`}
+                    >
+                      <strong>{friendlyArea(gap.area)}</strong>:{" "}
+                      {friendlyGapText(
+                        gap,
+                        "Daten sind derzeit nicht verfügbar. Bitte Datenquellen prüfen.",
+                      ).text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <details className="dh-diag-details">
+              <summary>Technische Details (Quellennamen, Fehlercodes, Hinweise)</summary>
+              <div className="dh-diag-technical">
+                <h4>Quellen</h4>
+                {diagnosisSources.length === 0 ? (
+                  <p>Keine Quelleninformationen verfügbar.</p>
+                ) : (
+                  <ul>
+                    {diagnosisSources.map((source) => (
+                      <li key={`raw-${source.role}|${source.name}`}>
+                        {source.role}: {source.name} ·{" "}
+                        {source.configured
+                          ? source.ok
+                            ? "OK"
+                            : "nicht verfügbar"
+                          : "nicht konfiguriert"}
+                        {source.asOf
+                          ? ` · Stand ${fmtDate(source.asOf, localeProfile)}`
+                          : ""}
+                        {source.message ? ` · ${source.message}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <h4>Datenlücken und Fehler</h4>
+                {diagnosisGaps.length === 0 ? (
+                  <p>Keine technischen Hinweise.</p>
+                ) : (
+                  <ul>
+                    {diagnosisGaps.map((gap) => (
+                      <li key={`raw-${gap.area}|${gap.code}|${gap.message}`}>
+                        {gap.area} ({gap.code}): {gap.message}
+                        {gap.symbols?.length
+                          ? ` · ${gap.symbols.slice(0, 8).join(", ")}${gap.symbols.length > 8 ? " …" : ""}`
+                          : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </details>
             <div className="dh-modal-actions">
+              <Button
+                type="button"
+                className="primary"
+                onClick={() => go("D20")}
+              >
+                In Datenquellen einrichten
+              </Button>
               <Button type="button" onClick={() => setMoreOpen(false)}>
                 Schließen
               </Button>
@@ -2105,7 +2748,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       {eventsOpen && (
         <Modal title="Heute wichtig" close={() => setEventsOpen(false)}>
           {todayItems.length === 0 ? (
-            <Empty>Keine wichtigen Ereignisse vorhanden.</Empty>
+            <Empty>Keine wichtigen Ereignisse für heute vorhanden.</Empty>
           ) : (
             <ul className="dh-event-list dh-event-list-all">
               {todayItems.map((item) => (
@@ -2136,37 +2779,182 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         </Modal>
       )}
 
+      {earningsOpen && (
+        <Modal title="Earnings" close={() => setEarningsOpen(false)}>
+          <div className="dh-earnings-modal">
+            <div className="dh-modal-toolbar">
+              <span className="dh-tabs" role="tablist" aria-label="Earnings-Ansicht">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={earningsTab === "today"}
+                  className={earningsTab === "today" ? "dh-tab-active" : ""}
+                  onClick={() => setEarningsTab("today")}
+                >
+                  Earnings heute
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={earningsTab === "mine"}
+                  className={earningsTab === "mine" ? "dh-tab-active" : ""}
+                  onClick={() => setEarningsTab("mine")}
+                >
+                  Meine Earnings
+                </button>
+              </span>
+              <span className="dh-foot-meta">
+                {earningsTab === "today"
+                  ? marketEarnings
+                    ? `Quelle ${sourceLabel(marketEarnings.source)}${marketEarnings.asOf ? ` · Stand ${fmtDate(marketEarnings.asOf, localeProfile)}` : ""}`
+                    : "Earnings heute"
+                  : `Quelle ${sourceLabel(myEarningsEvents[0]?.source ?? "yfinance Companion (earnings)")}`}
+              </span>
+            </div>
+            {activeEarningsEvents.length === 0 ? (
+              <GapEmpty
+                gap={activeEarningsGaps[0]}
+                fallback={
+                  earningsTab === "today"
+                    ? marketEarnings?.configured === false
+                      ? "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig."
+                      : "Keine Earnings-Termine für heute verfügbar."
+                    : "Keine anstehenden Earnings-Termine für Depot und Watchlist."
+                }
+                onSetup={() => go("D20")}
+              />
+            ) : (
+              <ul className="dh-earnings-list dh-earnings-list-all">
+                {activeEarningsEvents.map((event) => {
+                  const secondary = earningsSecondary(event, p);
+                  return (
+                    <li
+                      key={`${event.symbol}-${event.date ?? event.time}-${event.session}`}
+                    >
+                      <span className="dh-earnings-date">
+                        {earningsTab === "today" && event.time
+                          ? fmtTime(event.time, localeProfile)
+                          : earningsDay(event)}
+                      </span>
+                      <span className="dh-earnings-name">
+                        {event.symbol ? (
+                          <button
+                            type="button"
+                            className="dh-event-title"
+                            onClick={() => {
+                              setEarningsOpen(false);
+                              openSymbol(event.symbol);
+                            }}
+                          >
+                            {event.symbol}
+                          </button>
+                        ) : (
+                          <span className="dh-sym">{earningsName(event)}</span>
+                        )}
+                        {secondary && <small title={secondary}>{secondary}</small>}
+                      </span>
+                      <span
+                        className={`dh-earnings-session ${
+                          event.status === "estimated" ? "dh-earnings-estimated" : ""
+                        }`}
+                        title={`${earningsStatusText(event)}${
+                          earningsTab !== "today" && event.time
+                            ? ` · ${fmtTime(event.time, localeProfile)}`
+                            : ""
+                        }`}
+                      >
+                        {earningsStatusText(event)}
+                        {earningsTab !== "today" && event.time
+                          ? ` · ${fmtTime(event.time, localeProfile)}`
+                          : ""}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Modal>
+      )}
+
       {newsOpen && (
-        <Modal title="Nachrichten" close={() => setNewsOpen(false)}>
-          {newsItems.length === 0 ? (
-            <Empty>
-              {newsResource.data?.gaps[0]?.message ?? "Keine Nachrichten verfügbar."}
-            </Empty>
-          ) : (
-            <ul className="dh-news-list dh-news-list-all">
-              {newsItems.map((item) => (
-                <li key={item.id}>
-                  <time>
-                    {item.publishedAt ? fmtDate(item.publishedAt, localeProfile) : "—"}
-                  </time>
-                  <div className="dh-news-text">
-                    {item.url ? (
-                      <a href={item.url} target="_blank" rel="noopener noreferrer">
-                        {item.title}
-                        <ExternalLink aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span className="dh-news-title">{item.title}</span>
-                    )}
-                    <small>
-                      {item.symbols.slice(0, 5).join(" · ")}
-                      {item.source ? ` · ${item.source}` : ""}
-                    </small>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+        <Modal
+          title={`Nachrichten · ${newsTab === "personal" ? "Für mich" : "Gesamtmarkt"}`}
+          close={() => setNewsOpen(false)}
+        >
+          <div className="dh-news-modal">
+            <div className="dh-modal-toolbar">
+              <span className="dh-foot-meta">
+                {activeNewsData
+                  ? `Quelle ${sourceLabel(activeNewsData.source?.name)}${
+                      activeNewsData.source?.asOf
+                        ? ` · Stand ${fmtDate(activeNewsData.source.asOf, localeProfile)}`
+                        : ""
+                    }`
+                  : "Nachrichten"}
+              </span>
+            </div>
+            {displayedNews.length === 0 ? (
+              <GapEmpty
+                gap={activeNewsGaps[0]}
+                fallback={
+                  activeNewsGaps[0]?.code === "unconfigured"
+                    ? newsTab === "personal"
+                      ? "Für Meldungen zu Depot und Watchlist fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                      : "Für Marktnachrichten fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
+                    : newsTab === "personal"
+                      ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
+                      : "Keine Marktnachrichten verfügbar."
+                }
+                onSetup={() => go("D20")}
+              />
+            ) : (
+              <ul className="dh-news-list dh-news-list-all">
+                {displayedNews.map((item) => {
+                  const tag =
+                    newsTab === "personal"
+                      ? item.relevance.portfolio
+                        ? "Depot"
+                        : item.relevance.watchlist
+                          ? "Watchlist"
+                          : null
+                      : null;
+                  return (
+                    <li key={item.id}>
+                      <time>
+                        {item.publishedAt
+                          ? fmtDate(item.publishedAt, localeProfile)
+                          : "—"}
+                      </time>
+                      <div className="dh-news-text">
+                        {item.url ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {item.title}
+                            <ExternalLink aria-hidden="true" />
+                          </a>
+                        ) : (
+                          <span className="dh-news-title">{item.title}</span>
+                        )}
+                        <small>
+                          {[
+                            item.symbols.slice(0, 5).join(" · "),
+                            item.source,
+                            tag,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </Modal>
       )}
 
@@ -2264,6 +3052,8 @@ function MoversCard({
   error,
   onRetry,
   emptyReason,
+  setupNeeded,
+  onSetup,
   source,
   onOpen,
 }: {
@@ -2276,14 +3066,28 @@ function MoversCard({
   error: string | null;
   onRetry: () => void;
   emptyReason: string;
+  setupNeeded?: boolean;
+  onSetup?: () => void;
   source?: string;
   onOpen: (cell: MarketCell) => void;
 }) {
   return (
     <Card title={title} subtitle={subtitle} source={source}>
-      <PanelState loading={loading} error={error} onRetry={onRetry}>
+      <PanelState
+        loading={loading}
+        error={error ? friendlyError(error) : null}
+        onRetry={onRetry}
+      >
         {items.length === 0 ? (
-          <Empty>{emptyReason}</Empty>
+          <Empty>
+            <p>{emptyReason}</p>
+            {setupNeeded && onSetup && (
+              <button type="button" className="dh-link" onClick={onSetup}>
+                In Datenquellen einrichten
+                <ArrowRight aria-hidden="true" />
+              </button>
+            )}
+          </Empty>
         ) : (
           <div className="dh-table-scroll">
             <table className="dh-table dh-movers-table">
@@ -2302,8 +3106,8 @@ function MoversCard({
                     <td>
                       <strong className="dh-sym">{cell.symbol}</strong>
                     </td>
-                    <td className="dh-company" title={cell.name ?? "Name unbekannt"}>
-                      {cell.name ?? "Name unbekannt"}
+                    <td className="dh-company" title={cell.name ?? cell.symbol}>
+                      {cell.name ?? cell.symbol}
                     </td>
                     <td
                       className="dh-num dh-muted-cell"

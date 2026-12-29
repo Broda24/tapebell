@@ -10,7 +10,13 @@ import {
   type AccountSnapshot,
   type OrderView,
 } from "./api";
-import { fmtClock, fmtMoney, fmtSignedMoney } from "./format";
+import {
+  fmtClock,
+  fmtDecimal,
+  fmtMoney,
+  fmtSignedMoney,
+  fmtWeight,
+} from "./format";
 import { useLoad } from "./hooks";
 import {
   FillsTable,
@@ -54,7 +60,7 @@ function AccountDetails({
   async function cancel(order: OrderView) {
     if (
       !confirm(
-        `Order ${order.id} (${order.symbol}) im Handelskonto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
+        `Order ${order.id} (${order.symbol}) im Paper-Konto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
       )
     )
       return;
@@ -158,13 +164,13 @@ function AccountDetailsContent({
       positionsCost,
       investRatio:
         capital.gt(0) && positionsCost.gt(0)
-          ? `${positionsCost.div(capital).mul(100).toFixed(1)} %`
+          ? fmtWeight(positionsCost.div(capital).toString(), p.locale)
           : "—",
       largestLabel: largest
-        ? `${largest.symbol} · ${positionsCost.gt(0) ? `${largest.costBasis.div(positionsCost).mul(100).toFixed(1)} %` : "—"}`
+        ? `${largest.symbol} · ${positionsCost.gt(0) ? fmtWeight(largest.costBasis.div(positionsCost).toString(), p.locale) : "—"}`
         : "—",
     };
-  }, [account.capital, snapshot.positions]);
+  }, [account.capital, p.locale, snapshot.positions]);
 
   return (
     <div className="fin-stack">
@@ -246,7 +252,7 @@ function AccountDetailsContent({
             <div className="fin-side-section">
               <div className="fin-account-meta">
                 <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
-                  {account.mode === "replay" ? "Replay-Konto" : "Handelskonto"}
+                  {account.mode === "replay" ? "Replay-Konto" : "Paper-Konto"}
                 </FinBadge>
                 <strong>
                   {account.name} · {account.currency}
@@ -282,10 +288,13 @@ function AccountDetailsContent({
                 </strong>
                 <span>Gebühren / Slippage</span>
                 <strong>
-                  {account.feeBps} bp / {account.slippageBps} bp
+                  {fmtDecimal(account.feeBps, p.locale, 0, 2)} bp /{" "}
+                  {fmtDecimal(account.slippageBps, p.locale, 0, 2)} bp
                 </strong>
                 <span>Liquiditätsanteil</span>
-                <strong>{account.participationBps} bp</strong>
+                <strong>
+                  {fmtDecimal(account.participationBps, p.locale, 0, 2)} bp
+                </strong>
                 {account.mode === "replay" && account.clock !== null && (
                   <>
                     <span>Replay-Uhr</span>
@@ -327,7 +336,7 @@ function AccountDetailsContent({
                   <small>Anteil am Einstand</small>
                 </div>
                 <div className="fin-kpi">
-                  <span>Offen / Fills</span>
+                  <span>Offen / Ausführungen</span>
                   <strong>
                     {openCount} / {snapshot.fills.length}
                   </strong>
@@ -335,8 +344,8 @@ function AccountDetailsContent({
                 </div>
               </div>
               <p className="fin-hint">
-                Interne Orderverwaltung ohne Broker. Risikowerte beziehen sich auf den
-                Einstand; Kursrisiko und Marktbewertung sind hier nicht
+                Interne Paper-Simulation ohne Broker. Risikowerte beziehen sich
+                auf den Einstand; Kursrisiko und Marktbewertung sind hier nicht
                 enthalten.
               </p>
             </div>
@@ -374,25 +383,39 @@ export function OrdersPage({ p, go }: FeatureProps) {
   }, [accounts, selected, pending]);
 
   const selectedName = accounts.find((a) => a.id === selected)?.name;
+  const hasAccounts = accounts.length > 0;
 
   return (
     <div className="fin">
       <FinPageHead
         title="Orders"
-        subtitle="Orderverwaltung, Positionen, Status und Journal. Keine Broker-Anbindung."
+        subtitle="Orderverwaltung, Positionen, Status und Journal für Paper- und Replay-Konten. Interne Simulation ohne Broker-Anbindung."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
           Konten neu laden
         </Button>
-        <Button onClick={() => setCreating((value) => !value)}>
-          <Plus />
-          {creating ? "Formular schließen" : "Konto anlegen"}
+        {(hasAccounts || creating) && (
+          <Button onClick={() => setCreating((value) => !value)}>
+            {!creating && <Plus />}
+            {creating ? "Formular schließen" : "Konto anlegen"}
+          </Button>
+        )}
+        <Button
+          className={hasAccounts ? "primary" : undefined}
+          onClick={() => go("D11")}
+          disabled={accountsState.loading || !hasAccounts}
+          title={
+            accountsState.loading
+              ? "Konten werden geladen …"
+              : !hasAccounts
+                ? "Zuerst ein Paper- oder Replay-Konto anlegen"
+                : undefined
+          }
+        >
+          Orderprüfung
         </Button>
-        <Button className="primary" onClick={() => go("D11")}>
-          Neue Order prüfen
-        </Button>
-        <Button onClick={() => go("D14")}>Handel / Replay</Button>
+        <Button onClick={() => go("D14")}>Handel &amp; Replay</Button>
       </FinPageHead>
 
       {accountsState.error && (
@@ -423,10 +446,12 @@ export function OrdersPage({ p, go }: FeatureProps) {
       )}
 
       {accountsState.data && accounts.length === 0 && !creating && (
-        <FinEmpty>
+        <FinEmpty title="Noch kein Paper- oder Replay-Konto">
           <p>
-            Noch kein Handels- oder Replay-Konto vorhanden. Ein Konto ist die
-            Voraussetzung für Orders, Fills und Replay.
+            Ein Paper-Konto simuliert Orders mit aktuellen Kursen, ein
+            Replay-Konto mit eigener Uhr und historischen Bars – intern ohne
+            Broker. Ein Konto ist die Voraussetzung für Orders, Ausführungen
+            und Replay.
           </p>
           <Button className="primary" onClick={() => setCreating(true)}>
             <Plus />

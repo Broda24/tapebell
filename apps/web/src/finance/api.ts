@@ -3,16 +3,28 @@ import { api, bars, type Bar, type Series } from "../feature";
 export { bars };
 export type { Bar, Series };
 
+export type QuoteBookIssue = "missing" | "crossed" | "implausible_spread";
+
+/** Rohwerte und Qualitätsurteil des Top-of-Book, auch wenn bid/ask verworfen wurden. */
+export interface QuoteBook {
+  rawBid: number | null;
+  rawAsk: number | null;
+  spread: number | null;
+  spreadPercent: number | null;
+  issue: QuoteBookIssue | null;
+}
+
 /** Antwort von GET /api/market/quote (Marktvertrag, Zahlen als JSON-Zahlen). */
 export interface Quote {
   symbol: string;
-  bid: number;
-  ask: number;
+  bid: number | null;
+  ask: number | null;
   price: number;
   time: number;
   feed: string;
   delayed: boolean;
   currency: string;
+  book?: QuoteBook | null;
 }
 
 export function loadQuote(
@@ -355,13 +367,14 @@ export interface ReviewEstimate {
 
 export interface ReviewQuote {
   symbol: string;
-  bid: string;
-  ask: string;
+  bid: string | null;
+  ask: string | null;
   price: string;
   time: number;
   feed: string;
   delayed: boolean;
   currency: string;
+  book?: QuoteBook | null;
 }
 
 export interface ReviewHandoffRef {

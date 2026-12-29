@@ -9,6 +9,7 @@ import {
 } from "@luxalgo/vela";
 import { bars as sharedBars } from "../feature";
 import {
+  backfillHistory,
   describeMarketError,
   getMeta,
   marketRequest,
@@ -16,7 +17,12 @@ import {
 } from "./client";
 import { cacheSeries, readCachedSeries } from "./storage";
 import type { MarketStatusStore } from "./status";
-import type { Bar, InstrumentMeta, Series } from "./types";
+import type {
+  Bar,
+  HistoryLimits,
+  InstrumentMeta,
+  Series,
+} from "./types";
 
 export const PROVIDER_NAME = "tapebell";
 export const VELA_VERSION = "0.11.7";
@@ -51,6 +57,116 @@ export function bareSymbol(symbol: string): string {
 /** Prefix that pins the TAPEBELL provider and keeps symbols with ':' unambiguous. */
 export function velaSymbol(symbol: string): string {
   return `TAPEBELL:${bareSymbol(symbol)}`;
+}
+
+// Honest server-side history warnings (truncation/incomplete backfill) are
+// kept per symbol+interval so chart chrome can surface them instead of
+// swallowing Series.warning.
+interface SeriesHistoryMeta {
+  warning: string | null;
+  limits: HistoryLimits | null;
+}
+const seriesMeta = new Map<string, SeriesHistoryMeta>();
+const warningListeners = new Set<() => void>();
+
+function warningKey(symbol: string, interval: string): string {
+  return `${bareSymbol(symbol)}|${interval}`;
+}
+
+export function getSeriesWarning(
+  symbol: string | null | undefined,
+  interval: string | null | undefined,
+): string | null {
+  if (!symbol || !interval) return null;
+  return seriesMeta.get(warningKey(symbol, interval))?.warning ?? null;
+}
+
+export function getSeriesLimits(
+  symbol: string | null | undefined,
+  interval: string | null | undefined,
+): HistoryLimits | null {
+  if (!symbol || !interval) return null;
+  return seriesMeta.get(warningKey(symbol, interval))?.limits ?? null;
+}
+
+export function subscribeSeriesWarnings(listener: () => void): () => void {
+  warningListeners.add(listener);
+  return () => warningListeners.delete(listener);
+}
+
+/** Clear a stale incomplete-history hint once the server backfill finished. */
+export function clearSeriesWarning(
+  symbol: string | null | undefined,
+  interval: string | null | undefined,
+): void {
+  if (!symbol || !interval) return;
+  const key = warningKey(symbol, interval);
+  const previous = seriesMeta.get(key);
+  if (!previous || (!previous.warning && !previous.limits)) return;
+  seriesMeta.set(key, { warning: null, limits: null });
+  for (const listener of warningListeners) listener();
+}
+
+function recordSeriesMeta(
+  symbol: string,
+  interval: string,
+  warning: string | null | undefined,
+  history: unknown,
+  authoritative = false,
+): void {
+  const key = warningKey(symbol, interval);
+  const previous = seriesMeta.get(key);
+  const hasWarning = warning !== undefined;
+  const incomingLimits =
+    history &&
+    typeof history === "object" &&
+    "limits" in history &&
+    (history as { limits?: HistoryLimits | null }).limits &&
+    typeof (history as { limits?: HistoryLimits | null }).limits === "object"
+      ? ((history as { limits?: HistoryLimits | null }).limits ?? null)
+      : null;
+  // Only full-history responses describe the complete history. Poll/ranged
+  // responses carry small limits (e.g. 1 bar) and must never downgrade the
+  // full-history hint.
+  const fullLimits =
+    incomingLimits &&
+    (incomingLimits.fullRequested === true ||
+      incomingLimits.requestedLimit === null)
+      ? incomingLimits
+      : null;
+  if (!previous && !hasWarning && !fullLimits) return;
+
+  let nextWarning = previous?.warning ?? null;
+  if (hasWarning) {
+    const cleaned = warning?.trim() || null;
+    if (cleaned || authoritative) nextWarning = cleaned;
+  }
+
+  let nextLimits = previous?.limits ?? null;
+  if (fullLimits) {
+    const prev = previous?.limits ?? null;
+    nextLimits = {
+      fullRequested: fullLimits.fullRequested || Boolean(prev?.fullRequested),
+      requestedLimit: fullLimits.fullRequested
+        ? null
+        : fullLimits.requestedLimit,
+      returnedBars: Math.max(
+        prev?.returnedBars ?? 0,
+        fullLimits.returnedBars,
+      ),
+      truncatedByLimit: fullLimits.truncatedByLimit,
+      historyComplete: Boolean(prev?.historyComplete) || fullLimits.historyComplete,
+    };
+  }
+
+  if (
+    (previous?.warning ?? null) === nextWarning &&
+    (previous?.limits ?? null) === nextLimits
+  ) {
+    return;
+  }
+  seriesMeta.set(key, { warning: nextWarning, limits: nextLimits });
+  for (const listener of warningListeners) listener();
 }
 
 function applyRange(bars: Bar[], range: BarRange): OHLCV[] {
@@ -103,8 +219,9 @@ interface StreamEntry {
 /**
  * Vela DataProvider backed by /api/market/bars.
  *
- * - Initial 500-bar loads use the shared bars() helper; poll and ranged calls
- *   use /api/market/bars?limit=… (poll: limit=2) so live updates do not
+ * - Deep initial loads request the full stored history via bars(..., { full: true })
+ *   (bounded by the API's per-request limit); Vela backfills older chunks through
+ *   ranged getBars calls. Polls stay small (limit=2) so live updates do not
  *   re-download the whole history every 3 seconds.
  * - One live poll timer exists per resolved symbol+interval+session inside this
  *   provider (one provider per workspace); Vela's feed additionally shares one
@@ -120,6 +237,7 @@ export class TapebellProvider implements DataProvider {
   >();
   private inflight = new Map<string, Promise<Series>>();
   private pollCache = new Map<string, { at: number; series: Series }>();
+  private backfillAttempts = new Map<string, number>();
   private streams = new Map<string, StreamEntry>();
   private lastBarTime = new Map<string, number>();
 
@@ -178,24 +296,58 @@ export class TapebellProvider implements DataProvider {
     }
   }
 
+  private async tryBackfillOlder(
+    symbol: string,
+    interval: "D" | "W" | "M",
+  ): Promise<boolean> {
+    const key = `${symbol}|${interval}`;
+    const attempts = this.backfillAttempts.get(key) ?? 0;
+    if (attempts >= 20) return false;
+    this.backfillAttempts.set(key, attempts + 1);
+    if (attempts > 0) {
+      const backoff = Math.min(8000, 500 * 2 ** Math.min(attempts - 1, 4));
+      await new Promise((resolve) => window.setTimeout(resolve, backoff));
+    }
+    try {
+      const outcome = await backfillHistory(symbol, interval);
+      if (outcome.warning) {
+        recordSeriesMeta(
+          symbol,
+          interval,
+          outcome.warning,
+          outcome.status,
+          false,
+        );
+      }
+      const progressed =
+        outcome.fetchedUpstream || (outcome.window?.bars ?? 0) > 0;
+      return progressed;
+    } catch {
+      return false;
+    }
+  }
+
   private async fetchSeries(
     symbol: string,
     interval: string,
     range: BarRange,
   ): Promise<Series> {
     const hasWindow = range.from !== undefined || range.to !== undefined;
-    const limit =
+    const rawLimit =
       range.limit !== undefined
-        ? Math.max(1, Math.min(Math.round(range.limit), REQUEST_LIMIT_MAX))
+        ? Math.max(1, Math.round(range.limit))
+        : undefined;
+    const limit =
+      rawLimit !== undefined
+        ? Math.min(rawLimit, REQUEST_LIMIT_MAX)
         : undefined;
     const ranged =
       hasWindow || (limit !== undefined && limit <= POLL_LIMIT_MAX);
-    if (!ranged) {
-      // Full history load through the shared contract helper (GET ?symbol&interval).
-      return sharedBars(symbol, interval);
-    }
+    const fullLoad = !ranged;
     const pollRequest = !hasWindow && limit !== undefined && limit <= 20;
-    const key = `${symbol}|${interval}|${range.from ?? ""}|${range.to ?? ""}|${limit ?? ""}`;
+    const key = fullLoad
+      ? `${symbol}|${interval}|full`
+      : `${symbol}|${interval}|${range.from ?? ""}|${range.to ?? ""}|${limit ?? ""}`;
     if (pollRequest) {
       const cached = this.pollCache.get(key);
       if (cached && Date.now() - cached.at < POLL_CACHE_MS) {
@@ -204,22 +356,72 @@ export class TapebellProvider implements DataProvider {
     }
     const pending = this.inflight.get(key);
     if (pending) return pending;
-    const params = new URLSearchParams({ symbol, interval });
-    if (limit !== undefined) params.set("limit", String(limit));
-    if (range.from !== undefined) {
-      params.set("from", String(Math.floor(range.from)));
+
+    let request: Promise<Series>;
+    if (fullLoad) {
+      // Deep single-chart loads ask for the complete stored history. Lighter
+      // initial loads (e.g. multi-chart cells) stay on the normal limit.
+      // Use the unclamped request depth: Vela's single-chart head requests
+      // 10,000 bars, which must still trigger full=1 although the API limit
+      // itself is capped at 5,000 per request.
+      const deepFull = rawLimit === undefined || rawLimit > REQUEST_LIMIT_MAX;
+      request = sharedBars(
+        symbol,
+        interval,
+        undefined,
+        deepFull
+          ? {
+              full: true,
+              limit: Math.min(limit ?? REQUEST_LIMIT_MAX, REQUEST_LIMIT_MAX),
+            }
+          : { limit: Math.min(limit ?? POLL_LIMIT_MAX, REQUEST_LIMIT_MAX) },
+      );
+    } else {
+      const params = new URLSearchParams({ symbol, interval });
+      if (limit !== undefined) params.set("limit", String(limit));
+      if (range.from !== undefined) {
+        params.set("from", String(Math.floor(range.from)));
+      }
+      if (range.to !== undefined) params.set("to", String(Math.floor(range.to)));
+      const livePoll =
+        pollRequest ||
+        (range.from !== undefined &&
+          limit !== undefined &&
+          limit <= LIVE_POLL_RANGE_LIMIT);
+      if (livePoll) params.set("live", "1");
+      const url = `market/bars?${params.toString()}`;
+      request = marketRequest<Series>(url).then(async (first) => {
+        let series = first;
+        // A chunk request returning nothing older can mean the server has not
+        // backfilled its stored history yet. Advance the existing backfill once
+        // and retry the same chunk so Vela can keep prepending real bars.
+        if (
+          !livePoll &&
+          range.to !== undefined &&
+          range.from === undefined &&
+          (interval === "D" || interval === "W" || interval === "M") &&
+          series.bars.length === 0
+        ) {
+          const progressed = await this.tryBackfillOlder(
+            symbol,
+            interval as "D" | "W" | "M",
+          );
+          if (progressed) {
+            series = await marketRequest<Series>(url);
+          }
+        }
+        return series;
+      });
     }
-    if (range.to !== undefined) params.set("to", String(Math.floor(range.to)));
-    const livePoll =
-      pollRequest ||
-      (range.from !== undefined &&
-        limit !== undefined &&
-        limit <= LIVE_POLL_RANGE_LIMIT);
-    if (livePoll) params.set("live", "1");
-    const wrapped: Promise<Series> = marketRequest<Series>(
-      `market/bars?${params.toString()}`,
-    )
+    const wrapped: Promise<Series> = request
       .then((series) => {
+        recordSeriesMeta(
+          symbol,
+          interval,
+          series.warning,
+          series.history,
+          fullLoad,
+        );
         if (pollRequest) {
           this.pollCache.set(key, { at: Date.now(), series });
           if (this.pollCache.size > 100) {
@@ -403,5 +605,6 @@ export class TapebellProvider implements DataProvider {
     this.inflight.clear();
     this.pollCache.clear();
     this.lastBarTime.clear();
+    this.backfillAttempts.clear();
   }
 }

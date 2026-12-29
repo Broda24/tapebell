@@ -1,12 +1,17 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, CalendarDays, ExternalLink } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronRight,
+  CircleAlert,
+  Database,
+  ExternalLink,
+} from "lucide-react";
 import { Button } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { EChart, CHART_COLORS } from "./charts";
 import {
   CALENDAR_TYPE_LABELS,
   IMPORTANCE_LABELS,
-  detailMessage,
   fmtAge,
   fmtDate,
   fmtDateOnly,
@@ -71,12 +76,169 @@ function formatValue(
   return `${fmtNumber(value, locale, 2)}${unit ? ` ${unit}` : ""}${suffix}`;
 }
 
+type CalendarIssue = {
+  kind: "unconfigured" | "failed" | "empty";
+  title: string;
+  text: string;
+  details: string[];
+};
+
+const PRIMARY_GAP_CODES = [
+  "unconfigured",
+  "unavailable",
+  "timeout",
+  "invalid_response",
+];
+
+function uniqueDetails(values: (string | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const text = value?.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    result.push(text);
+  }
+  return result;
+}
+
+function calendarIssueFor(data: CalendarResponse): CalendarIssue | null {
+  if (data.events.length > 0) return null;
+  const calendarGaps = data.gaps.filter((gap) => gap.area === "calendar");
+  const source = data.sources.find((item) => item.role === "Makrokalender");
+  const primary = calendarGaps.find((gap) =>
+    PRIMARY_GAP_CODES.includes(gap.code),
+  );
+  const details = uniqueDetails([
+    ...calendarGaps.map((gap) => gap.message),
+    source?.message,
+  ]);
+  const unconfigured =
+    primary?.code === "unconfigured" ||
+    (!primary && source?.configured === false);
+  if (unconfigured) {
+    return {
+      kind: "unconfigured",
+      title: "Kalenderquelle nicht eingerichtet",
+      text: "Für Makro- und Zentralbanktermine ist noch keine Datenquelle hinterlegt. Richte sie in den Datenquellen ein; danach erscheinen die Termine hier automatisch.",
+      details,
+    };
+  }
+  if (primary) {
+    return {
+      kind: "failed",
+      title: "Kalenderdaten konnten nicht geladen werden",
+      text: "Die Kalenderquelle hat nicht geantwortet oder ein unerwartetes Format geliefert. Prüfe die Datenquelle oder versuche es erneut.",
+      details,
+    };
+  }
+  return null;
+}
+
+function yieldIssueFor(
+  curve: YieldCurve,
+  data: CalendarResponse,
+): CalendarIssue | null {
+  if (curve.available) return null;
+  const yieldGaps = data.gaps.filter((gap) => gap.area === "yieldCurve");
+  const source = data.sources.find((item) => item.role === "Zinskurve");
+  const primary = yieldGaps.find((gap) => PRIMARY_GAP_CODES.includes(gap.code));
+  const details = uniqueDetails([
+    ...yieldGaps.map((gap) => gap.message),
+    curve.reason,
+    source?.message,
+  ]);
+  const unconfigured =
+    primary?.code === "unconfigured" ||
+    (!primary && source?.configured === false);
+  if (unconfigured) {
+    return {
+      kind: "unconfigured",
+      title: "Zinsdatenquelle nicht eingerichtet",
+      text: "Für die Zinskurve ist noch keine Datenquelle hinterlegt. Richte sie in den Datenquellen ein, um Laufzeiten und Renditen zu laden.",
+      details,
+    };
+  }
+  if (primary) {
+    return {
+      kind: "failed",
+      title: "Zinsdaten konnten nicht geladen werden",
+      text: "Die Zinsdatenquelle hat nicht geantwortet oder ein unerwartetes Format geliefert. Prüfe die Datenquelle oder versuche es erneut.",
+      details,
+    };
+  }
+  return {
+    kind: "empty",
+    title: "Keine Zinsdaten verfügbar",
+    text: "Die Quelle hat für den Abruf keine gültigen Laufzeiten geliefert.",
+    details,
+  };
+}
+
+function IssueEmpty({
+  issue,
+  onOpenSources,
+  onRetry,
+}: {
+  issue: CalendarIssue;
+  onOpenSources: () => void;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="insights-empty insights-issue-empty">
+      {issue.kind === "unconfigured" ? (
+        <Database aria-hidden="true" />
+      ) : (
+        <CircleAlert aria-hidden="true" />
+      )}
+      <strong>{issue.title}</strong>
+      <p>{issue.text}</p>
+      <div className="insights-issue-actions">
+        <Button
+          type="button"
+          className="insights-small-btn"
+          onClick={onOpenSources}
+        >
+          Datenquellen öffnen
+        </Button>
+        {issue.kind === "failed" && onRetry && (
+          <Button
+            type="button"
+            className="insights-small-btn"
+            onClick={onRetry}
+          >
+            Erneut versuchen
+          </Button>
+        )}
+      </div>
+      {issue.details.length > 0 && (
+        <details className="insights-tech-details">
+          <summary>Technische Details</summary>
+          <ul>
+            {issue.details.map((detail, index) => (
+              <li key={`${index}-${detail}`}>
+                <code>{detail}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function YieldCurveCard({
   curve,
   profile,
+  issue,
+  onOpenSources,
+  onRetry,
 }: {
   curve: YieldCurve;
   profile: LocaleProfile;
+  issue: CalendarIssue | null;
+  onOpenSources: () => void;
+  onRetry: () => void;
 }) {
   const option = useMemo(() => {
     const valid = curve.points.filter(
@@ -129,21 +291,33 @@ function YieldCurveCard({
         subtitle={
           curve.available
             ? `${curve.source ?? "Quelle unbekannt"} · ${curve.currency ?? "Währung unbekannt"} · Stand ${fmtDate(curve.asOf, profile)} (${fmtAge(curve.asOf)})`
-            : "Keine Zinskurve geladen"
+            : issue
+              ? issue.kind === "unconfigured"
+                ? "Nicht eingerichtet"
+                : "Derzeit nicht verfügbar"
+              : "Keine Zinskurve geladen"
         }
         actions={
-          curve.revision !== null ? (
-            <Badge tone={curve.revision > 1 ? "warn" : "neutral"}>
-              Rev. {curve.revision}
+          curve.revision !== null && curve.revision > 1 ? (
+            <Badge tone="warn" title="Quelle meldet eine überarbeitete Fassung">
+              Überarbeitet
             </Badge>
           ) : undefined
         }
       />
       <div className="insights-card-body">
         {!curve.available ? (
-          <EmptyState title="Zinskurve nicht verfügbar">
-            {detailMessage(curve.reason ?? "Keine Zinsdaten geliefert.")}
-          </EmptyState>
+          issue ? (
+            <IssueEmpty
+              issue={issue}
+              onOpenSources={onOpenSources}
+              onRetry={onRetry}
+            />
+          ) : (
+            <EmptyState title="Keine Zinsdaten verfügbar">
+              Die Quelle hat für den Abruf keine gültigen Laufzeiten geliefert.
+            </EmptyState>
+          )
         ) : (
           <>
             {option && (
@@ -194,8 +368,7 @@ function YieldCurveCard({
               </table>
             </div>
             <p className="insights-fineprint">
-              Ohne Interpolation; fehlende Laufzeiten bleiben leer. Revision{" "}
-              {curve.revision ?? "nicht angegeben"}.
+              Ohne Interpolation; fehlende Laufzeiten bleiben leer.
             </p>
           </>
         )}
@@ -297,11 +470,15 @@ function EventDetail({
             <strong>{formatValue(event.previous, event.unit, profile.locale)}</strong>
           </div>
           <div>
-            <span className="insights-meta-label">Revision</span>
-            <strong>Rev. {event.revision}</strong>
-            {event.revisedAt && (
+            <span className="insights-meta-label">Fassung</span>
+            <strong>
+              {event.revision > 1 ? "Überarbeitet" : "Erstfassung"}
+            </strong>
+            {event.revisedAt ? (
               <small>geändert {fmtDate(event.revisedAt, profile)}</small>
-            )}
+            ) : event.revision > 1 ? (
+              <small>nachträglich geändert</small>
+            ) : null}
           </div>
         </div>
         <p className="insights-item-meta">
@@ -369,6 +546,43 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
   const revisions = (data?.events ?? []).filter(
     (event) => event.revision > 1,
   ).length;
+  const calendarIssue = useMemo(
+    () => (data ? calendarIssueFor(data) : null),
+    [data],
+  );
+  const yieldIssue = useMemo(
+    () => (data ? yieldIssueFor(data.yieldCurve, data) : null),
+    [data],
+  );
+  const displayedGaps = useMemo(() => {
+    if (!data) return [];
+    return data.gaps.filter((gap) => {
+      if (yieldIssue && gap.area === "yieldCurve") return false;
+      if (
+        calendarIssue &&
+        gap.area === "calendar" &&
+        PRIMARY_GAP_CODES.includes(gap.code)
+      )
+        return false;
+      return true;
+    });
+  }, [data, calendarIssue, yieldIssue]);
+  const rangeText = `${fmtDateOnly(range.from, p.locale)} bis ${fmtDateOnly(range.to, p.locale)}`;
+  const revisionText =
+    revisions > 0
+      ? ` · ${revisions} ${revisions === 1 ? "Termin" : "Termine"} überarbeitet`
+      : "";
+  const countText = !data
+    ? "Termine werden geladen …"
+    : data.events.length === 0
+      ? calendarIssue?.kind === "unconfigured"
+        ? `Kalenderquelle nicht eingerichtet · ${rangeText}`
+        : calendarIssue
+          ? `Termine nicht verfügbar · ${rangeText}`
+          : `Keine Termine · ${rangeText}`
+      : filteredEvents.length === data.events.length
+        ? `${data.events.length} ${data.events.length === 1 ? "Termin" : "Termine"} · ${rangeText}${revisionText}`
+        : `${filteredEvents.length} von ${data.events.length} Terminen · ${rangeText}${revisionText}`;
 
   function applyRange() {
     const problem = validateRange(draftRange.from, draftRange.to);
@@ -479,9 +693,7 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
             </select>
           </label>
           <span className="insights-muted insights-filter-count">
-            {data
-              ? `${filteredEvents.length}/${data.events.length} Termine · ${revisions} mit Revision > 1 · ${fmtDateOnly(range.from, p.locale)} bis ${fmtDateOnly(range.to, p.locale)}`
-              : "Termine werden geladen …"}
+            {countText}
           </span>
         </div>
         {rangeError && (
@@ -517,18 +729,40 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                 }
               />
               <div className="insights-card-body insights-calendar-list-body">
-                {data.events.length === 0 && (
-                  <EmptyState
-                    icon={<CalendarDays aria-hidden="true" />}
-                    title="Keine Termine im Zeitraum geladen."
-                  >
-                    Die Kalenderquelle lieferte für{" "}
-                    {fmtDateOnly(data.range.from, p.locale)} bis{" "}
-                    {fmtDateOnly(data.range.to, p.locale)} keine Einträge.
-                  </EmptyState>
-                )}
+                {data.events.length === 0 &&
+                  (calendarIssue ? (
+                    <IssueEmpty
+                      issue={calendarIssue}
+                      onOpenSources={() => go("D20")}
+                      onRetry={resource.reload}
+                    />
+                  ) : (
+                    <EmptyState
+                      icon={<CalendarDays aria-hidden="true" />}
+                      title="Keine Termine im Zeitraum"
+                    >
+                      Für {fmtDateOnly(data.range.from, p.locale)} bis{" "}
+                      {fmtDateOnly(data.range.to, p.locale)} liegen keine
+                      Termine vor.
+                    </EmptyState>
+                  ))}
                 {data.events.length > 0 && filteredEvents.length === 0 && (
-                  <EmptyState title="Keine Termine für diese Filter.">
+                  <EmptyState
+                    title="Keine Termine für diese Filter."
+                    action={
+                      <Button
+                        type="button"
+                        className="insights-small-btn"
+                        onClick={() => {
+                          setTypeFilter("all");
+                          setImportanceFilter("all");
+                          setCountryFilter("all");
+                        }}
+                      >
+                        Filter zurücksetzen
+                      </Button>
+                    }
+                  >
                     {data.events.length} Termine sind geladen, aber keiner passt
                     zu Typ, Bedeutung und Region.
                   </EmptyState>
@@ -588,12 +822,12 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                                   {event.country ?? "Region unbekannt"}
                                   {event.currency ? ` · ${event.currency}` : ""}
                                   {event.revision > 1
-                                    ? ` · Rev. ${event.revision}`
+                                    ? " · überarbeitet"
                                     : ""}
                                 </span>
                               </span>
                             </span>
-                            <ArrowUpRight
+                            <ChevronRight
                               className="insights-event-chevron"
                               aria-hidden="true"
                             />
@@ -615,17 +849,30 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                   <div className="insights-card-body">
                     <EmptyState title="Kein Termin ausgewählt.">
                       Wähle links einen Termin aus, um Details zu Status,
-                      Werten und Revision zu sehen.
+                      Werten und Änderungen zu sehen.
                     </EmptyState>
                   </div>
                 </section>
               )}
-              <YieldCurveCard curve={data.yieldCurve} profile={profile} />
+              <YieldCurveCard
+                curve={data.yieldCurve}
+                profile={profile}
+                issue={yieldIssue}
+                onOpenSources={() => go("D20")}
+                onRetry={resource.reload}
+              />
             </aside>
           </div>
 
-          <GapList gaps={data.gaps} title="Datenlücken & Hinweise (Kalender)" />
-          <SourceList sources={data.sources} profile={profile} />
+          <GapList
+            gaps={displayedGaps}
+            title="Weitere Hinweise zum Kalender"
+          />
+          <SourceList
+            sources={data.sources}
+            profile={profile}
+            showMessages={false}
+          />
         </>
       )}
     </div>

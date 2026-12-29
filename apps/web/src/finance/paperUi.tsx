@@ -70,7 +70,7 @@ export function OpenOrdersTable({
             <th>Typ</th>
             <th>Status</th>
             <th>Menge</th>
-            <th>Gefüllt</th>
+            <th>Ausgeführt</th>
             <th>Rest</th>
             <th>Preis / Bracket</th>
             <th>Gültigkeit</th>
@@ -146,7 +146,7 @@ export function OrderHistoryTable({
             <th>Typ</th>
             <th>Status</th>
             <th>Menge</th>
-            <th>Gefüllt</th>
+            <th>Ausgeführt</th>
             <th>Storniert</th>
             <th>Preis / Bracket</th>
             <th>Grund</th>
@@ -202,7 +202,7 @@ export function FillsTable({
 }) {
   const fills = snapshot.fills.slice(0, limit);
   if (!fills.length)
-    return <FinEmpty>Noch keine Ausführungen (Fills) gebucht.</FinEmpty>;
+    return <FinEmpty>Noch keine Ausführungen gebucht.</FinEmpty>;
   return (
     <div className="fin-table-wrap">
       <table className="fin-table">

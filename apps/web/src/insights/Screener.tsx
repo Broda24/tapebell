@@ -1,13 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  ListFilter,
-  Pencil,
-  Plus,
-  Save,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ListFilter, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { Sparkline } from "./charts";
@@ -127,6 +119,42 @@ const FIELD_DEFS: {
 
 const FIELD_MAP = new Map(FIELD_DEFS.map((def) => [def.field, def]));
 const OPERATORS: ScreenerOperator[] = ["gt", "gte", "lt", "lte", "eq", "neq"];
+
+function batchLabel(count: number): string {
+  return `${count} ${count === 1 ? "Charge" : "Chargen"}`;
+}
+
+function polishBatchText(message: string): string {
+  return message
+    .replace(/\b(\d+)\s+Batches\b/g, (_match, count: string) =>
+      batchLabel(Number(count)),
+    )
+    .replace(/\bBatches\b/g, "Chargen")
+    .replace(/\bBatchlimit\b/g, "Chargenlimit")
+    .replace(/\bBatch-Antwort\b/g, "Chargenantwort")
+    .replace(/\bBatch\b/g, "Charge");
+}
+
+function resultSummary(result: ScreenRunResult): string {
+  const coverage = result.coverage;
+  const universe =
+    result.rule.universe === "market" ? "Marktuniversum" : "Watchlist";
+  const hitText =
+    coverage.matched === 0
+      ? `0 Treffer (Limit ${result.rule.limit})`
+      : coverage.returned < coverage.matched
+        ? `${coverage.returned} von ${coverage.matched} Treffern angezeigt (Limit ${result.rule.limit})`
+        : `${coverage.matched} Treffer (Limit ${result.rule.limit})`;
+  const titles =
+    coverage.total !== null
+      ? `${coverage.processed} von ${coverage.total} ${coverage.total === 1 ? "Titel" : "Titeln"}`
+      : `${coverage.processed} Titel`;
+  const batches =
+    coverage.batches > 0
+      ? ` in ${batchLabel(coverage.batches)} (Größe ${coverage.batchSize})`
+      : "";
+  return `${universe} · ${hitText} · ${titles}${batches} · ${coverage.evaluated} bewertet · ${coverage.missing} ohne Daten`;
+}
 
 function conditionChipText(
   condition: ScreenerCondition,
@@ -348,6 +376,31 @@ function ScreenerResults({
     running && progress && progress.total !== null && progress.total > 0
       ? Math.min(100, Math.round((progress.processed / progress.total) * 100))
       : null;
+  const displayGaps = (result?.gaps ?? [])
+    .filter((gap) => {
+      if (!result) return false;
+      if (
+        result.status === "failed" &&
+        gap.area === "screener" &&
+        gap.code === "unavailable" &&
+        gap.message.startsWith("Lauf nach")
+      )
+        return false;
+      if (
+        result.status === "cancelled" &&
+        gap.area === "screener" &&
+        gap.message.startsWith("Lauf abgebrochen")
+      )
+        return false;
+      if (
+        result.status === "time_limited" &&
+        gap.area === "screener" &&
+        gap.message.startsWith("Zeitlimit von")
+      )
+        return false;
+      return true;
+    })
+    .map((gap) => ({ ...gap, message: polishBatchText(gap.message) }));
   return (
     <section
       className="insights-card insights-screener-results"
@@ -357,7 +410,7 @@ function ScreenerResults({
         title="Ergebnisse"
         subtitle={
           result
-            ? `${result.rule.universe === "market" ? "Marktuniversum" : "Watchlist"} · ${result.coverage.returned} von ${result.coverage.matched} Treffern (Limit ${result.rule.limit}) · ${result.coverage.processed}${result.coverage.total !== null ? ` von ${result.coverage.total}` : ""} Titeln in ${result.coverage.batches} Batches (Größe ${result.coverage.batchSize}) · ${result.coverage.evaluated} bewertet, ${result.coverage.missing} ohne Daten`
+            ? resultSummary(result)
             : "Regel ausführen, um Treffer zu laden"
         }
         actions={
@@ -395,7 +448,7 @@ function ScreenerResults({
                 {progress.total !== null
                   ? ` / ${progress.total}`
                   : " (Gesamtzahl unbekannt)"}{" "}
-                Titel · Batch {progress.batches} (Größe {progress.batchSize}) ·{" "}
+                Titel · Charge {progress.batches} (Größe {progress.batchSize}) ·{" "}
                 {progress.candidates} Kandidaten · {progress.matched} Treffer
               </span>
             </div>
@@ -418,16 +471,16 @@ function ScreenerResults({
         {staleDraft && result && (
           <p className="insights-inline-gap" role="note">
             Die Regel wurde bearbeitet, seit dieses Ergebnis geladen wurde.
-            „Ausführen“ startet einen neuen Batchlauf über das gewählte
+            „Ausführen“ startet einen neuen Chargenlauf über das gewählte
             Universum.
           </p>
         )}
         {(error || (result?.status === "failed" && result.error)) && (
           <ErrorNote
-            message={
+            message={polishBatchText(
               error ??
-              `Lauf nach ${result?.coverage.batches ?? 0} Batches fehlgeschlagen: ${result?.error ?? ""}`
-            }
+                `Lauf nach ${batchLabel(result?.coverage.batches ?? 0)} fehlgeschlagen: ${result?.error ?? ""}`,
+            )}
             onRetry={onRetry}
             stale={Boolean(result?.partial)}
           />
@@ -438,9 +491,9 @@ function ScreenerResults({
             {result.coverage.total !== null
               ? ` von ${result.coverage.total}`
               : ""}{" "}
-            Titel in {result.coverage.batches} Batches geprüft. Teilergebnisse,
-            Abdeckung und Datenlücken bleiben sichtbar; der Pine-Berechnung wurde
-            beendet.
+            Titel in {batchLabel(result.coverage.batches)} geprüft.
+            Teilergebnisse, Abdeckung und Datenlücken bleiben sichtbar; die
+            Pine-Berechnung wurde beendet.
           </p>
         )}
         {result?.status === "time_limited" && (
@@ -449,8 +502,8 @@ function ScreenerResults({
             {result.coverage.total !== null
               ? ` von ${result.coverage.total}`
               : ""}{" "}
-            Titel in {result.coverage.batches} Batches geprüft. Es läuft keine
-            automatische Fortsetzung.{" "}
+            Titel in {batchLabel(result.coverage.batches)} geprüft. Es läuft
+            keine automatische Fortsetzung.{" "}
             {result.resume && !staleDraft ? (
               <Button
                 type="button"
@@ -608,7 +661,7 @@ function ScreenerResults({
                 ? `Pine-Filter: Plot ${pineRule.plot ? `„${pineRule.plot}“` : "erster Plot"}, Schwelle ${operatorLabel(pineRule.operator)} ${fmtNumber(pineRule.value, profile.locale, 2)}. ${result.coverage.candidates} Kandidaten, ${result.coverage.matched} Treffer.`
                 : "Dashboard-Chancen verwenden gespeicherte Regeln ohne Pine-Filter auf Depot- und Watchlist-Symbole."}
             </p>
-            <GapList gaps={result.gaps} title="Hinweise zum Screener-Lauf" />
+            <GapList gaps={displayGaps} title="Hinweise zum Screener-Lauf" />
             <SourceList sources={result.sources} profile={profile} />
           </>
         )}
@@ -995,6 +1048,14 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       : null;
 
   const activeScreen = savedScreens.find((screen) => screen.id === activeId);
+  const draftChanged = useMemo(() => {
+    if (!activeScreen) return false;
+    return (
+      name.trim() !== activeScreen.name ||
+      JSON.stringify(currentRule()) !== JSON.stringify(activeScreen.rule)
+    );
+    // currentRule is derived from draft and pineUi.
+  }, [activeScreen, name, draft, pineUi]);
 
   return (
     <div className="insights-root insights-page insights-screener">
@@ -1008,12 +1069,18 @@ export function InsightsScreener({ p, go }: FeatureProps) {
         </div>
         <div className="insights-page-actions">
           {activeScreen ? (
-            <Badge tone="info">Revision {activeScreen.revision}</Badge>
+            <Badge tone={draftChanged ? "warn" : "info"}>
+              {draftChanged
+                ? "Geändert · nicht gespeichert"
+                : `Gespeichert · Revision ${activeScreen.revision}`}
+            </Badge>
+          ) : activeId ? (
+            <Badge tone="info">Gespeichert</Badge>
           ) : (
-            <Badge tone="neutral">Neue Regel</Badge>
+            <Badge tone="warn">Entwurf (nicht gespeichert)</Badge>
           )}
-          <Button type="button" onClick={() => go("D08")}>
-            Märkte <ArrowUpRight aria-hidden="true" />
+          <Button type="button" onClick={() => go("D00")}>
+            Zum Dashboard
           </Button>
         </div>
       </header>
@@ -1032,7 +1099,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
                 className="insights-small-btn"
                 onClick={startNew}
               >
-                <Plus aria-hidden="true" /> Neu
+                <Plus aria-hidden="true" /> Neue Regel
               </Button>
             }
           />
@@ -1205,12 +1272,22 @@ export function InsightsScreener({ p, go }: FeatureProps) {
             >
               <PanelHeader
                 title="Regel bearbeiten"
-                subtitle={activeScreen ? activeScreen.name : name || "Neue Regel"}
+                subtitle={
+                  activeScreen
+                    ? activeScreen.name
+                    : name || "Entwurf (nicht gespeichert)"
+                }
                 actions={
-                  activeId ? (
+                  activeScreen ? (
+                    <Badge tone={draftChanged ? "warn" : "info"}>
+                      {draftChanged
+                        ? "Geändert · nicht gespeichert"
+                        : `Revision ${activeScreen.revision}`}
+                    </Badge>
+                  ) : activeId ? (
                     <Badge tone="info">Revision {activeRevision}</Badge>
                   ) : (
-                    <Badge tone="neutral">Neu</Badge>
+                    <Badge tone="warn">Entwurf (nicht gespeichert)</Badge>
                   )
                 }
               />
@@ -1639,13 +1716,6 @@ export function InsightsScreener({ p, go }: FeatureProps) {
                       {deleting ? "Wird gelöscht …" : "Löschen"}
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    disabled={saving || deleting}
-                    onClick={startNew}
-                  >
-                    Neue Regel
-                  </Button>
                 </div>
                 <p className="insights-fineprint">
                   Vollmarkt wird in Abschnitten gelesen; nach 5 Minuten stoppt

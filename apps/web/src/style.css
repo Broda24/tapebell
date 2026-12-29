@@ -150,9 +150,11 @@ body {
       color 0.12s ease;
   }
   button:disabled,
-  select:disabled {
+  select:disabled,
+  input:disabled,
+  textarea:disabled {
     opacity: 0.55;
-    cursor: default;
+    cursor: not-allowed;
   }
   :where(button:enabled, a):hover {
     background: #25272e;
@@ -164,9 +166,18 @@ body {
     border-color: transparent;
     font-weight: 650;
   }
-  button.primary:hover {
+  button.primary:enabled:hover {
     background: #78a1ff;
     border-color: transparent;
+  }
+  button.primary:disabled,
+  button.danger:disabled {
+    background: var(--hover);
+    border-color: var(--line);
+    color: var(--muted);
+    opacity: 0.72;
+    font-weight: 550;
+    box-shadow: none;
   }
   button.danger,
   [role="alert"] {
@@ -556,6 +567,8 @@ body {
     line-height: 1;
     white-space: nowrap;
     flex: none;
+    cursor: default;
+    user-select: none;
   }
   .paper-dot {
     display: block;
@@ -669,6 +682,8 @@ body {
     align-items: center;
     gap: 6px;
     color: var(--muted);
+    cursor: default;
+    user-select: none;
   }
   .status-online {
     color: var(--text);
@@ -724,6 +739,8 @@ body {
     align-items: center;
     gap: 5px;
     color: var(--soft);
+    cursor: default;
+    user-select: none;
   }
   .status-time svg {
     color: var(--muted);
@@ -1021,6 +1038,93 @@ body {
     font-size: 12px;
     color: var(--accent);
     letter-spacing: 0.02em;
+  }
+  dialog:has(.shortcuts-help) {
+    width: min(600px, 95vw);
+  }
+  .shortcuts-help {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: min(68vh, 620px);
+    overflow: auto;
+    padding-right: 2px;
+  }
+  .shortcuts-lead,
+  .shortcuts-note {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .shortcuts-help section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .shortcuts-help h3 {
+    margin: 0;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  .shortcut-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel);
+  }
+  .shortcut-list > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .shortcut-list > div:last-child {
+    border-bottom: 0;
+  }
+  .shortcut-list dt {
+    color: var(--soft);
+    min-width: 0;
+  }
+  .shortcut-list dd {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin: 0;
+    min-width: 0;
+    text-align: right;
+  }
+  .shortcut-keys {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .shortcut-keys small {
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+  .shortcut-text {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  .shortcut-list kbd {
+    color: var(--accent-ink);
+    background: #17181c;
+    border-color: var(--line);
+    font-size: 11px;
+    white-space: nowrap;
   }
   .toast {
     position: fixed;

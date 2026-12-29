@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, BellOff, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Bell, BellOff, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@tapebell/ui";
 import { bars as fetchBars, newClientId, type FeatureProps } from "../feature";
 import { evaluateBrowserPrice, realtimeFeedProblem } from "./browserAlerts";
@@ -162,9 +162,7 @@ function ruleSummary(
     const mode = rule.condition.mode === "cross" ? "kreuzt" : "ist";
     return `${rule.symbol} ${rule.interval}: Preis ${mode} ${rule.condition.threshold} ${op} Schwelle`;
   }
-  const name =
-    scriptNames.get(rule.condition.scriptId) ??
-    rule.condition.scriptId.slice(0, 8);
+  const name = scriptNames.get(rule.condition.scriptId) ?? "Unbekanntes Skript";
   return `${rule.symbol} ${rule.interval}: Pine „${name}“ V${rule.condition.scriptVersion}`;
 }
 
@@ -195,16 +193,40 @@ function evaluationText(value: AlertEvaluation): string {
 function sessionText(value: AlertSession): string {
   if (value === "regular") return "Regular Session";
   if (value === "extended") return "Extended Session";
-  return "Session laut Feed (kein Filter)";
+  return "Session laut Feed";
 }
 
 function notificationText(value: NotificationState): string {
-  if (value === "granted") return "Browser-Benachrichtigung gesendet";
-  if (value === "denied") return "Browser-Benachrichtigung verweigert";
-  if (value === "unsupported")
-    return "Browser-Benachrichtigung nicht verfügbar";
-  if (value === "default") return "Browser-Benachrichtigung nicht erlaubt";
+  if (value === "granted") return "Browser-Hinweis gesendet";
+  if (value === "denied")
+    return "Browser-Hinweise blockiert (im Browser erlauben)";
+  if (value === "unsupported") return "Browser-Hinweise nicht verfügbar";
+  if (value === "default") return "Browser-Hinweise nicht erteilt";
   return "Nur In-App";
+}
+
+function notificationBadgeText(value: NotificationState): string {
+  if (value === "granted") return "Browser-Hinweise erlaubt";
+  if (value === "denied") return "Browser-Hinweise blockiert";
+  if (value === "unsupported") return "Browser-Hinweise nicht verfügbar";
+  return "Browser-Hinweise nicht erteilt";
+}
+
+function notificationTooltip(value: NotificationState): string {
+  if (value === "granted")
+    return "Browser-Benachrichtigungen sind für diese Seite erlaubt.";
+  if (value === "denied")
+    return "Benachrichtigungen sind für diese Seite im Browser blockiert. Erlaube sie in den Browser-/Seiteneinstellungen; bis dahin erscheinen Auslösungen nur im Verlauf.";
+  if (value === "unsupported")
+    return "Dieser Browser unterstützt keine Browser-Benachrichtigungen.";
+  return "Der Browser fragt beim Speichern einer Browserregel nach der Erlaubnis. Alternativ in den Seiteneinstellungen erlauben.";
+}
+
+function formatAgeSeconds(seconds: number): string {
+  const rounded = Math.max(0, Math.round(seconds));
+  if (rounded < 60) return `vor ${rounded} Sek.`;
+  if (rounded < 3600) return `vor ${Math.round(rounded / 60)} Min.`;
+  return `vor ${Math.round(rounded / 3600)} Std.`;
 }
 
 function deliveryText(
@@ -835,7 +857,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
       setEditing(null);
       setSaveMessage(
         denied
-          ? "Browserregel gespeichert. Benachrichtigung ist nicht erlaubt; Auslösungen erscheinen nur in der Verlaufsliste."
+          ? "Browserregel gespeichert. Browser-Hinweise sind blockiert; Auslösungen erscheinen nur im Verlauf."
           : "Browserregel gespeichert. Sie prüft nur, solange dieser Tab geöffnet ist.",
       );
       return;
@@ -984,6 +1006,36 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
   const effectiveChecker =
     editing?.origin === "browser" ? "browser" : form.checker;
   const effectiveKind = effectiveChecker === "browser" ? "price" : form.kind;
+  const symbolValid = SYMBOL_PATTERN.test(form.symbol.trim().toUpperCase());
+  const nameValid =
+    form.name.trim().length >= 1 && form.name.trim().length <= 80;
+  const thresholdValue = Number(form.threshold);
+  const thresholdInvalid =
+    effectiveKind === "price" &&
+    form.threshold.trim() !== "" &&
+    (!Number.isFinite(thresholdValue) || thresholdValue <= 0);
+  const cooldownValue = Number(form.cooldownMinutes);
+  const cooldownInvalid =
+    form.repeat === "cooldown" &&
+    (!Number.isInteger(cooldownValue) ||
+      cooldownValue < 1 ||
+      cooldownValue > 43_200);
+  const pineInputsState = parseInputsJson(form.pineInputsJson);
+  let webhookError = "";
+  if (form.channelType === "webhook" && effectiveChecker === "companion") {
+    const urlText = form.webhookUrl.trim();
+    if (!urlText) {
+      webhookError = "Webhook-URL fehlt (HTTPS).";
+    } else {
+      try {
+        const url = new URL(urlText);
+        if (url.protocol !== "https:" || url.username || url.password)
+          webhookError = "Webhook muss HTTPS ohne Zugangsdaten verwenden.";
+      } catch {
+        webhookError = "Webhook-URL ist ungültig.";
+      }
+    }
+  }
 
   return (
     <div className="pine-module pine-alerts">
@@ -1012,10 +1064,6 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   : "Browserregel bearbeiten"
                 : "Neue Regel"}
             </h2>
-            <Button onClick={() => resetForm()} disabled={saving}>
-              <Plus />
-              Neu
-            </Button>
           </header>
           <div className="pine-form-scroll">
             <label className="pine-field">
@@ -1025,7 +1073,13 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                 maxLength={80}
                 onChange={(event) => patch({ name: event.target.value })}
                 aria-label="Alarmname"
+                aria-invalid={!nameValid}
               />
+              {!nameValid && (
+                <small className="pine-field-hint pine-error-inline">
+                  Name muss 1 bis 80 Zeichen lang sein.
+                </small>
+              )}
             </label>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -1074,7 +1128,15 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                     patch({ symbol: event.target.value.trim().toUpperCase() })
                   }
                   aria-label="Symbol"
+                  aria-invalid={!symbolValid}
                 />
+                {!symbolValid && (
+                  <small className="pine-field-hint pine-error-inline">
+                    {form.symbol.trim()
+                      ? "Symbol ungültig (A–Z, 0–9, . : ^ / -)."
+                      : "Symbol erforderlich."}
+                  </small>
+                )}
                 <datalist id="pine-alert-symbols">
                   {[
                     ...new Set([activeSymbol, ...p.watchlist].filter(Boolean)),
@@ -1142,8 +1204,18 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                       patch({ threshold: event.target.value })
                     }
                     aria-label="Schwelle"
+                    aria-invalid={thresholdInvalid}
                     placeholder="z. B. 150"
                   />
+                  {form.threshold.trim() === "" ? (
+                    <small className="pine-field-hint">
+                      Erforderlich: Zahl größer als 0.
+                    </small>
+                  ) : thresholdInvalid ? (
+                    <small className="pine-field-hint pine-error-inline">
+                      Schwelle muss eine Zahl größer als 0 sein.
+                    </small>
+                  ) : null}
                 </label>
                 <p className="pine-muted pine-small">
                   Bewertet wird der Schlusskurs der letzten gelieferten Bar.
@@ -1206,7 +1278,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   <p className="pine-error-inline">{scriptError}</p>
                 )}
                 <label className="pine-field">
-                  <span>Eingaben (optional)</span>
+                  <span>Eingaben (optional, JSON)</span>
                   <textarea
                     rows={2}
                     value={form.pineInputsJson}
@@ -1215,7 +1287,24 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                     }
                     spellCheck={false}
                     aria-label="Pine-Eingaben"
+                    aria-invalid={!pineInputsState.ok}
+                    placeholder='{"RSI-Laenge": 14}'
                   />
+                  {!pineInputsState.ok ? (
+                    <small className="pine-field-hint pine-error-inline">
+                      {pineInputsState.error}
+                    </small>
+                  ) : Object.keys(pineInputsState.value).length > 0 ? (
+                    <small className="pine-field-hint">
+                      {Object.keys(pineInputsState.value).length} Override(s)
+                      gültig.
+                    </small>
+                  ) : (
+                    <small className="pine-field-hint">
+                      Leer oder {"{}"} nutzt die Standardwerte des Skripts.
+                      Beispiel: {'{"RSI-Laenge": 14}'}
+                    </small>
+                  )}
                 </label>
                 <p className="pine-muted pine-small">
                   Nutzt <code>alert()</code>/<code>alertcondition()</code> bei
@@ -1252,7 +1341,12 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   disabled={effectiveChecker === "browser"}
                   aria-label="Session"
                 >
-                  <option value="any">Session laut Feed (kein Filter)</option>
+                  <option
+                    value="any"
+                    title="Kein Sessionfilter: Es gilt die Session des Markt-Feeds."
+                  >
+                    Session laut Feed
+                  </option>
                   <option value="regular">Regular Session</option>
                   <option value="extended">Extended Session</option>
                 </select>
@@ -1285,13 +1379,20 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   <input
                     type="number"
                     min="1"
+                    max="43200"
                     step="1"
                     value={form.cooldownMinutes}
                     onChange={(event) =>
                       patch({ cooldownMinutes: event.target.value })
                     }
                     aria-label="Ruhezeit Minuten"
+                    aria-invalid={cooldownInvalid}
                   />
+                  {cooldownInvalid && (
+                    <small className="pine-field-hint pine-error-inline">
+                      Ganze Zahl von 1 bis 43200.
+                    </small>
+                  )}
                 </label>
               )}
             </div>
@@ -1341,7 +1442,21 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                     }
                     placeholder="https://alerts.example.com/tapebell"
                     aria-label="Webhook-URL"
+                    aria-invalid={Boolean(
+                      webhookError && form.webhookUrl.trim(),
+                    )}
                   />
+                  <small
+                    className={`pine-field-hint ${
+                      webhookError && form.webhookUrl.trim()
+                        ? "pine-error-inline"
+                        : ""
+                    }`}
+                  >
+                    {webhookError && form.webhookUrl.trim()
+                      ? webhookError
+                      : "HTTPS-URL ohne Zugangsdaten, z. B. https://alerts.example.com/tapebell"}
+                  </small>
                 </label>
               )}
             {effectiveChecker === "browser" &&
@@ -1349,14 +1464,14 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                 <p
                   className={`pine-muted pine-small ${permission === "denied" ? "pine-error-inline" : ""}`}
                 >
-                  Browser-Berechtigung:{" "}
+                  Browser-Hinweise:{" "}
                   {permission === "granted"
-                    ? "erteilt"
+                    ? "erlaubt"
                     : permission === "denied"
-                      ? "verweigert – Auslösungen nur im Verlauf"
+                      ? "blockiert – Benachrichtigungen im Browser für diese Seite erlauben; bis dahin erscheinen Auslösungen nur im Verlauf"
                       : permission === "unsupported"
-                        ? "nicht verfügbar (Notification API fehlt)"
-                        : "noch nicht erteilt"}
+                        ? "nicht verfügbar (Browser ohne Benachrichtigungsfunktion)"
+                        : "noch nicht erteilt – der Browser fragt beim Speichern"}
                 </p>
               )}
             {saveError && (
@@ -1397,363 +1512,384 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
           </div>
         </aside>
 
-        <section className="pine-panel pine-alert-lists">
-          <div className="pine-alert-list-scroll">
-            {serverError && (
-              <div className="pine-banner pine-banner-error" role="alert">
-                <span>{serverError}</span>
-                <Button onClick={() => void refreshServer()}>
-                  <RefreshCw />
-                  Erneut laden
-                </Button>
-              </div>
-            )}
-            <section className="pine-result-section">
-              <header className="pine-panel-head">
-                <h2>
-                  Dauerhafte Alarme{" "}
-                  {serverLoading ? "…" : `(${serverAlerts.length})`}
-                </h2>
-                <Button
-                  onClick={() => void refreshServer()}
-                  disabled={refreshingRef.current}
-                >
-                  <RefreshCw />
-                  Aktualisieren
-                </Button>
-              </header>
-              {!serverAlerts.length && !serverLoading && (
-                <p className="pine-muted">
-                  Noch keine Serverregeln. Neue Regeln werden rechts angelegt
-                  und erst nach bestätigtem Speichern aktiv.
-                </p>
+        <div className="pine-alert-main">
+          <section className="pine-panel pine-alert-lists">
+            <div className="pine-alert-list-scroll">
+              {serverError && (
+                <div className="pine-banner pine-banner-error" role="alert">
+                  <span>{serverError}</span>
+                  <Button onClick={() => void refreshServer()}>
+                    <RefreshCw />
+                    Erneut laden
+                  </Button>
+                </div>
               )}
-              <div className="pine-alert-cards">
-                {serverAlerts.map((alert) => {
-                  const rule = alert.rule;
-                  const overdue =
-                    alert.enabled &&
-                    alert.lastCheck !== null &&
-                    server !== null &&
-                    server.serverTime - alert.lastCheck > 120;
-                  return (
+              <section className="pine-result-section">
+                <header className="pine-panel-head">
+                  <h2>
+                    Dauerhafte Alarme{" "}
+                    {serverLoading ? "…" : `(${serverAlerts.length})`}
+                  </h2>
+                  <Button
+                    onClick={() => void refreshServer()}
+                    disabled={refreshingRef.current}
+                  >
+                    <RefreshCw />
+                    Aktualisieren
+                  </Button>
+                </header>
+                {!serverAlerts.length && !serverLoading && (
+                  <p className="pine-muted">
+                    Noch keine Serverregeln. Neue Regeln werden rechts angelegt
+                    und erst nach bestätigtem Speichern aktiv.
+                  </p>
+                )}
+                <div className="pine-alert-cards">
+                  {serverAlerts.map((alert) => {
+                    const rule = alert.rule;
+                    const overdue =
+                      alert.enabled &&
+                      alert.lastCheck !== null &&
+                      server !== null &&
+                      server.serverTime - alert.lastCheck > 120;
+                    return (
+                      <article
+                        key={alert.id}
+                        title={`Regel-ID: ${alert.id}`}
+                        className={`pine-alert-card ${alert.enabled ? "" : "pine-alert-off"}`}
+                      >
+                        <header className="pine-alert-card-head">
+                          <div>
+                            <strong>{rule?.name ?? alert.name}</strong>
+                            <div className="pine-badge-row">
+                              <span className="pine-tag pine-tag-server">
+                                serverseitig
+                              </span>
+                              <span
+                                className={`pine-tag ${alert.enabled ? "pine-tag-ok" : ""}`}
+                              >
+                                {alert.enabled ? "aktiv" : "pausiert"}
+                              </span>
+                              <span className="pine-tag">
+                                Rev. {alert.revision}
+                              </span>
+                              {rule?.kind === "pine" && (
+                                <span className="pine-tag pine-tag-strategy">
+                                  Pine
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="pine-actions">
+                            <Button
+                              onClick={() => editServer(alert)}
+                              disabled={!rule || saving}
+                            >
+                              <Pencil />
+                              Bearbeiten
+                            </Button>
+                            <Button
+                              onClick={() => void toggleServer(alert)}
+                              disabled={!rule || saving}
+                            >
+                              {alert.enabled ? <BellOff /> : <Bell />}
+                              {alert.enabled ? "Pausieren" : "Aktivieren"}
+                            </Button>
+                          </div>
+                        </header>
+                        {rule ? (
+                          <>
+                            <p className="pine-alert-condition">
+                              {ruleSummary(rule, scriptNames)}
+                            </p>
+                            <dl className="pine-alert-facts">
+                              <div>
+                                <dt>Auswertung</dt>
+                                <dd>
+                                  {evaluationText(rule.evaluation)} ·{" "}
+                                  {sessionText(rule.session)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>Wiederholung</dt>
+                                <dd>{repeatText(rule)}</dd>
+                              </div>
+                              <div>
+                                <dt>Kanal</dt>
+                                <dd>{channelText(rule.channel)}</dd>
+                              </div>
+                              <div>
+                                <dt>Letzte Prüfung</dt>
+                                <dd>
+                                  {alert.lastCheck !== null
+                                    ? `${formatDateTime(alert.lastCheck * 1000, p.locale, p.zone)} · ${alert.lastStatus ?? "—"}`
+                                    : "noch nicht geprüft"}
+                                  {overdue && (
+                                    <span className="pine-error-inline">
+                                      {" "}
+                                      · Prüfung überfällig
+                                    </span>
+                                  )}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>Letzte Auslösung</dt>
+                                <dd>
+                                  {alert.lastTriggeredAt !== null
+                                    ? formatDateTime(
+                                        alert.lastTriggeredAt * 1000,
+                                        p.locale,
+                                        p.zone,
+                                      )
+                                    : "noch keine"}
+                                  {alert.lastValue !== null
+                                    ? ` · Wert ${formatPriceOrNumber(alert.lastValue, p.locale)}`
+                                    : ""}
+                                </dd>
+                              </div>
+                              {alert.lastError && (
+                                <div>
+                                  <dt>Letzter Fehler</dt>
+                                  <dd className="pine-error-inline">
+                                    {alert.lastError}
+                                  </dd>
+                                </div>
+                              )}
+                            </dl>
+                          </>
+                        ) : (
+                          <p className="pine-error-inline">
+                            Regelinhalt ist beschädigt.
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="pine-result-section">
+                <header className="pine-panel-head">
+                  <h2>Browser-Alarme ({localAlerts.length})</h2>
+                  <div className="pine-actions">
+                    {permission === "default" && (
+                      <Button
+                        onClick={() => void ensureNotificationPermission()}
+                      >
+                        <Bell />
+                        Browser-Hinweise erlauben
+                      </Button>
+                    )}
+                    <span
+                      className={`pine-tag ${permission === "denied" ? "pine-tag-warn" : permission === "granted" ? "pine-tag-ok" : ""}`}
+                      title={notificationTooltip(permission)}
+                    >
+                      {notificationBadgeText(permission)}
+                    </span>
+                  </div>
+                </header>
+                <p className="pine-muted pine-small">
+                  Nur lokaler Tab; Auslösungen bleiben im Verlauf sichtbar.
+                </p>
+                {permission === "denied" && (
+                  <p
+                    className="pine-alert-hint"
+                    role="status"
+                    title={notificationTooltip(permission)}
+                  >
+                    Browser-Hinweise sind blockiert. Erlaube Benachrichtigungen
+                    in den Browser-Einstellungen für diese Seite – bis dahin
+                    bleiben Auslösungen im Verlauf sichtbar.
+                  </p>
+                )}
+                {browserNote && <p className="pine-status">{browserNote}</p>}
+                {!localAlerts.length && (
+                  <p className="pine-muted">
+                    Noch keine Browserregeln. Rechts „Browser (nur offener Tab)“
+                    wählen und eine Preisregel speichern.
+                  </p>
+                )}
+                <div className="pine-alert-cards">
+                  {localAlerts.map((alert) => (
                     <article
                       key={alert.id}
-                      className={`pine-alert-card ${alert.enabled ? "" : "pine-alert-off"}`}
+                      title={`Regel-ID: ${alert.id}`}
+                      className={`pine-alert-card ${alert.rule.enabled ? "" : "pine-alert-off"}`}
                     >
                       <header className="pine-alert-card-head">
                         <div>
-                          <strong>{rule?.name ?? alert.name}</strong>
+                          <strong>{alert.rule.name}</strong>
                           <div className="pine-badge-row">
-                            <span className="pine-tag pine-tag-server">
-                              serverseitig
+                            <span className="pine-tag pine-tag-browser">
+                              nur offener Tab · Browser
                             </span>
                             <span
-                              className={`pine-tag ${alert.enabled ? "pine-tag-ok" : ""}`}
+                              className={`pine-tag ${alert.rule.enabled ? "pine-tag-ok" : ""}`}
                             >
-                              {alert.enabled ? "aktiv" : "pausiert"}
+                              {alert.rule.enabled ? "aktiv" : "pausiert"}
                             </span>
-                            <span className="pine-tag">
-                              Rev. {alert.revision}
-                            </span>
-                            {rule?.kind === "pine" && (
-                              <span className="pine-tag pine-tag-strategy">
-                                Pine
-                              </span>
-                            )}
                           </div>
                         </div>
                         <div className="pine-actions">
-                          <Button
-                            onClick={() => editServer(alert)}
-                            disabled={!rule || saving}
-                          >
+                          <Button onClick={() => editLocal(alert)}>
                             <Pencil />
                             Bearbeiten
                           </Button>
+                          <Button onClick={() => toggleLocal(alert)}>
+                            {alert.rule.enabled ? <BellOff /> : <Bell />}
+                            {alert.rule.enabled ? "Pausieren" : "Aktivieren"}
+                          </Button>
                           <Button
-                            onClick={() => void toggleServer(alert)}
-                            disabled={!rule || saving}
+                            onClick={() => removeLocal(alert)}
+                            className="danger"
                           >
-                            {alert.enabled ? <BellOff /> : <Bell />}
-                            {alert.enabled ? "Pausieren" : "Aktivieren"}
+                            <Trash2 />
+                            Entfernen
                           </Button>
                         </div>
                       </header>
-                      {rule ? (
-                        <>
-                          <p className="pine-alert-condition">
-                            {ruleSummary(rule, scriptNames)}
-                          </p>
-                          <dl className="pine-alert-facts">
-                            <div>
-                              <dt>Auswertung</dt>
-                              <dd>
-                                {evaluationText(rule.evaluation)} ·{" "}
-                                {sessionText(rule.session)}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Wiederholung</dt>
-                              <dd>{repeatText(rule)}</dd>
-                            </div>
-                            <div>
-                              <dt>Kanal</dt>
-                              <dd>{channelText(rule.channel)}</dd>
-                            </div>
-                            <div>
-                              <dt>Letzte Prüfung</dt>
-                              <dd>
-                                {alert.lastCheck !== null
-                                  ? `${formatDateTime(alert.lastCheck * 1000, p.locale, p.zone)} · ${alert.lastStatus ?? "—"}`
-                                  : "noch nicht geprüft"}
-                                {overdue && (
-                                  <span className="pine-error-inline">
-                                    {" "}
-                                    · Prüfung überfällig
-                                  </span>
-                                )}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Letzte Auslösung</dt>
-                              <dd>
-                                {alert.lastTriggeredAt !== null
-                                  ? formatDateTime(
-                                      alert.lastTriggeredAt * 1000,
-                                      p.locale,
-                                      p.zone,
-                                    )
-                                  : "noch keine"}
-                                {alert.lastValue !== null
-                                  ? ` · Wert ${formatPriceOrNumber(alert.lastValue, p.locale)}`
-                                  : ""}
-                              </dd>
-                            </div>
-                            {alert.lastError && (
-                              <div>
-                                <dt>Letzter Fehler</dt>
-                                <dd className="pine-error-inline">
-                                  {alert.lastError}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
-                        </>
-                      ) : (
-                        <p className="pine-error-inline">
-                          Regelinhalt ist beschädigt.
-                        </p>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="pine-result-section">
-              <header className="pine-panel-head">
-                <h2>Browser-Alarme ({localAlerts.length})</h2>
-                <div className="pine-actions">
-                  {permission === "default" && (
-                    <Button onClick={() => void ensureNotificationPermission()}>
-                      <Bell />
-                      Benachrichtigung erlauben
-                    </Button>
-                  )}
-                  <span
-                    className={`pine-tag ${permission === "denied" ? "pine-tag-warn" : permission === "granted" ? "pine-tag-ok" : ""}`}
-                  >
-                    Hinweise:{" "}
-                    {permission === "granted"
-                      ? "erlaubt"
-                      : permission === "denied"
-                        ? "verweigert"
-                        : permission === "unsupported"
-                          ? "nicht verfügbar"
-                          : "nicht erteilt"}
-                  </span>
-                </div>
-              </header>
-              <p className="pine-muted pine-small">
-                Nur lokaler Tab; Auslösungen bleiben im Verlauf sichtbar.
-              </p>
-              {browserNote && <p className="pine-status">{browserNote}</p>}
-              {!localAlerts.length && (
-                <p className="pine-muted">
-                  Noch keine Browserregeln. Rechts „Browser (nur offener Tab)“
-                  wählen und eine Preisregel speichern.
-                </p>
-              )}
-              <div className="pine-alert-cards">
-                {localAlerts.map((alert) => (
-                  <article
-                    key={alert.id}
-                    className={`pine-alert-card ${alert.rule.enabled ? "" : "pine-alert-off"}`}
-                  >
-                    <header className="pine-alert-card-head">
-                      <div>
-                        <strong>{alert.rule.name}</strong>
-                        <div className="pine-badge-row">
-                          <span className="pine-tag pine-tag-browser">
-                            nur offener Tab · Browser
-                          </span>
-                          <span
-                            className={`pine-tag ${alert.rule.enabled ? "pine-tag-ok" : ""}`}
-                          >
-                            {alert.rule.enabled ? "aktiv" : "pausiert"}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="pine-actions">
-                        <Button onClick={() => editLocal(alert)}>
-                          <Pencil />
-                          Bearbeiten
-                        </Button>
-                        <Button onClick={() => toggleLocal(alert)}>
-                          {alert.rule.enabled ? <BellOff /> : <Bell />}
-                          {alert.rule.enabled ? "Pausieren" : "Aktivieren"}
-                        </Button>
-                        <Button
-                          onClick={() => removeLocal(alert)}
-                          className="danger"
-                        >
-                          <Trash2 />
-                          Entfernen
-                        </Button>
-                      </div>
-                    </header>
-                    <p className="pine-alert-condition">
-                      {ruleSummary(alert.rule, scriptNames)}
-                    </p>
-                    <dl className="pine-alert-facts">
-                      <div>
-                        <dt>Auswertung</dt>
-                        <dd>
-                          {evaluationText(alert.rule.evaluation)} · Preise aus
-                          Markt-API
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Wiederholung</dt>
-                        <dd>{repeatText(alert.rule)}</dd>
-                      </div>
-                      <div>
-                        <dt>Kanal</dt>
-                        <dd>{channelText(alert.rule.channel)}</dd>
-                      </div>
-                      <div>
-                        <dt>Letzte Prüfung</dt>
-                        <dd>
-                          {alert.lastCheck !== null
-                            ? formatDateTime(
-                                alert.lastCheck * 1000,
-                                p.locale,
-                                p.zone,
-                              )
-                            : "noch nicht geprüft"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Letzte Auslösung</dt>
-                        <dd>
-                          {alert.lastTriggeredAt !== null
-                            ? formatDateTime(
-                                alert.lastTriggeredAt,
-                                p.locale,
-                                p.zone,
-                              )
-                            : "noch keine"}
-                        </dd>
-                      </div>
-                      {alert.lastError && (
+                      <p className="pine-alert-condition">
+                        {ruleSummary(alert.rule, scriptNames)}
+                      </p>
+                      <dl className="pine-alert-facts">
                         <div>
-                          <dt>Letzter Fehler</dt>
-                          <dd className="pine-error-inline">
-                            {alert.lastError}
+                          <dt>Auswertung</dt>
+                          <dd>
+                            {evaluationText(alert.rule.evaluation)} · Preise aus
+                            Markt-API
                           </dd>
                         </div>
-                      )}
-                    </dl>
-                  </article>
-                ))}
-              </div>
-            </section>
-          </div>
-        </section>
+                        <div>
+                          <dt>Wiederholung</dt>
+                          <dd>{repeatText(alert.rule)}</dd>
+                        </div>
+                        <div>
+                          <dt>Kanal</dt>
+                          <dd>{channelText(alert.rule.channel)}</dd>
+                        </div>
+                        <div>
+                          <dt>Letzte Prüfung</dt>
+                          <dd>
+                            {alert.lastCheck !== null
+                              ? formatDateTime(
+                                  alert.lastCheck * 1000,
+                                  p.locale,
+                                  p.zone,
+                                )
+                              : "noch nicht geprüft"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Letzte Auslösung</dt>
+                          <dd>
+                            {alert.lastTriggeredAt !== null
+                              ? formatDateTime(
+                                  alert.lastTriggeredAt,
+                                  p.locale,
+                                  p.zone,
+                                )
+                              : "noch keine"}
+                          </dd>
+                        </div>
+                        {alert.lastError && (
+                          <div>
+                            <dt>Letzter Fehler</dt>
+                            <dd className="pine-error-inline">
+                              {alert.lastError}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </section>
 
-        <aside className="pine-panel pine-alert-history">
-          <header className="pine-panel-head">
-            <h2>Webhook- &amp; Alarmereignisse ({events.length})</h2>
-            <span
-              className={`pine-tag ${companionHealthy ? "pine-tag-ok" : companion?.configured ? "pine-tag-warn" : ""}`}
-            >
-              {!server
-                ? "lädt …"
-                : !companion?.configured
-                  ? "Dienst nicht konfiguriert"
-                  : companion.lastSeenAt === null
-                    ? "kein Kontakt"
-                    : companionHealthy
-                      ? "Dienst verbunden"
-                      : "Dienst nicht erreichbar"}
-            </span>
-          </header>
-          <div className="pine-alert-history-meta">
-            <span>
-              Webhooks:{" "}
-              {server?.webhookConfigured
-                ? "konfiguriert (Hostfreigabe + Signatur)"
-                : "nicht konfiguriert"}
-            </span>
-            {companion?.configured && companion.lastSeenAt !== null && (
-              <span>
-                Letzter Kontakt{" "}
-                {formatDateTime(companion.lastSeenAt * 1000, p.locale, p.zone)}
-                {companionAge !== null ? ` (vor ${companionAge}s)` : ""}
-                {companion.workerId ? ` · ${companion.workerId}` : ""}
+          <aside className="pine-panel pine-alert-history">
+            <header className="pine-panel-head">
+              <h2>Webhook- &amp; Alarmereignisse ({events.length})</h2>
+              <span
+                className={`pine-tag ${companionHealthy ? "pine-tag-ok" : companion?.configured ? "pine-tag-warn" : ""}`}
+              >
+                {!server
+                  ? "lädt …"
+                  : !companion?.configured
+                    ? "Dienst nicht konfiguriert"
+                    : companion.lastSeenAt === null
+                      ? "kein Kontakt"
+                      : companionHealthy
+                        ? "Dienst verbunden"
+                        : "Dienst nicht erreichbar"}
               </span>
-            )}
-          </div>
-          <div className="pine-history-list">
-            {!events.length && (
-              <p className="pine-muted">
-                Noch keine Auslösungen. Es werden keine Beispielereignisse
-                angezeigt.
-              </p>
-            )}
-            {events.map((event) => (
-              <article key={event.key} className="pine-event-card">
-                <header>
-                  <strong>{event.name}</strong>
-                  <span
-                    className={`pine-tag ${event.source === "Server" ? "pine-tag-server" : "pine-tag-browser"}`}
-                  >
-                    {event.source === "Server" ? "serverseitig" : "nur Tab"}
-                  </span>
-                </header>
-                <time>
-                  {formatDateTime(event.occurredAt, p.locale, p.zone)}
-                </time>
-                <p>{event.message}</p>
-                <footer>
-                  <span>
-                    {event.value !== null
-                      ? `Wert ${formatPriceOrNumber(event.value, p.locale)}`
-                      : "ohne Wert"}
-                  </span>
-                  {event.detail && (
-                    <span
-                      className={event.detailError ? "pine-error-inline" : ""}
-                    >
-                      {event.detail}
-                    </span>
+            </header>
+            <div className="pine-alert-history-meta">
+              <span>
+                Webhooks:{" "}
+                {server?.webhookConfigured
+                  ? "konfiguriert (Hostfreigabe + Signatur)"
+                  : "nicht konfiguriert"}
+              </span>
+              {companion?.configured && companion.lastSeenAt !== null && (
+                <span>
+                  Letzter Kontakt{" "}
+                  {formatDateTime(
+                    companion.lastSeenAt * 1000,
+                    p.locale,
+                    p.zone,
                   )}
-                </footer>
-              </article>
-            ))}
-          </div>
-        </aside>
+                  {companionAge !== null
+                    ? ` (${formatAgeSeconds(companionAge)})`
+                    : ""}
+                  {companion.workerId ? ` · ${companion.workerId}` : ""}
+                </span>
+              )}
+            </div>
+            <div className="pine-history-list">
+              {!events.length && (
+                <p className="pine-muted">
+                  Noch keine Auslösungen. Es werden keine Beispielereignisse
+                  angezeigt.
+                </p>
+              )}
+              {events.map((event) => (
+                <article
+                  key={event.key}
+                  title={`Ereignis-ID: ${event.key}`}
+                  className="pine-event-card"
+                >
+                  <header>
+                    <strong>{event.name}</strong>
+                    <span
+                      className={`pine-tag ${event.source === "Server" ? "pine-tag-server" : "pine-tag-browser"}`}
+                    >
+                      {event.source === "Server" ? "serverseitig" : "nur Tab"}
+                    </span>
+                  </header>
+                  <time>
+                    {formatDateTime(event.occurredAt, p.locale, p.zone)}
+                  </time>
+                  <p>{event.message}</p>
+                  <footer>
+                    <span>
+                      {event.value !== null
+                        ? `Wert ${formatPriceOrNumber(event.value, p.locale)}`
+                        : "ohne Wert"}
+                    </span>
+                    {event.detail && (
+                      <span
+                        className={event.detailError ? "pine-error-inline" : ""}
+                      >
+                        {event.detail}
+                      </span>
+                    )}
+                  </footer>
+                </article>
+              ))}
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import {
 import { Vela, type ReplayState } from "@luxalgo/vela";
 import type { PineWorkerEngine } from "@luxalgo/vela-pinets";
 import { createVelaPineEngine } from "./velaWorker";
+import { velaLocale } from "./pineLocale";
 import { Button } from "@tapebell/ui";
 import { bars as fetchBars, type FeatureProps } from "../feature";
 import {
@@ -211,6 +212,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
         drawings: false,
         theme: "dark",
         defaultLanguage: "pine",
+        locale: velaLocale(p.locale),
       });
     } catch (error) {
       setChartError(
@@ -266,7 +268,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
       }
       engine.terminate();
     };
-  }, [barsData, interval, symbol]);
+  }, [barsData, interval, p.locale, symbol]);
 
   const bars = barsData?.bars ?? [];
   const currentCursor =
@@ -458,17 +460,23 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
       ? bars.findIndex((bar) => bar.time === currentCursor)
       : -1;
   const startIndexNumber = Number(startIndex);
+  const maxStartIndex = Math.max(0, bars.length - 2);
+  const startIndexInvalid =
+    bars.length > 1 &&
+    (!Number.isInteger(startIndexNumber) ||
+      startIndexNumber < 0 ||
+      startIndexNumber > maxStartIndex);
   const timelineProgress =
     bars.length > 0
       ? replay.active
         ? ((cursorIndex >= 0 ? cursorIndex + 1 : 0) / bars.length) * 100
-        : 100
+        : 0
       : 0;
   const timelineStart =
-    bars.length > 0 &&
+    bars.length > 1 &&
     Number.isInteger(startIndexNumber) &&
     startIndexNumber >= 0 &&
-    startIndexNumber < bars.length
+    startIndexNumber <= maxStartIndex
       ? (startIndexNumber / bars.length) * 100
       : 0;
 
@@ -481,7 +489,6 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
         </div>
         <div className="pine-head-tags">
           <span className="pine-tag">Vela Replay</span>
-          <span className="pine-tag">Replay-Simulation</span>
         </div>
       </header>
 
@@ -520,15 +527,23 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
             </select>
           </label>
           <label className="pine-field pine-replay-start-index">
-            <span>Start-Bar</span>
+            <span>
+              Start-Bar{bars.length > 1 ? ` (0–${maxStartIndex})` : ""}
+            </span>
             <input
               type="number"
               min={0}
-              max={Math.max(0, bars.length - 2)}
+              max={maxStartIndex}
               value={startIndex}
               onChange={(event) => setStartIndex(event.target.value)}
-              disabled={replay.active || loading || !bars.length}
+              disabled={replay.active || loading || bars.length < 2}
               aria-label="Start-Bar Index"
+              aria-invalid={startIndexInvalid}
+              title={
+                bars.length > 1
+                  ? `Gültiger Index: 0 bis ${maxStartIndex} (mindestens eine Bar bleibt verborgen).`
+                  : "Erst Marktdaten laden."
+              }
             />
           </label>
           <label className="pine-field pine-replay-speed">
@@ -595,7 +610,9 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
             {currentCursor !== null
               ? formatDateTime(currentCursor, p.locale, p.zone)
               : "—"}{" "}
-            · verbleibend: {replay.active ? replay.remaining : "—"} Bars
+            {replay.active
+              ? `· verbleibend: ${replay.remaining} Bars`
+              : "· Replay nicht gestartet"}
           </span>
         </div>
         <div className="pine-replay-subline">
@@ -610,17 +627,23 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
                     ? "Symbol ungültig. Keine Kursdaten."
                     : "Keine Marktdaten."}
           </span>
-          {bars.length > 0 &&
+          {startIndexInvalid ? (
+            <span className="pine-error-inline">
+              Start-Bar außerhalb des gültigen Bereichs (0–{maxStartIndex}).
+            </span>
+          ) : (
+            bars.length > 1 &&
             Number.isInteger(startIndexNumber) &&
             startIndexNumber >= 0 &&
-            startIndexNumber < bars.length && (
+            startIndexNumber <= maxStartIndex && (
               <span>
                 Start bei{" "}
                 {formatDateTime(bars[startIndexNumber]?.time, p.locale, p.zone)}{" "}
                 · {Math.max(0, bars.length - 1 - startIndexNumber)} Bars
                 verborgen
               </span>
-            )}
+            )
+          )}
         </div>
       </div>
       {actionMessage && (
@@ -686,9 +709,9 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
               <span>
                 {bars.length
                   ? replay.active && cursorIndex >= 0
-                    ? `Bar ${cursorIndex + 1} / ${bars.length}`
+                    ? `Bar ${cursorIndex + 1} von ${bars.length} · ${replay.playing ? "läuft" : "pausiert"}`
                     : replay.active
-                      ? `Bar — / ${bars.length}`
+                      ? `Bar — von ${bars.length} · pausiert`
                       : `${bars.length} Bars geladen · Replay nicht gestartet`
                   : "Keine Bars"}
               </span>
@@ -833,6 +856,13 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
                 onClick={submitOrder}
                 disabled={!replay.active || !currentBar}
                 className="primary"
+                title={
+                  !replay.active
+                    ? "Replay zuerst starten."
+                    : !currentBar
+                      ? "Keine Replay-Bar aktiv."
+                      : undefined
+                }
               >
                 Simulieren
               </Button>

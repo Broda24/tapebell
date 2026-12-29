@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowUpRight,
+  ArrowRight,
   Bell,
   ChevronDown,
   Clock3,
@@ -106,7 +106,7 @@ const primary: {
     id: "dashboard",
     label: "Dashboard",
     to: "D00",
-    match: ["D00", "D08", "D25", "D26", "D27"],
+    match: ["D00", "D08"],
   },
   {
     id: "charts",
@@ -114,7 +114,12 @@ const primary: {
     to: "D01",
     match: ["D01", "D02", "D03", "D04", "D05"],
   },
-  { id: "screener", label: "Screener", to: "D09", match: ["D09"] },
+  {
+    id: "screener",
+    label: "Screener",
+    to: "D09",
+    match: ["D09", "D25", "D26", "D27"],
+  },
   { id: "portfolio", label: "Portfolio", to: "D13", match: ["D13", "D24"] },
   {
     id: "orders",
@@ -225,10 +230,13 @@ function Palette({
             ? "Einrichtung"
             : screens[s];
     if (!folded) return true;
-    return label
-      .toLowerCase()
-      .split(/\s+/)
-      .some((word) => word.startsWith(folded)) || label.toLowerCase() === folded;
+    return (
+      label
+        .toLowerCase()
+        .split(/\s+/)
+        .some((word) => word.startsWith(folded)) ||
+      label.toLowerCase() === folded
+    );
   });
   const screenActions = matches.map((s) => ({
     key: s,
@@ -248,11 +256,7 @@ function Palette({
       </span>
     ),
     hint:
-      page === s ? (
-        <small>Aktuell</small>
-      ) : (
-        <ArrowUpRight aria-hidden="true" />
-      ),
+      page === s ? <small>Aktuell</small> : <ArrowRight aria-hidden="true" />,
   }));
   const symbolActions = needle
     ? search.results.map((result) => ({
@@ -268,7 +272,9 @@ function Palette({
               {result.name ?? "Name unbekannt"}
             </span>
             <small>
-              {result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt"}{" "}
+              {result.exchange ??
+                result.exchangeCode ??
+                "Handelsplatz unbekannt"}{" "}
               · {result.currency ?? "Währung unbekannt"} ·{" "}
               {assetKindLabel(result.quoteType ?? result.assetClass)}
               {result.source === "local" ? " · lokal" : ""}
@@ -279,14 +285,12 @@ function Palette({
           result.symbol === currentSymbol ? (
             <small>Aktiv</small>
           ) : (
-            <ArrowUpRight aria-hidden="true" />
+            <ArrowRight aria-hidden="true" />
           ),
       }))
     : [];
   const actions = [...screenActions, ...symbolActions];
-  const activeIndex = actions.length
-    ? Math.min(active, actions.length - 1)
-    : 0;
+  const activeIndex = actions.length ? Math.min(active, actions.length - 1) : 0;
   useEffect(() => {
     setActive(0);
   }, [query]);
@@ -401,6 +405,104 @@ function Palette({
     </Modal>
   );
 }
+function ShortcutsHelp({
+  close,
+  profile,
+}: {
+  close: () => void;
+  profile: Profile;
+}) {
+  const active = `Alt + ${profile.shortcut.toUpperCase()}`;
+  const rows: { group: string; items: [string, ReactNode][] }[] = [
+    {
+      group: "Navigation und Suche",
+      items: [
+        [
+          "Befehlspalette und Symbolsuche öffnen",
+          <span className="shortcut-keys">
+            <kbd>{active}</kbd>
+            <small>aktiv</small>
+          </span>,
+        ],
+        [
+          "Alternativ wählbar in den Einstellungen",
+          <span className="shortcut-keys">
+            <kbd>Alt + K</kbd>
+            <kbd>Alt + J</kbd>
+            <kbd>Alt + P</kbd>
+          </span>,
+        ],
+        ["Dialoge, Menüs und Panels schließen", <kbd>Esc</kbd>],
+        [
+          "In der Befehlspalette",
+          <span className="shortcut-text">
+            Pfeiltasten wählen, Enter öffnet, Esc schließt
+          </span>,
+        ],
+        [
+          "Diese Shortcut-Hilfe",
+          <span className="shortcut-text">Shortcuts ? in der Fußleiste</span>,
+        ],
+      ],
+    },
+    {
+      group: "Chart und Arbeitsbereich",
+      items: [
+        [
+          "Watchlist",
+          <span className="shortcut-text">
+            Schaltfläche oben in der Chart-Werkzeugleiste
+          </span>,
+        ],
+        [
+          "Alarme, Objekte, Layout",
+          <span className="shortcut-text">
+            Werkzeugleiste rechts; Panels mit Esc schließen
+          </span>,
+        ],
+        ["Zeichenwerkzeug oder Messung beenden", <kbd>Esc</kbd>],
+        [
+          "Notizen, Chat, Kalender",
+          <span className="shortcut-text">
+            Eigene Panels ohne Seitenwechsel
+          </span>,
+        ],
+        [
+          "Handelspanel",
+          <span className="shortcut-text">Pfeil rechts im Panel-Kopf</span>,
+        ],
+      ],
+    },
+  ];
+  return (
+    <Modal title="Shortcuts & Tastaturkürzel" close={close}>
+      <div className="shortcuts-help">
+        <p className="shortcuts-lead">
+          Alle Kürzel gelten in der gesamten Ansicht. Eingabefelder haben
+          Vorrang; Alt-Kürzel öffnen keine Palette, solange ein Dialog offen
+          ist.
+        </p>
+        {rows.map((section) => (
+          <section key={section.group} aria-label={section.group}>
+            <h3>{section.group}</h3>
+            <dl className="shortcut-list">
+              {section.items.map(([label, keys]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{keys}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+        <p className="shortcuts-note">
+          Keine Orderausführung. Die Befehlspalette öffnet nur interne Ansichten
+          und Symbole.
+        </p>
+      </div>
+    </Modal>
+  );
+}
 function App({ initial }: { initial: Snapshot }) {
   const [data, setData] = useState(initial);
   const p = data.profile;
@@ -420,6 +522,7 @@ function App({ initial }: { initial: Snapshot }) {
   const pageRef = useRef(page);
   const savingRef = useRef(false);
   const [menu, showMenu] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, notify] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -678,7 +781,7 @@ function App({ initial }: { initial: Snapshot }) {
                           aria-label={`${sym} in Charts öffnen`}
                         >
                           <span className="menu-symbol">{sym}</span>
-                          <ArrowUpRight
+                          <ArrowRight
                             className="menu-arrow"
                             aria-hidden="true"
                           />
@@ -918,8 +1021,9 @@ function App({ initial }: { initial: Snapshot }) {
           <button
             type="button"
             className="status-link"
-            onClick={() => showMenu(true)}
-            title={`Shortcuts (Alt + ${p.shortcut.toUpperCase()})`}
+            aria-haspopup="dialog"
+            onClick={() => setHelpOpen(true)}
+            title="Tastaturkürzel und Shortcuts anzeigen"
           >
             Shortcuts ?
           </button>
@@ -938,6 +1042,9 @@ function App({ initial }: { initial: Snapshot }) {
           currentSymbol={activeSymbol || chosen || p.watchlist[0] || ""}
           profileReady={p.ready}
         />
+      )}
+      {helpOpen && (
+        <ShortcutsHelp close={() => setHelpOpen(false)} profile={p} />
       )}
       {notice && (
         <div className="toast" role="status">

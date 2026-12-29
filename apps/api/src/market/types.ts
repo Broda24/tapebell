@@ -20,12 +20,24 @@ export interface Series {
   stale?: boolean;
   /** Coverage/backfill metadata for daily, weekly and monthly history. */
   history?: unknown;
+  /** Honest warning when a request could not serve all requested history. */
+  warning?: string | null;
+}
+
+export type QuoteBookIssue = "missing" | "crossed" | "implausible_spread";
+
+export interface QuoteBook {
+  rawBid: number | null;
+  rawAsk: number | null;
+  spread: number | null;
+  spreadPercent: number | null;
+  issue: QuoteBookIssue | null;
 }
 
 export interface Quote {
   symbol: string;
-  bid: number;
-  ask: number;
+  bid: number | null;
+  ask: number | null;
   price: number;
   time: number;
   feed: string;
@@ -34,6 +46,7 @@ export interface Quote {
   previousClose?: number | null;
   change?: number | null;
   changePercent?: number | null;
+  book?: QuoteBook | null;
 }
 
 export type ProviderStatus =

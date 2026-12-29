@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Bell,
@@ -46,6 +46,14 @@ const zones = {
   "America/New_York": "New York",
   UTC: "UTC",
 };
+const startLabels: Record<string, string> = {
+  ...screens,
+  D16: "Freigaben & Rechte",
+  D19: "Pine Debugger",
+  D20: "Datenquellen",
+  D24: "Risiko & Konzentration",
+  D27: "Optionsanalyse",
+};
 const categories = [
   { id: "allgemein", label: "Allgemein", Icon: Settings2 },
   { id: "darstellung", label: "Darstellung", Icon: Palette },
@@ -86,7 +94,64 @@ export function ProfilePage({
   const [list, setList] = useState(initial.watchlist.join(", "));
   const [error, setError] = useState("");
   const [capital, setCapital] = useState(String(initial.capital));
+  const [syncState, setSyncState] = useState<
+    "checking" | "empty" | "available" | "unavailable"
+  >("checking");
+  const [syncCheck, setSyncCheck] = useState(0);
+  const overviewRef = useRef<HTMLElement>(null);
   const submitting = useRef(false);
+  useEffect(() => {
+    if (setup) return;
+    let cancelled = false;
+    setSyncState("checking");
+    fetch("/api/profile", { cache: "no-store", redirect: "error" })
+      .then(async (response) => {
+        if (
+          !response.ok ||
+          !response.headers.get("content-type")?.includes("application/json")
+        ) {
+          throw new Error("profile unavailable");
+        }
+        const body: unknown = await response.json();
+        const revision =
+          typeof body === "object" && body !== null && "revision" in body
+            ? Number((body as { revision?: unknown }).revision)
+            : 0;
+        if (!cancelled) {
+          setSyncState(
+            Number.isFinite(revision) && revision > 0 ? "available" : "empty",
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSyncState("unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setup, syncCheck]);
+  useEffect(() => {
+    if (setup) return;
+    const root = overviewRef.current?.closest("main");
+    if (!root) return;
+    const update = () => {
+      let current: CategoryId = categories[0].id;
+      let bestTop = -Infinity;
+      for (const category of categories) {
+        const section = document.getElementById(`profile-${category.id}`);
+        if (!section) continue;
+        const top = section.getBoundingClientRect().top;
+        if (top <= 150 && top > bestTop) {
+          bestTop = top;
+          current = category.id;
+        }
+      }
+      setActiveCategory(current);
+    };
+    root.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => root.removeEventListener("scroll", update);
+  }, [setup]);
   const editable: (keyof Profile)[] = [
     "locale",
     "zone",
@@ -170,7 +235,7 @@ export function ProfilePage({
     if (!parsed.success) {
       setError(
         parsed.error.issues[0]?.path[0] === "capital"
-          ? "Bitte 1 bis 1.000.000.000 ganze USD eingeben."
+          ? "Bitte 1 bis 1.000.000.000 als ganze Zahl in der Basiswährung eingeben."
           : "Bitte höchstens 100 gültige Symbole mit je bis zu 31 Zeichen eingeben.",
       );
       return;
@@ -223,6 +288,13 @@ export function ProfilePage({
       {toggle("24-Stunden-Uhr", "clock24")}
     </>
   );
+  const activeWatchlistName =
+    initial.activeWatchlist?.trim() ||
+    initial.watchlists?.[0]?.name ||
+    "Standard";
+  const otherWatchlists = (initial.watchlists ?? []).filter(
+    (item) => item.name !== activeWatchlistName,
+  );
   const market = (
     <>
       {choice("Marktfokus", "market", profile.shape.market.options)}
@@ -236,22 +308,33 @@ export function ProfilePage({
           Unter „Datenquellen“ siehst du, welcher Anbieter die Kurse liefert.
         </p>
       )}
-      <Field label="Symbole deiner Watchlist">
+      <Field label={`Symbole der aktiven Watchlist „${activeWatchlistName}“`}>
         <textarea
           value={list}
           placeholder="z. B. AAPL, MSFT, NVDA"
           onChange={(e) => setList(e.target.value)}
         />
       </Field>
+      <p className="profile-hint profile-active-watchlist">
+        <strong>Aktive Liste: {activeWatchlistName}</strong>
+        {otherWatchlists.length > 0
+          ? ` · ${otherWatchlists.length} weitere benannte ${otherWatchlists.length === 1 ? "Watchlist" : "Watchlists"}: ${otherWatchlists.map((item) => item.name).join(", ")}`
+          : " · keine weiteren benannten Watchlists"}
+      </p>
       <p className="profile-hint">
-        Trenne bis zu 100 Symbole mit Kommas. Weitere Listen verwaltest du in
-        der Symbolsuche.
+        Diese Symbole sind dieselbe Liste wie die benannte Watchlist „
+        {activeWatchlistName}“ – keine getrennte Kopie. Änderungen hier wirken
+        direkt auf die aktive Liste. Trenne bis zu 100 Symbole mit Kommas;
+        weitere Listen (höchstens 4, zusammen 300 Symbole) verwaltest du in der
+        Symbolsuche.
       </p>
     </>
   );
   const paper = (
     <>
-      <Field label="Startkapital (USD)">
+      <Field
+        label={`Startkapital (${draft.currency}, Standard für neue Konten)`}
+      >
         <input
           type={draft.privacy ? "password" : "number"}
           inputMode="numeric"
@@ -264,8 +347,11 @@ export function ProfilePage({
         />
       </Field>
       <p className="profile-hint">
-        Das Startkapital gilt für neue interne Konten. Persönliche Depots
-        bleiben getrennt. Es werden keine Orders an einen Broker gesendet.
+        Paper- und Replay-Konten starten mit diesem Betrag in der Basiswährung{" "}
+        {draft.currency}; die Kontowährung (z. B. USD) wählst du beim Anlegen.
+        Der Wert wird nicht automatisch in andere Währungen umgerechnet.
+        Persönliche Depots bleiben getrennt. Es werden keine Orders an einen
+        Broker gesendet.
       </p>
     </>
   );
@@ -297,7 +383,9 @@ export function ProfilePage({
         <span>Watchlist</span>
         <strong>{watchlistSymbols.length} Symbole</strong>
         <span>Startkapital</span>
-        <strong>{draft.privacy ? "••••" : formattedCapital} USD</strong>
+        <strong>
+          {draft.privacy ? "••••" : formattedCapital} {draft.currency}
+        </strong>
       </div>
     );
     const intro = (
@@ -421,11 +509,13 @@ export function ProfilePage({
               <dl>
                 <div>
                   <dt>Startansicht</dt>
-                  <dd>{screens[draft.start]}</dd>
+                  <dd>{startLabels[draft.start] ?? screens[draft.start]}</dd>
                 </div>
                 <div>
                   <dt>Startkapital</dt>
-                  <dd>{draft.privacy ? "••••" : formattedCapital} USD</dd>
+                  <dd>
+                    {draft.privacy ? "••••" : formattedCapital} {draft.currency}
+                  </dd>
                 </div>
               </dl>
             </section>
@@ -470,7 +560,7 @@ export function ProfilePage({
   ];
 
   return (
-    <article className="profile profile-overview">
+    <article className="profile profile-overview" ref={overviewRef}>
       <header className="profile-top">
         <div>
           <p className="profile-eyebrow">Profil · dieses Gerät</p>
@@ -501,12 +591,16 @@ export function ProfilePage({
         </div>
       </header>
 
-      <nav className="profile-cats" aria-label="Einstellungskategorien">
+      <nav
+        className="profile-cats"
+        aria-label="Zu Einstellungsbereichen springen"
+      >
         {categories.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
-            aria-pressed={activeCategory === id}
+            aria-current={activeCategory === id ? "location" : undefined}
+            title={`Zum Abschnitt „${label}“ springen`}
             onClick={() => jumpTo(id)}
           >
             <Icon />
@@ -617,7 +711,7 @@ export function ProfilePage({
               "start",
               screenIds.filter((id) => id !== "D23" && id !== "D08"),
               {
-                ...screens,
+                ...startLabels,
                 D00: "Dashboard",
                 D08: "Dashboard",
               },
@@ -795,27 +889,59 @@ export function ProfilePage({
             </p>
             <div className="profile-button-row">
               <Button
-                disabled={busy || changed}
+                disabled={
+                  busy ||
+                  changed ||
+                  syncState === "checking" ||
+                  syncState === "unavailable"
+                }
+                title={
+                  syncState === "unavailable"
+                    ? "Profilserver nicht erreichbar"
+                    : syncState === "checking"
+                      ? "Profilserver wird geprüft …"
+                      : undefined
+                }
                 onClick={() => synchronize(true)}
               >
                 Profil hochladen
               </Button>
               <Button
-                disabled={busy || changed}
+                disabled={busy || changed || syncState !== "available"}
+                title={
+                  syncState === "empty"
+                    ? "Noch kein Profil auf dem Server"
+                    : syncState === "unavailable"
+                      ? "Profilserver nicht erreichbar"
+                      : syncState === "checking"
+                        ? "Profilserver wird geprüft …"
+                        : undefined
+                }
                 onClick={() => synchronize(false)}
               >
                 Serverstand laden
               </Button>
+              <Button
+                disabled={busy || syncState === "checking"}
+                onClick={() => setSyncCheck((value) => value + 1)}
+              >
+                Serververbindung prüfen
+              </Button>
             </div>
+            <p className="profile-hint" role="status">
+              {syncState === "checking"
+                ? "Profilserver wird geprüft … Aktionen sind bis zur Antwort deaktiviert."
+                : syncState === "unavailable"
+                  ? "Profilserver nicht erreichbar. Hochladen und Laden sind deaktiviert; lokale Änderungen bleiben gespeichert."
+                  : syncState === "empty"
+                    ? "Profilserver erreichbar, aber noch kein Profil auf dem Server. Nur „Profil hochladen“ ist verfügbar."
+                    : changed
+                      ? "Ungespeicherte Änderungen: erst speichern oder verwerfen, dann abgleichen."
+                      : "Profilserver erreichbar. Hochladen ersetzt den Serverstand; Laden ersetzt lokale Daten nach Bestätigung."}
+            </p>
             <Button className="danger" disabled={busy} onClick={reset}>
               Lokale Einstellungen und Watchlist löschen
             </Button>
-            {changed && (
-              <p className="profile-hint">
-                Ungespeicherte Änderungen: erst speichern oder verwerfen, dann
-                abgleichen.
-              </p>
-            )}
           </div>
         </section>
 

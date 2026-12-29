@@ -31,7 +31,12 @@ import {
   saveConflictCopy,
   saveLocalWorkspace,
 } from "./storage";
-import { createMarketWorkspace, localeOptions } from "./vela";
+import {
+  CHART_HISTORY_BARS,
+  CHART_MULTI_HISTORY_BARS,
+  createMarketWorkspace,
+  localeOptions,
+} from "./vela";
 
 export interface UseWorkspaceOptions {
   /** Local and server workspace id: "desk" (single chart) or "grid" (D02). */
@@ -436,27 +441,100 @@ export function useWorkspace(
   }, [options.p.zone, options.p.locale, options.p.clock24, ready]);
 
   // Switch the active chart when the shell passes a different symbol.
+  // A restored local workspace may still be finishing its own setMarket (or
+  // expose the pre-restore cell timeframe while rehydrating), so compare
+  // against the live requested market identity, not the cached cell state.
   const symbol = options.symbol;
   const followSymbol = options.followSymbol ?? false;
   const followTimeframe = options.followTimeframe;
+  const targetBars =
+    options.layout === false ? CHART_HISTORY_BARS : CHART_MULTI_HISTORY_BARS;
   useEffect(() => {
     const workspace = wsRef.current;
     if (!workspace || !followSymbol || !symbol || !ready) return;
     const target = bareSymbol(symbol);
-    const current = bareSymbol(workspace.chart.market.symbol ?? "");
-    const currentTimeframe = workspace.active.timeframe;
+    const cell = workspace.active;
+    const chart = cell.chart;
+    const liveMarket = chart.market;
+    const current = bareSymbol(liveMarket.symbol ?? "");
+    const currentTimeframe = liveMarket.timeframe ?? cell.requestedTimeframe;
     const timeframe =
       followTimeframe && followTimeframe !== currentTimeframe
         ? followTimeframe
         : undefined;
-    if (current === target && !timeframe) return;
-    void workspace.chart
+    const needsDepth =
+      typeof liveMarket.bars === "number" &&
+      (options.layout === false
+        ? liveMarket.bars < targetBars
+        : liveMarket.bars !== targetBars);
+    if (current === target && !timeframe && !needsDepth) return;
+    // One combined setMarket avoids follow + depth fighting on restore/handoff.
+    void chart
       .setMarket({
-        symbol: velaSymbol(target),
+        ...(current !== target ? { symbol: velaSymbol(target) } : {}),
         ...(timeframe ? { timeframe } : {}),
+        ...(needsDepth ? { bars: targetBars } : {}),
       })
       .catch(() => undefined);
-  }, [symbol, followSymbol, followTimeframe, ready, options.chartRequest]);
+  }, [
+    symbol,
+    followSymbol,
+    followTimeframe,
+    ready,
+    options.chartRequest,
+    options.layout,
+    targetBars,
+  ]);
+
+  // Older persisted workspaces stored `bars: 500`. Keep the intended depth
+  // after local restore without discarding the restored symbol/timeframe/view.
+  useEffect(() => {
+    const workspace = wsRef.current;
+    if (!workspace || !ready) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const ensureDepth = () => {
+      if (cancelled) return;
+      for (const cell of workspace.cells()) {
+        try {
+          const chart = cell.chart;
+          const bars = chart.market.bars;
+          const needsAdjust =
+            typeof bars === "number" &&
+            (options.layout === false
+              ? bars < targetBars
+              : bars !== targetBars);
+          if (needsAdjust) {
+            void chart
+              .setMarket({ bars: targetBars })
+              .catch(() => undefined);
+          }
+        } catch {
+          // A cell replaced during applyState will be handled by the next bind.
+        }
+      }
+    };
+    // Debounce so a handoff follow-symbol update (which already includes the
+    // depth in one setMarket call) settles before this depth guard runs.
+    const scheduleDepth = () => {
+      if (cancelled) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        ensureDepth();
+      }, 50);
+    };
+    scheduleDepth();
+    const offs = [
+      workspace.on("cell:created", scheduleDepth),
+      workspace.on("layout:changed", scheduleDepth),
+    ];
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      for (const off of offs) off();
+    };
+  }, [ws, ready, targetBars, options.layout]);
 
   const saveNow = useCallback(async () => {
     await syncRef.current?.flush();

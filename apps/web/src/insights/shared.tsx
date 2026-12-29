@@ -16,9 +16,9 @@ import {
 import { Button } from "@tapebell/ui";
 import {
   detailMessage,
-  displayError,
   fmtAge,
   fmtDate,
+  gapAreaLabel,
   messageOf,
   timedSignal,
   type LocaleProfile,
@@ -146,7 +146,7 @@ export function ErrorNote({
             ? "Aktualisierung fehlgeschlagen – letzter Stand bleibt sichtbar."
             : "Daten konnten nicht geladen werden."}
         </strong>
-        <p>{displayError(message)}</p>
+        <p>{detailMessage(message)}</p>
       </div>
       {onRetry && (
         <Button type="button" onClick={onRetry}>
@@ -283,13 +283,17 @@ export function GapList({
       gap.code === "timeout" ||
       gap.code === "unconfigured",
   );
-  const unique = gaps.filter(
+  const mapped = gaps.map((gap) => ({
+    ...gap,
+    displayMessage: detailMessage(gap.message),
+  }));
+  const unique = mapped.filter(
     (gap, index) =>
-      gaps.findIndex(
+      mapped.findIndex(
         (other) =>
           other.area === gap.area &&
           other.code === gap.code &&
-          other.message === gap.message,
+          other.displayMessage === gap.displayMessage,
       ) === index,
   );
   const [open, setOpen] = useState(
@@ -318,9 +322,9 @@ export function GapList({
           {unique.map((gap, index) => (
             <li key={`${gap.area}-${gap.code}-${index}`}>
               <Badge tone={gap.code === "unconfigured" ? "muted" : "warn"}>
-                {gap.area}
+                {gapAreaLabel(gap.area)}
               </Badge>
-              <span>{detailMessage(gap.message)}</span>
+              <span>{gap.displayMessage}</span>
               {gap.symbols && gap.symbols.length > 0 && (
                 <code>
                   {gap.symbols.slice(0, 10).join(", ")}
@@ -340,9 +344,11 @@ export function GapList({
 export function SourceList({
   sources,
   profile,
+  showMessages = true,
 }: {
   sources: SourceStatus[];
   profile: Pick<LocaleProfile, "locale" | "zone" | "clock24">;
+  showMessages?: boolean;
 }) {
   const [open, setOpen] = useState(
     sources.some((source) => source.configured && !source.ok),
@@ -369,7 +375,7 @@ export function SourceList({
                 <th scope="col">Rolle</th>
                 <th scope="col">Status</th>
                 <th scope="col">Stand</th>
-                <th scope="col">Hinweis</th>
+                {showMessages && <th scope="col">Hinweis</th>}
               </tr>
             </thead>
             <tbody>
@@ -379,7 +385,7 @@ export function SourceList({
                   <td>{source.role}</td>
                   <td>
                     {!source.configured ? (
-                      <Badge tone="muted">nicht konfiguriert</Badge>
+                      <Badge tone="muted">nicht eingerichtet</Badge>
                     ) : source.ok ? (
                       <Badge tone="info">OK</Badge>
                     ) : (
@@ -387,9 +393,11 @@ export function SourceList({
                     )}
                   </td>
                   <td>{source.asOf ? fmtDate(source.asOf, profile) : "—"}</td>
-                  <td>
-                    {source.message ? detailMessage(source.message) : "—"}
-                  </td>
+                  {showMessages && (
+                    <td>
+                      {source.message ? detailMessage(source.message) : "—"}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

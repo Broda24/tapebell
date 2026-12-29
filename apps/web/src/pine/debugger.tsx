@@ -50,9 +50,9 @@ function cleanBars(raw: Bar[]): Bar[] {
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
-function showValue(value: unknown): string {
+function showValue(value: unknown, locale: string): string {
   if (typeof value === "number") {
-    return Number.isFinite(value) ? formatNumber(value, 4, "de-DE") : "na";
+    return Number.isFinite(value) ? formatNumber(value, 4, locale) : "na";
   }
   if (typeof value === "string") return value;
   if (typeof value === "boolean") return value ? "true" : "false";
@@ -65,13 +65,14 @@ function showValue(value: unknown): string {
   }
 }
 
-export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
+export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [source, setSource] = useState("");
   const [loadedSource, setLoadedSource] = useState("");
   const [scriptName, setScriptName] = useState("");
   const [scriptError, setScriptError] = useState("");
+  const [noScripts, setNoScripts] = useState(false);
   const [symbol, setSymbol] = useState(() =>
     (activeSymbol || p.watchlist[0] || "").toUpperCase(),
   );
@@ -117,11 +118,10 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
         if (controller.signal.aborted || !mountedRef.current) return;
         setScripts(response.scripts);
         if (!response.scripts.length) {
-          setScriptError(
-            "Keine gespeicherten Skripte. Lege zuerst im Pine Studio ein Skript an.",
-          );
+          setNoScripts(true);
           return;
         }
+        setNoScripts(false);
         const preferred = localStorage.getItem("tapebell.pine.selected");
         const found =
           response.scripts.find((entry) => entry.id === preferred) ??
@@ -418,6 +418,15 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
           <span>{scriptError}</span>
         </div>
       )}
+      {noScripts && !scriptError && (
+        <div className="pine-banner pine-banner-info" role="status">
+          <span>
+            Noch keine Skripte gespeichert. Lege im Pine Studio ein Skript an –
+            danach kannst du es hier Schritt für Schritt debuggen.
+          </span>
+          <Button onClick={() => go("D18")}>Zum Pine Studio</Button>
+        </div>
+      )}
 
       <div className="pine-debug-body">
         <aside className="pine-panel pine-debug-side">
@@ -479,7 +488,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                 : barsError
                   ? barsError
                   : bars
-                    ? `${bars.length} Bars · ${seriesMeta?.feed ?? "—"} · ${seriesMeta?.currency ?? "—"} · geladen ${formatDateTime(barsFetchedAt, p.locale, p.zone)}`
+                    ? `${bars.length} Bars geladen (Debugger) · ${seriesMeta?.feed ?? "—"} · ${seriesMeta?.currency ?? "—"} · geladen ${formatDateTime(barsFetchedAt, p.locale, p.zone)}`
                     : "Keine Marktdaten."}
             </p>
           </section>
@@ -652,6 +661,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                 interval={interval}
                 locale={p.locale}
                 zone={p.zone}
+                availableBars={bars?.length}
                 onRun={(run) => {
                   if (mountedRef.current)
                     setChartMessage(
@@ -678,7 +688,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                 </header>
                 {debugError && (
                   <div className="pine-error-box" role="alert">
-                    <strong>Debugger-Fehler</strong>
+                    <strong>Debug-Lauf nicht möglich</strong>
                     <span>{debugError.message}</span>
                     {debugError.line !== undefined && (
                       <small>
@@ -710,7 +720,8 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                         C {formatPrice(debugData.bar.close, p.locale)}
                       </span>
                       <span>
-                        V {formatNumber(debugData.bar.volume, 0, p.locale)}
+                        Volumen{" "}
+                        {formatNumber(debugData.bar.volume, 0, p.locale)}
                       </span>
                     </div>
                     <div className="pine-table-wrap pine-table-tall">
@@ -726,8 +737,8 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                             ([key, value]) => (
                               <tr key={key}>
                                 <td>{key}</td>
-                                <td title={showValue(value)}>
-                                  {showValue(value)}
+                                <td title={showValue(value, p.locale)}>
+                                  {showValue(value, p.locale)}
                                 </td>
                               </tr>
                             ),
@@ -768,7 +779,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                         {debugData.plots.map((plot) => (
                           <tr key={plot.key}>
                             <td>{plot.key}</td>
-                            <td>{showValue(plot.value)}</td>
+                            <td>{showValue(plot.value, p.locale)}</td>
                           </tr>
                         ))}
                         {!debugData.plots.length && (
@@ -882,7 +893,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                 </p>
                 {profileError && (
                   <div className="pine-error-box" role="alert">
-                    <strong>Profiler-Fehler</strong>
+                    <strong>Profilierung nicht möglich</strong>
                     <span>{profileError.message}</span>
                   </div>
                 )}

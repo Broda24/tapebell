@@ -1,4 +1,5 @@
 import type { Context } from "../context";
+import { sanitizeQuoteBook } from "../market/validate";
 import {
   envValue,
   fetchJson,
@@ -455,6 +456,10 @@ export async function fetchNews(
   portfolioSymbols: Set<string>,
   watchlistSymbols: Set<string>,
   limit: number,
+  options: {
+    scope?: "personal" | "market";
+    marketUniverseSymbols?: string[];
+  } = {},
 ): Promise<{
   items: NewsItem[];
   gaps: Gap[];
@@ -467,12 +472,17 @@ export async function fetchNews(
   };
 }> {
   const gaps: Gap[] = [];
+  const marketScope = options.scope === "market";
+  const rankPortfolio = marketScope ? new Set<string>() : portfolioSymbols;
+  const rankWatchlist = marketScope ? new Set<string>() : watchlistSymbols;
+  const rank = (list: NewsItem[]) =>
+    rankNews(list, rankPortfolio, rankWatchlist, limit);
   const hasDedicated = Boolean(envValue(ctx, "INSIGHTS_NEWS_URL"));
   const hasAlpaca = Boolean(
     envValue(ctx, "ALPACA_API_KEY") && envValue(ctx, "ALPACA_API_SECRET"),
   );
   const source = {
-    name: "news",
+    name: marketScope ? "Marktnachrichten" : "news",
     configured: hasDedicated || hasAlpaca || companionConfigured(ctx),
     ok: false,
     asOf: null as number | null,
@@ -486,7 +496,7 @@ export async function fetchNews(
       "INSIGHTS_NEWS_URL",
       ["INSIGHTS_NEWS_TOKEN"],
       {
-        symbols: symbols.join(","),
+        symbols: marketScope ? "" : symbols.join(","),
         limit: String(Math.min(100, Math.max(limit * 2, 20))),
       },
       9000,
@@ -497,38 +507,44 @@ export async function fetchNews(
         code: result.configured ? result.code : "unconfigured",
         message: `Nachrichtenquelle: ${result.message}`,
       });
-      return { items, gaps, source: { ...source, message: result.message } };
+      if (!companionConfigured(ctx)) {
+        return { items, gaps, source: { ...source, message: result.message } };
+      }
+    } else {
+      const normalized = normalizeNews(result.data, "INSIGHTS_NEWS_URL");
+      if (!normalized) {
+        gaps.push({
+          area: "news",
+          code: "invalid_response",
+          message:
+            "Nachrichtenquelle liefert kein erwartetes Format (items/news).",
+        });
+        if (!companionConfigured(ctx)) {
+          return {
+            items,
+            gaps,
+            source: { ...source, ok: false, message: "Ungültiges Format" },
+          };
+        }
+      } else {
+        source.name = "INSIGHTS_NEWS_URL";
+        source.ok = true;
+        source.asOf = result.fetchedAt;
+        if (normalized.skipped) {
+          gaps.push({
+            area: "news",
+            code: "partial",
+            message: `${normalized.skipped} Nachrichten ohne Titel wurden ausgelassen.`,
+          });
+        }
+        items.push(...normalized.items);
+        return {
+          items: rank(items),
+          gaps,
+          source,
+        };
+      }
     }
-    const normalized = normalizeNews(result.data, "INSIGHTS_NEWS_URL");
-    if (!normalized) {
-      gaps.push({
-        area: "news",
-        code: "invalid_response",
-        message:
-          "Nachrichtenquelle liefert kein erwartetes Format (items/news).",
-      });
-      return {
-        items,
-        gaps,
-        source: { ...source, ok: false, message: "Ungültiges Format" },
-      };
-    }
-    source.name = "INSIGHTS_NEWS_URL";
-    source.ok = true;
-    source.asOf = result.fetchedAt;
-    if (normalized.skipped) {
-      gaps.push({
-        area: "news",
-        code: "partial",
-        message: `${normalized.skipped} Nachrichten ohne Titel wurden ausgelassen.`,
-      });
-    }
-    items.push(...normalized.items);
-    return {
-      items: rankNews(items, portfolioSymbols, watchlistSymbols, limit),
-      gaps,
-      source,
-    };
   }
 
   let alpacaNewsFailure: string | null = null;
@@ -585,7 +601,7 @@ export async function fetchNews(
             });
           }
           return {
-            items: rankNews(items, portfolioSymbols, watchlistSymbols, limit),
+            items: rank(items),
             gaps,
             source,
           };
@@ -613,18 +629,24 @@ export async function fetchNews(
   }
 
   if (companionConfigured(ctx)) {
-    const targets = symbols.slice(0, 6);
-    if (symbols.length > targets.length) {
+    const targetSource = marketScope
+      ? (options.marketUniverseSymbols ?? [])
+      : symbols;
+    const targets = targetSource.slice(0, 6);
+    if (targetSource.length > targets.length) {
       gaps.push({
         area: "news",
         code: "omitted",
-        message: `Weitere ${symbols.length - targets.length} Symbole überschreiten das Companion-Nachrichtenlimit von 6 und wurden nicht abgefragt.`,
-        symbols: symbols.slice(6, 76),
+        message: marketScope
+          ? `Weitere ${targetSource.length - targets.length} Universumssymbole überschreiten das Companion-Nachrichtenlimit von 6 und wurden nicht abgefragt.`
+          : `Weitere ${targetSource.length - targets.length} Symbole überschreiten das Companion-Nachrichtenlimit von 6 und wurden nicht abgefragt.`,
+        symbols: targetSource.slice(6, 76),
       });
     }
     if (!targets.length) {
-      const message =
-        "Keine Symbole für die Companion-Nachrichtensuche übergeben (Watchlist und Depot sind leer).";
+      const message = marketScope
+        ? "Für Marktnachrichten ist eine allgemeine Nachrichtenquelle oder ein konfiguriertes Marktuniversum nötig."
+        : "Keine Symbole für die Companion-Nachrichtensuche übergeben (Watchlist und Depot sind leer).";
       gaps.push({
         area: "news",
         code: "unconfigured",
@@ -635,7 +657,10 @@ export async function fetchNews(
         gaps,
         source: {
           ...source,
-          name: "yfinance Companion (news)",
+          name: marketScope
+            ? "Marktnachrichten"
+            : "yfinance Companion (news)",
+          configured: marketScope ? false : source.configured,
           ok: false,
           message,
         },
@@ -694,7 +719,7 @@ export async function fetchNews(
       });
     }
     return {
-      items: rankNews(items, portfolioSymbols, watchlistSymbols, limit),
+      items: rank(items),
       gaps,
       source,
     };
@@ -703,8 +728,9 @@ export async function fetchNews(
   gaps.push({
     area: "news",
     code: "unconfigured",
-    message:
-      "Keine Nachrichtenquelle konfiguriert (INSIGHTS_NEWS_URL, Alpaca oder Companion).",
+    message: marketScope
+      ? "Für Marktnachrichten ist eine allgemeine Nachrichtenquelle oder ein konfiguriertes Marktuniversum nötig."
+      : "Keine Nachrichtenquelle konfiguriert (INSIGHTS_NEWS_URL, Alpaca oder Companion).",
   });
   return { items, gaps, source };
 }
@@ -839,17 +865,113 @@ function normalizeEarnings(
   return { events, source: rootSource, asOf, gaps: gapList(record?.gaps) };
 }
 
-export async function fetchEarnings(
-  ctx: Context,
-  symbol: string,
-): Promise<{
+type EarningsOutcome = {
   events: EarningsEvent[];
   gaps: Gap[];
   source: string;
   configured: boolean;
   ok: boolean;
   asOf: number | null;
-}> {
+};
+
+const earningsCache = new Map<
+  string,
+  { expiresAt: number; day: string; value: EarningsOutcome }
+>();
+const earningsInflight = new Map<string, Promise<EarningsOutcome>>();
+const earningsScopeIds = new WeakMap<object, number>();
+let earningsScopeCounter = 1;
+
+function earningsCacheTtlMs(ctx: Context): number {
+  const raw = envValue(ctx, "INSIGHTS_EARNINGS_CACHE_TTL_SEC");
+  const seconds =
+    raw === undefined || raw.trim() === "" ? 600 : Number(raw);
+  if (!Number.isFinite(seconds)) return 600_000;
+  return Math.min(3_600, Math.max(0, Math.floor(seconds))) * 1000;
+}
+
+function earningsScopeId(ctx: Context): number {
+  const scope = ctx.db as unknown;
+  if (scope && (typeof scope === "object" || typeof scope === "function")) {
+    const key = scope as object;
+    let id = earningsScopeIds.get(key);
+    if (id === undefined) {
+      id = earningsScopeCounter;
+      earningsScopeCounter += 1;
+      earningsScopeIds.set(key, id);
+    }
+    return id;
+  }
+  return 0;
+}
+
+function earningsCacheKey(ctx: Context, symbol: string, day: string): string {
+  // Hash environment markers instead of storing token material in keys.
+  const tokenHash = stableId([
+    envValue(ctx, "MARKET_COMPANION_TOKEN") ?? "",
+    envValue(ctx, "MARKET_COMPANION_URL") ?? "",
+  ]);
+  return `${earningsScopeId(ctx)}|${tokenHash}|${day}|${symbol}`;
+}
+
+function cloneEarningsOutcome(value: EarningsOutcome): EarningsOutcome {
+  return {
+    ...value,
+    events: value.events.map((event) => ({ ...event })),
+    gaps: value.gaps.map((gap) => ({
+      ...gap,
+      ...(gap.symbols ? { symbols: [...gap.symbols] } : {}),
+    })),
+  };
+}
+
+export function clearEarningsCache(): void {
+  earningsCache.clear();
+  earningsInflight.clear();
+}
+
+export async function fetchEarnings(
+  ctx: Context,
+  symbol: string,
+): Promise<EarningsOutcome> {
+  const ttlMs = earningsCacheTtlMs(ctx);
+  if (ttlMs <= 0) return fetchEarningsUncached(ctx, symbol);
+  const day = new Date().toISOString().slice(0, 10);
+  const key = earningsCacheKey(ctx, symbol, day);
+  const now = Date.now();
+  const cached = earningsCache.get(key);
+  if (cached && cached.day === day && cached.expiresAt > now) {
+    return cloneEarningsOutcome(cached.value);
+  }
+  if (cached) earningsCache.delete(key);
+  const pending = earningsInflight.get(key);
+  if (pending) return pending.then(cloneEarningsOutcome);
+  const promise = fetchEarningsUncached(ctx, symbol)
+    .then((outcome) => {
+      if (outcome.ok && ttlMs > 0) {
+        if (earningsCache.size >= 500) {
+          const oldest = earningsCache.keys().next().value;
+          if (oldest !== undefined) earningsCache.delete(oldest);
+        }
+        earningsCache.set(key, {
+          expiresAt: Date.now() + ttlMs,
+          day,
+          value: cloneEarningsOutcome(outcome),
+        });
+      }
+      return outcome;
+    })
+    .finally(() => {
+      if (earningsInflight.get(key) === promise) earningsInflight.delete(key);
+    });
+  earningsInflight.set(key, promise);
+  return promise.then(cloneEarningsOutcome);
+}
+
+async function fetchEarningsUncached(
+  ctx: Context,
+  symbol: string,
+): Promise<EarningsOutcome> {
   const result = await companionResearch(ctx, { symbol, kind: "earnings" });
   if (!result.ok) {
     return {
@@ -1178,19 +1300,25 @@ function normalizeUnderlying(
       change !== null && previousClose
         ? (change / previousClose) * 100
         : finiteNumber(raw.changePercent);
+    const book = sanitizeQuoteBook(
+      price,
+      finiteNumber(raw.bid),
+      finiteNumber(raw.ask),
+    );
     return {
       symbol,
       price,
       previousClose,
       change,
       changePercent,
-      bid: finiteNumber(raw.bid),
-      ask: finiteNumber(raw.ask),
+      bid: book.bid,
+      ask: book.ask,
       time: parseTime(raw.time ?? raw.timestamp ?? raw.asOf),
       feed: text(raw.feed, 40),
       delayed: typeof raw.delayed === "boolean" ? raw.delayed : null,
       currency: text(raw.currency, 12)?.toUpperCase() ?? null,
       source: text(raw.source, 120) ?? fallbackSource,
+      book: book.book,
     };
   }
   return null;
@@ -1214,19 +1342,28 @@ export function normalizeContracts(
     const rawBid = finiteNumber(item.bid);
     const rawAsk = finiteNumber(item.ask);
     const rawLast = finiteNumber(item.last ?? item.lastPrice);
-    const bid = rawBid !== null && rawBid > 0 ? rawBid : null;
-    const ask = rawAsk !== null && rawAsk > 0 ? rawAsk : null;
+    let bid = rawBid !== null && rawBid > 0 ? rawBid : null;
+    let ask = rawAsk !== null && rawAsk > 0 ? rawAsk : null;
     const last = rawLast !== null && rawLast > 0 ? rawLast : null;
     const rawMark = finiteNumber(item.mark ?? item.mid);
     let mark = rawMark !== null && rawMark > 0 ? rawMark : null;
-    // Never derive a phantom mid price from a zero/negative bid or ask.
-    if (
-      mark === null &&
-      bid !== null &&
-      ask !== null &&
-      ask >= bid
-    )
+    // Crossed quotes are invalid as a market price and as a basis for marks.
+    const crossed = bid !== null && ask !== null && bid > ask;
+    if (crossed) {
+      bid = null;
+      ask = null;
+      mark = null;
+    } else if (mark === null && bid !== null && ask !== null && ask >= bid) {
+      // Never derive a phantom mid price from a zero/negative bid or ask.
       mark = (bid + ask) / 2;
+    }
+    const rawIv = finiteNumber(
+      item.impliedVolatility ?? item.implied_volatility ?? item.iv,
+    );
+    // Without a usable mark an implied volatility is meaningless; show it as
+    // unavailable instead of printing misleading 0.0 % / 0.8 % values.
+    const impliedVolatility =
+      mark === null || rawIv === null || rawIv <= 0 ? null : rawIv;
     contracts.push({
       contractSymbol: text(
         item.contractSymbol ?? item.contract_symbol ?? item.symbol,
@@ -1239,9 +1376,7 @@ export function normalizeContracts(
       ask,
       last,
       mark,
-      impliedVolatility: finiteNumber(
-        item.impliedVolatility ?? item.implied_volatility ?? item.iv,
-      ),
+      impliedVolatility,
       delta: finiteNumber(item.delta),
       gamma: finiteNumber(item.gamma),
       theta: finiteNumber(item.theta),
@@ -1392,6 +1527,15 @@ export async function fetchOptions(
             "Optionskette wurde von der Quelle gekürzt (truncated); nicht alle Kontrakte sind enthalten.",
         });
       }
+      const contracts = [...calls, ...puts];
+      const withoutMark = contracts.filter((contract) => contract.mark === null).length;
+      if (withoutMark > 0) {
+        gaps.push({
+          area: "options",
+          code: "partial",
+          message: `Für ${withoutMark} Kontrakte fehlt ein belastbarer Markpreis; IV und ATM-Straddle sind dort nicht verfügbar.`,
+        });
+      }
       if (!calls.length && !puts.length) {
         gaps.push({
           area: "options",
@@ -1503,6 +1647,9 @@ function normalizeCalendarPayload(
     const revision =
       revisionRaw !== null && revisionRaw >= 1 ? Math.trunc(revisionRaw) : 1;
     const type = normalizeCalendarType(item.type);
+    const rawSymbol = text(item.symbol ?? item.ticker, 31)?.toUpperCase();
+    const symbol =
+      rawSymbol && SYMBOL_PATTERN.test(rawSymbol) ? rawSymbol : null;
     const rawId =
       text(item.id, 100) ??
       stableId([
@@ -1524,7 +1671,7 @@ function normalizeCalendarPayload(
       time,
       date,
       allDay: allDay || time === null,
-      status: normalizeStatus(item.status),
+      status: normalizeStatus(item.status, item.isEstimate),
       period: text(item.period ?? item.referencePeriod, 60),
       actual: finiteNumber(item.actual),
       estimate: finiteNumber(item.estimate ?? item.consensus),
@@ -1538,6 +1685,17 @@ function normalizeCalendarPayload(
         parseTime(item.updatedAt ?? item.updated_at) ??
         parseTime(record?.asOf) ??
         fetchedAt,
+      symbol,
+      name: text(item.name ?? item.company ?? item.companyName, 160),
+      session: normalizeSession(
+        item.session ?? item.timeOfDay ?? item.time_of_day ?? item.when,
+      ),
+      epsEstimate: finiteNumber(item.epsEstimate ?? item.eps_estimate),
+      epsActual: finiteNumber(item.epsActual ?? item.eps_actual),
+      revenueEstimate: finiteNumber(
+        item.revenueEstimate ?? item.revenue_estimate,
+      ),
+      revenueActual: finiteNumber(item.revenueActual ?? item.revenue_actual),
     });
   }
   events.sort((a, b) => {

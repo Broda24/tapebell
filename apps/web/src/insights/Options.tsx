@@ -6,7 +6,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { ArrowUpRight, Calculator, Search, Trash2 } from "lucide-react";
+import { Calculator, Search, Trash2 } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { EChart, CHART_COLORS } from "./charts";
@@ -14,6 +14,7 @@ import {
   fmtAge,
   detailMessage,
   fmtDate,
+  fmtDateOnly,
   fmtNumber,
   fmtPercent,
   fmtSignedPercent,
@@ -34,7 +35,7 @@ import {
   useResource,
 } from "./shared";
 import type { OptionContract, OptionsResponse, Quote } from "./types";
-import { optionLegPrice } from "./optionsMath";
+import { optionLegPrice, optionSpreadState } from "./optionsMath";
 
 const SYMBOL_RE =
   /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
@@ -63,6 +64,55 @@ function priceLegs(legs: Leg[]): PricedLeg[] | null {
     priced.push({ ...leg, price: price.price, priceSource: price.source });
   }
   return priced;
+}
+
+function contractMarkUsable(
+  contract: OptionContract | undefined,
+): contract is OptionContract & { mark: number } {
+  return Boolean(
+    contract &&
+      contract.mark !== null &&
+      Number.isFinite(contract.mark) &&
+      contract.mark > 0 &&
+      optionSpreadState(contract.bid, contract.ask) !== "crossed",
+  );
+}
+
+function SpreadCell({
+  contract,
+  locale,
+}: {
+  contract: OptionContract;
+  locale: string;
+}) {
+  const state = optionSpreadState(contract.bid, contract.ask);
+  if (state === "valid") {
+    return (
+      <span className="insights-bidask">
+        {fmtNumber(contract.bid, locale, 2)}
+        <small>/</small>
+        {fmtNumber(contract.ask, locale, 2)}
+      </span>
+    );
+  }
+  if (state === "crossed") {
+    return (
+      <span
+        className="insights-quote-warning"
+        title="Briefkurs liegt unter Geldkurs – Quote ist unplausibel und wird nicht angezeigt"
+      >
+        nicht verfügbar · Brief &lt; Geld
+      </span>
+    );
+  }
+  return (
+    <span
+      className="insights-quote-missing"
+      title="Geld- oder Briefkurs fehlt"
+    >
+      nicht verfügbar
+    </span>
+  );
 }
 
 function intrinsic(
@@ -225,9 +275,11 @@ function closestStrike(
 function UnderlyingCard({
   quote,
   profile,
+  chainAsOf,
 }: {
   quote: Quote | null;
   profile: LocaleProfile;
+  chainAsOf: number | null;
 }) {
   if (!quote) {
     return (
@@ -246,6 +298,11 @@ function UnderlyingCard({
       </section>
     );
   }
+  const spreadState = optionSpreadState(quote.bid, quote.ask);
+  const asOfDiff =
+    quote.time !== null && chainAsOf !== null ? chainAsOf - quote.time : null;
+  const differentAsOf =
+    asOfDiff !== null && Math.abs(asOfDiff) > 15 * 60_000;
   return (
     <section
       className="insights-card insights-underlying-card"
@@ -253,7 +310,7 @@ function UnderlyingCard({
     >
       <PanelHeader
         title={`Basiswert ${quote.symbol}`}
-        subtitle={`${quote.source}${quote.feed ? ` · Feed ${quote.feed}` : ""} · Stand ${quote.time ? `${fmtDate(quote.time, profile)} (${fmtAge(quote.time)})` : "unbekannt"}`}
+        subtitle={`${quote.source}${quote.feed ? ` · Feed ${quote.feed}` : ""} · Kursstand ${quote.time ? `${fmtDate(quote.time, profile)} (${fmtAge(quote.time)})` : "unbekannt"}`}
         actions={<DelayedBadge delayed={quote.delayed} feed={quote.feed} />}
       />
       <div className="insights-card-body insights-underlying-body">
@@ -268,19 +325,22 @@ function UnderlyingCard({
         <span
           className={`insights-underlying-change ${toneClass(quote.changePercent)}`}
         >
-          {quote.bid !== null || quote.ask !== null ? (
+          {spreadState === "valid" &&
+          quote.bid !== null &&
+          quote.ask !== null ? (
             <>
-              Geld{" "}
-              {quote.bid !== null
-                ? fmtNumber(quote.bid, profile.locale, 2)
-                : "—"}{" "}
-              / Brief{" "}
-              {quote.ask !== null
-                ? fmtNumber(quote.ask, profile.locale, 2)
-                : "—"}
+              Geld {fmtNumber(quote.bid, profile.locale, 2)} / Brief{" "}
+              {fmtNumber(quote.ask, profile.locale, 2)}
             </>
+          ) : spreadState === "crossed" ? (
+            <span className="insights-quote-warning" role="note">
+              Geld/Brief nicht verfügbar – Briefkurs liegt unter Geldkurs
+              (unplausible Quote)
+            </span>
           ) : (
-            "Kein Geld-/Briefkurs gemeldet"
+            <span className="insights-quote-missing">
+              Geld/Brief nicht verfügbar
+            </span>
           )}
         </span>
         <span className={toneClass(quote.changePercent)}>
@@ -288,14 +348,22 @@ function UnderlyingCard({
         </span>
         {quote.delayed === true && (
           <p className="insights-inline-gap" role="note">
-            Verzögerte Quotes: Die Optionsanalyse ist keine ausführbare Order
-            und nutzt keine Echtzeitgarantie.
+            Verzögerter Basiswertkurs: Die Optionsanalyse ist keine ausführbare
+            Order und nutzt keine Echtzeitgarantie.
           </p>
         )}
         {quote.delayed === null && (
           <p className="insights-inline-gap" role="note">
-            Verzögerung unbekannt: Quelle liefert keine Angabe; Preise sind
-            entsprechend vorsichtig zu bewerten.
+            Verzögerung des Basiswertkurses unbekannt: Quelle liefert keine
+            Angabe; Preise sind entsprechend vorsichtig zu bewerten.
+          </p>
+        )}
+        {differentAsOf && quote.time !== null && chainAsOf !== null && (
+          <p className="insights-inline-gap" role="note">
+            Kursstand des Basiswerts ({fmtDate(quote.time, profile)}) und
+            Kettenstand ({fmtDate(chainAsOf, profile)}) unterscheiden sich.
+            Beide Stände werden getrennt ausgewiesen; der Basiswertkurs ist{" "}
+            {quote.time < chainAsOf ? "älter" : "neuer"} als die Optionskette.
           </p>
         )}
       </div>
@@ -314,7 +382,10 @@ function ChainMatrix({
   profile: LocaleProfile;
   onAdd: (contract: OptionContract, action: Leg["action"]) => void;
 }) {
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const [side, setSide] = useState<"call" | "put">(() =>
+    calls.length ? "call" : "put",
+  );
+  const [expanded, setExpanded] = useState<string | null>(null);
   if (!calls.length && !puts.length) {
     return (
       <EmptyState title="Keine Kontrakte in dieser Reihe.">
@@ -323,46 +394,34 @@ function ChainMatrix({
       </EmptyState>
     );
   }
-  const strikes = [
-    ...new Set([...calls, ...puts].map((contract) => contract.strike)),
-  ].sort((a, b) => a - b);
-  const cell = (
-    contract: OptionContract | undefined,
-    render: (contract: OptionContract) => React.ReactNode,
-  ) => (
-    <td>{contract ? render(contract) : <Dash label="Kontrakt fehlt" />}</td>
+  const contracts = side === "call" ? calls : puts;
+  const strikes = [...new Set(contracts.map((contract) => contract.strike))].sort(
+    (a, b) => a - b,
   );
-  const numberCell = (
-    contract: OptionContract | undefined,
-    value: number | null | undefined,
-    digits = 2,
-  ) => cell(contract, () => (value === null || value === undefined ? <Dash /> : fmtNumber(value, profile.locale, digits)));
-  const actionCell = (
-    contract: OptionContract | undefined,
-    type: "call" | "put",
-  ) =>
+  const sideLabel = side === "call" ? "Call" : "Put";
+  const actionCell = (contract: OptionContract | undefined) =>
     contract ? (
       <td className="insights-chain-action">
         <div className="insights-leg-buttons">
           <Button
             type="button"
-            className="insights-small-btn"
+            className="insights-small-btn insights-trade-btn"
             disabled={priceLeg(contract, "buy") === null}
             onClick={() => onAdd(contract, "buy")}
-            title="Kauf zu Ask, ersatzweise Mark"
-            aria-label={`${type === "call" ? "Call" : "Put"} ${contract.strike} kaufen`}
+            title="Kauf zu Briefkurs, ersatzweise Mark"
+            aria-label={`${sideLabel} ${contract.strike} kaufen`}
           >
-            Kauf
+            Kaufen
           </Button>
           <Button
             type="button"
-            className="insights-small-btn"
+            className="insights-small-btn insights-trade-btn"
             disabled={priceLeg(contract, "sell") === null}
             onClick={() => onAdd(contract, "sell")}
-            title="Verkauf zu Bid (nur positiver Bid, kein Mark-Fallback)"
-            aria-label={`${type === "call" ? "Call" : "Put"} ${contract.strike} verkaufen`}
+            title="Verkauf zu Geldkurs (nur positiver Geldkurs, kein Mark-Ersatz)"
+            aria-label={`${sideLabel} ${contract.strike} verkaufen`}
           >
-            Verk.
+            Verkaufen
           </Button>
         </div>
       </td>
@@ -370,158 +429,191 @@ function ChainMatrix({
       <td />
     );
   return (
-    <div className="insights-table-scroll insights-chain-scroll">
-      <table className="insights-table insights-chain-table">
-        <thead>
-          <tr className="insights-chain-group-row">
-            <th colSpan={7} scope="colgroup" className="insights-chain-call-head">
-              Calls
-            </th>
-            <th rowSpan={2} scope="col" className="insights-chain-strike-head">
-              Strike
-            </th>
-            <th colSpan={7} scope="colgroup" className="insights-chain-put-head">
-              Puts
-            </th>
-          </tr>
-          <tr>
-            <th scope="col" aria-label="Call hinzufügen" />
-            <th scope="col">Δ</th>
-            <th scope="col">Vol</th>
-            <th scope="col">OI</th>
-            <th scope="col">Mark</th>
-            <th scope="col">Geld/Brief</th>
-            <th scope="col">IV</th>
-            <th scope="col">IV</th>
-            <th scope="col">Geld/Brief</th>
-            <th scope="col">Mark</th>
-            <th scope="col">OI</th>
-            <th scope="col">Vol</th>
-            <th scope="col">Δ</th>
-            <th scope="col" aria-label="Put hinzufügen" />
-          </tr>
-        </thead>
-        <tbody>
-          {strikes.map((strike) => {
-            const call = calls.find((contract) => contract.strike === strike);
-            const put = puts.find((contract) => contract.strike === strike);
-            const open = expanded === strike;
-            return (
-              <Fragment key={strike}>
-                <tr className={open ? "insights-chain-row-open" : undefined}>
-                  {actionCell(call, "call")}
-                  {cell(call, (contract) =>
-                    contract.delta === null ? (
-                      <Dash />
-                    ) : (
-                      fmtNumber(contract.delta, profile.locale, 3)
-                    ),
-                  )}
-                  {numberCell(call, call?.volume, 0)}
-                  {numberCell(call, call?.openInterest, 0)}
-                  {numberCell(call, call?.mark)}
-                  {cell(call, (contract) => (
-                    <span className="insights-bidask">
-                      {contract.bid === null ? "—" : fmtNumber(contract.bid, profile.locale, 2)}
-                      <small>/</small>
-                      {contract.ask === null ? "—" : fmtNumber(contract.ask, profile.locale, 2)}
-                    </span>
-                  ))}
-                  {cell(call, (contract) =>
-                    contract.impliedVolatility === null ? (
-                      <Dash />
-                    ) : (
-                      fmtPercent(contract.impliedVolatility * 100, profile.locale, 1)
-                    ),
-                  )}
-                  <td className="insights-chain-strike">
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(open ? null : strike)}
-                      aria-expanded={open}
-                      title="Details und Griechen anzeigen"
-                    >
-                      <strong>{fmtNumber(strike, profile.locale, 2)}</strong>
-                      <small>{open ? "▴" : "▾"}</small>
-                    </button>
-                  </td>
-                  {cell(put, (contract) =>
-                    contract.impliedVolatility === null ? (
-                      <Dash />
-                    ) : (
-                      fmtPercent(contract.impliedVolatility * 100, profile.locale, 1)
-                    ),
-                  )}
-                  {cell(put, (contract) => (
-                    <span className="insights-bidask">
-                      {contract.bid === null ? "—" : fmtNumber(contract.bid, profile.locale, 2)}
-                      <small>/</small>
-                      {contract.ask === null ? "—" : fmtNumber(contract.ask, profile.locale, 2)}
-                    </span>
-                  ))}
-                  {numberCell(put, put?.mark)}
-                  {numberCell(put, put?.openInterest, 0)}
-                  {numberCell(put, put?.volume, 0)}
-                  {cell(put, (contract) =>
-                    contract.delta === null ? (
-                      <Dash />
-                    ) : (
-                      fmtNumber(contract.delta, profile.locale, 3)
-                    ),
-                  )}
-                  {actionCell(put, "put")}
-                </tr>
-                {open && (
-                  <tr className="insights-chain-detail-row">
-                    <td colSpan={15}>
-                      <div className="insights-chain-detail-grid">
-                        {(["call", "put"] as const).map((type) => {
-                          const contract = type === "call" ? call : put;
-                          return (
-                            <div key={type}>
-                              <strong>{type === "call" ? "Call" : "Put"} {fmtNumber(strike, profile.locale, 2)}</strong>
-                              {contract ? (
-                                <span>
-                                  {contract.inTheMoney === true
-                                    ? "ITM"
-                                    : contract.inTheMoney === false
-                                      ? "OTM"
-                                      : "ITM unbekannt"}{" "}
-                                  · Last{" "}
-                                  {contract.last === null
-                                    ? "—"
-                                    : fmtNumber(contract.last, profile.locale, 2)}{" "}
-                                  · Gamma{" "}
-                                  {contract.gamma === null
-                                    ? "—"
-                                    : fmtNumber(contract.gamma, profile.locale, 4)}{" "}
-                                  · Theta{" "}
-                                  {contract.theta === null
-                                    ? "—"
-                                    : fmtNumber(contract.theta, profile.locale, 3)}{" "}
-                                  · Vega{" "}
-                                  {contract.vega === null
-                                    ? "—"
-                                    : fmtNumber(contract.vega, profile.locale, 3)}
-                                  {contract.contractSymbol
-                                    ? ` · ${contract.contractSymbol}`
-                                    : ""}
-                                </span>
-                              ) : (
-                                <span>Kein Kontrakt für diesen Strike geladen.</span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="insights-chain-view">
+      <div
+        className="insights-segmented insights-chain-toggle"
+        role="group"
+        aria-label="Calls oder Puts anzeigen"
+      >
+        <Button
+          type="button"
+          aria-pressed={side === "call"}
+          className={side === "call" ? "insights-seg-active" : ""}
+          onClick={() => {
+            setSide("call");
+            setExpanded(null);
+          }}
+        >
+          Calls ({calls.length})
+        </Button>
+        <Button
+          type="button"
+          aria-pressed={side === "put"}
+          className={side === "put" ? "insights-seg-active" : ""}
+          onClick={() => {
+            setSide("put");
+            setExpanded(null);
+          }}
+        >
+          Puts ({puts.length})
+        </Button>
+      </div>
+      {contracts.length === 0 ? (
+        <EmptyState
+          title={
+            side === "call" ? "Keine Calls in dieser Reihe." : "Keine Puts in dieser Reihe."
+          }
+        >
+          Für diesen Verfall enthält die Kette keine{" "}
+          {side === "call" ? "Calls" : "Puts"} mit gültigem Strike.
+        </EmptyState>
+      ) : (
+        <div className="insights-table-scroll insights-chain-scroll">
+          <table className="insights-table insights-chain-table">
+            <thead>
+              <tr>
+                <th scope="col" className="insights-chain-strike-head">
+                  Strike
+                </th>
+                <th scope="col">Δ</th>
+                <th scope="col">Vol</th>
+                <th scope="col">OI</th>
+                <th scope="col">Mark</th>
+                <th scope="col">Geld / Brief</th>
+                <th scope="col">IV</th>
+                <th scope="col">Aktion</th>
+              </tr>
+            </thead>
+            <tbody>
+              {strikes.map((strike) => {
+                const contract = contracts.find(
+                  (item) => item.strike === strike,
+                );
+                const key = `${side}-${strike}`;
+                const open = expanded === key;
+                const crossed =
+                  contract !== undefined &&
+                  optionSpreadState(contract.bid, contract.ask) === "crossed";
+                return (
+                  <Fragment key={key}>
+                    <tr className={open ? "insights-chain-row-open" : undefined}>
+                      <td className="insights-chain-strike">
+                        <button
+                          type="button"
+                          onClick={() => setExpanded(open ? null : key)}
+                          aria-expanded={open}
+                          title="Details und Griechen anzeigen"
+                        >
+                          <strong>
+                            {fmtNumber(strike, profile.locale, 2)}
+                          </strong>
+                          <small>{open ? "▴" : "▾"}</small>
+                        </button>
+                      </td>
+                      <td>
+                        {contract && contract.delta !== null ? (
+                          fmtNumber(contract.delta, profile.locale, 3)
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                      <td>
+                        {contract && contract.volume !== null ? (
+                          fmtNumber(contract.volume, profile.locale, 0)
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                      <td>
+                        {contract && contract.openInterest !== null ? (
+                          fmtNumber(contract.openInterest, profile.locale, 0)
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                      <td>
+                        {contract && contract.mark !== null && !crossed ? (
+                          fmtNumber(contract.mark, profile.locale, 2)
+                        ) : (
+                          <Dash
+                            label={
+                              crossed
+                                ? "Mark wegen unplausibler Quote ausgeblendet"
+                                : "Mark fehlt"
+                            }
+                          />
+                        )}
+                      </td>
+                      <td>
+                        {contract ? (
+                          <SpreadCell contract={contract} locale={profile.locale} />
+                        ) : (
+                          <Dash label="Kontrakt fehlt" />
+                        )}
+                      </td>
+                      <td>
+                        {contract && contract.impliedVolatility !== null ? (
+                          fmtPercent(
+                            contract.impliedVolatility * 100,
+                            profile.locale,
+                            1,
+                          )
+                        ) : (
+                          <Dash />
+                        )}
+                      </td>
+                      {actionCell(contract)}
+                    </tr>
+                    {open && (
+                      <tr className="insights-chain-detail-row">
+                        <td colSpan={8}>
+                          <div className="insights-chain-detail">
+                            <strong>
+                              {sideLabel} {fmtNumber(strike, profile.locale, 2)}
+                            </strong>
+                            {contract ? (
+                              <span>
+                                {contract.inTheMoney === true
+                                  ? "ITM"
+                                  : contract.inTheMoney === false
+                                    ? "OTM"
+                                    : "ITM unbekannt"}{" "}
+                                · Letzter Kurs{" "}
+                                {contract.last === null
+                                  ? "—"
+                                  : fmtNumber(contract.last, profile.locale, 2)}{" "}
+                                · Gamma{" "}
+                                {contract.gamma === null
+                                  ? "—"
+                                  : fmtNumber(contract.gamma, profile.locale, 4)}{" "}
+                                · Theta{" "}
+                                {contract.theta === null
+                                  ? "—"
+                                  : fmtNumber(contract.theta, profile.locale, 3)}{" "}
+                                · Vega{" "}
+                                {contract.vega === null
+                                  ? "—"
+                                  : fmtNumber(contract.vega, profile.locale, 3)}
+                                {contract.contractSymbol
+                                  ? ` · ${contract.contractSymbol}`
+                                  : ""}
+                              </span>
+                            ) : (
+                              <span>
+                                Kein Kontrakt für diesen Strike geladen.
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -623,7 +715,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
     const price = priceLeg(contract, action);
     if (!price) {
       setScenarioError(
-        "Für diesen Kontrakt fehlt ein verwendbarer Preis (Kauf: Ask/Mark, Verkauf: positiver Bid).",
+        "Für diesen Kontrakt fehlt ein verwendbarer Preis (Kauf: Briefkurs oder Mark, Verkauf: positiver Geldkurs).",
       );
       return;
     }
@@ -855,6 +947,13 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
         : undefined;
     const atmPut =
       atmStrike !== null ? puts.find((c) => c.strike === atmStrike) : undefined;
+    const atmCallMarkOk = contractMarkUsable(atmCall);
+    const atmPutMarkOk = contractMarkUsable(atmPut);
+    const atmMarksOk = atmCallMarkOk && atmPutMarkOk;
+    const atmCallIv = atmCall?.impliedVolatility ?? null;
+    const atmPutIv = atmPut?.impliedVolatility ?? null;
+    const atmIvAvailable =
+      atmMarksOk && atmCallIv !== null && atmPutIv !== null;
     const callOi = calls.reduce<number | null>(
       (sum, c) => (c.openInterest === null ? sum : (sum ?? 0) + c.openInterest),
       null,
@@ -880,10 +979,10 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
           const call = calls.find((c) => c.strike === strike);
           const put = puts.find((c) => c.strike === strike);
           if (
-            call?.mark == null ||
-            put?.mark == null ||
-            call.mark <= 0 ||
-            put.mark <= 0
+            !call ||
+            !put ||
+            !contractMarkUsable(call) ||
+            !contractMarkUsable(put)
           )
             return null;
           const mark = call.mark + put.mark;
@@ -934,10 +1033,23 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
       losses.sort((a, b) => a.holderLoss - b.holderLoss || a.strike - b.strike);
       maxPain = losses[0] ?? null;
     }
+    let straddleUnavailableReason = "Kein gemeinsamer Strike mit Markpreisen";
+    if (underlyingPrice === null || underlyingPrice <= 0) {
+      straddleUnavailableReason = "Ohne Basiswertkurs nicht berechenbar";
+    } else if (atmStrike === null) {
+      straddleUnavailableReason = "Kein ATM-Strike vorhanden";
+    } else if (!atmCall || !atmPut) {
+      straddleUnavailableReason = "Kein Call oder Put für den ATM-Strike";
+    } else if (!atmMarksOk) {
+      straddleUnavailableReason = "Call- und Put-Mark fehlen";
+    }
     return {
       atmStrike,
-      atmCallIv: atmCall?.impliedVolatility ?? null,
-      atmPutIv: atmPut?.impliedVolatility ?? null,
+      atmCallIv,
+      atmPutIv,
+      atmMarksOk,
+      atmIvAvailable,
+      straddleUnavailableReason,
       putCallRatio,
       callOi,
       putOi,
@@ -961,6 +1073,18 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
   const selectedExpirationDays =
     expirations.find((item) => item.date === selectedExpiration)
       ?.daysToExpiry ?? null;
+  const chainIssue = data && !data.chain ? data.gaps[0] : undefined;
+  const displayGaps = useMemo(() => {
+    if (!data) return [];
+    return data.gaps
+      .filter((gap) => gap !== chainIssue)
+      .map((gap) => ({
+        ...gap,
+        message: gap.message.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (date) =>
+          fmtDateOnly(date, profile.locale),
+        ),
+      }));
+  }, [data, chainIssue, profile.locale]);
 
   return (
     <div className="insights-root insights-page insights-options">
@@ -974,7 +1098,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
         </div>
         <div className="insights-page-actions">
           <Button type="button" onClick={() => go("D01")}>
-            Chart <ArrowUpRight aria-hidden="true" />
+            Chart öffnen
           </Button>
         </div>
       </header>
@@ -1035,9 +1159,9 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
               )}
               {expirations.map((item) => (
                 <option key={item.date} value={item.date}>
-                  {item.date}
+                  {fmtDateOnly(item.date, profile.locale)}
                   {item.daysToExpiry !== null
-                    ? ` · ${item.daysToExpiry} Tage`
+                    ? ` · ${item.daysToExpiry} ${item.daysToExpiry === 1 ? "Tag" : "Tage"}`
                     : ""}
                 </option>
               ))}
@@ -1075,7 +1199,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
           {data && (
             <>
               <div className="insights-options-top">
-                <UnderlyingCard quote={data.underlying} profile={profile} />
+                <UnderlyingCard
+                  quote={data.underlying}
+                  profile={profile}
+                  chainAsOf={chain?.asOf ?? null}
+                />
                 <section
                   className="insights-card insights-options-meta"
                   aria-label="Optionskette Metadaten"
@@ -1084,7 +1212,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                     title={`Kette ${active}`}
                     subtitle={
                       chain
-                        ? `Verfall ${chain.expiration}${selectedExpirationDays !== null ? ` (${selectedExpirationDays} Tage)` : ""} · Quelle ${chain.source} · Stand ${chain.asOf ? `${fmtDate(chain.asOf, profile)} (${fmtAge(chain.asOf)})` : "unbekannt"}`
+                        ? `Verfall ${fmtDateOnly(chain.expiration, profile.locale)}${selectedExpirationDays !== null ? ` (${selectedExpirationDays} ${selectedExpirationDays === 1 ? "Tag" : "Tage"})` : ""} · Quelle ${chain.source} · Kettenstand ${chain.asOf ? `${fmtDate(chain.asOf, profile)} (${fmtAge(chain.asOf)})` : "unbekannt"}`
                         : "Keine Kette geladen"
                     }
                     actions={
@@ -1098,16 +1226,38 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                   />
                   <div className="insights-card-body">
                     {!chain ? (
-                      <p className="insights-inline-gap" role="note">
-                        Keine Optionskette verfügbar.{" "}
-                        {detailMessage(data.gaps[0]?.message ??
-                          "Quelle lieferte keine Kette für den gewählten Verfall.")}{" "}
-                        Verfügbare Verfälle:{" "}
-                        {expirations.length
-                          ? expirations.map((e) => e.date).join(", ")
-                          : "keine"}
-                        .
-                      </p>
+                      <div
+                        className="insights-inline-gap insights-chain-empty-note"
+                        role="note"
+                      >
+                        <p>
+                          <strong>Keine Optionskette verfügbar.</strong>{" "}
+                          {chainIssue?.code === "unconfigured"
+                            ? "Die Optionsdatenquelle ist nicht eingerichtet. Richte sie in den Datenquellen (D20) ein."
+                            : detailMessage(
+                                chainIssue?.message ??
+                                  "Für den gewählten Verfall wurde keine Kette geliefert.",
+                              )}{" "}
+                          Verfügbare Verfälle:{" "}
+                          {expirations.length
+                            ? expirations
+                                .map((e) =>
+                                  fmtDateOnly(e.date, profile.locale),
+                                )
+                                .join(", ")
+                            : "keine"}
+                          .
+                        </p>
+                        {chainIssue?.code === "unconfigured" && (
+                          <Button
+                            type="button"
+                            className="insights-small-btn"
+                            onClick={() => go("D20")}
+                          >
+                            Datenquellen öffnen
+                          </Button>
+                        )}
+                      </div>
                     ) : (
                       <div className="insights-option-stats">
                         <div className="insights-option-stat">
@@ -1159,42 +1309,50 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                 2,
                               )
                             ) : (
-                              <Dash label="Kein ATM-Straddle mit Mark" />
+                              <span className="insights-na">
+                                nicht verfügbar
+                              </span>
                             )}
                           </strong>
                           <small>
                             {analytics.straddle
                               ? `Strike ${fmtNumber(analytics.straddle.strike, profile.locale, 2)} · ±${fmtNumber(analytics.straddle.pct, profile.locale, 2)} %`
-                              : "Call- und Put-Mark fehlen"}
+                              : analytics.straddleUnavailableReason}
                           </small>
                         </div>
                         <div className="insights-option-stat">
                           <span>ATM IV (Call / Put)</span>
                           <strong>
-                            {analytics.atmCallIv === null ? (
-                              <Dash />
+                            {analytics.atmIvAvailable &&
+                            analytics.atmCallIv !== null &&
+                            analytics.atmPutIv !== null ? (
+                              <>
+                                {fmtPercent(
+                                  analytics.atmCallIv * 100,
+                                  profile.locale,
+                                  1,
+                                )}
+                                {" / "}
+                                {fmtPercent(
+                                  analytics.atmPutIv * 100,
+                                  profile.locale,
+                                  1,
+                                )}
+                              </>
                             ) : (
-                              fmtPercent(
-                                analytics.atmCallIv * 100,
-                                profile.locale,
-                                1,
-                              )
-                            )}
-                            {" / "}
-                            {analytics.atmPutIv === null ? (
-                              <Dash />
-                            ) : (
-                              fmtPercent(
-                                analytics.atmPutIv * 100,
-                                profile.locale,
-                                1,
-                              )
+                              <span className="insights-na">
+                                nicht verfügbar
+                              </span>
                             )}
                           </strong>
                           <small>
-                            {analytics.atmStrike !== null
-                              ? `Nächster Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)} · annualisiert`
-                              : "Ohne Basiswertkurs kein ATM-Strike"}
+                            {analytics.atmStrike === null
+                              ? "Ohne Basiswertkurs kein ATM-Strike"
+                              : !analytics.atmMarksOk
+                                ? `Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)} · Call- und Put-Mark fehlen`
+                                : analytics.atmIvAvailable
+                                  ? `Nächster Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)} · annualisiert`
+                                  : `Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)} · IV nicht gemeldet`}
                           </small>
                         </div>
                       </div>
@@ -1212,17 +1370,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                     >
                       <PanelHeader
                         title="Optionskette"
-                        subtitle={`${calls.length} Calls · ${puts.length} Puts · Verfall ${chain.expiration} · Strike anklicken für Griechen`}
+                        subtitle={`${calls.length} Calls · ${puts.length} Puts · Verfall ${fmtDateOnly(chain.expiration, profile.locale)} · Strike anklicken für Griechen`}
                       />
                       <div className="insights-card-body">
-                        {chain.delayed === true && (
-                          <p className="insights-inline-gap" role="note">
-                            Verzögerte Quotes
-                            {chain.feed ? ` (${chain.feed})` : ""}: Szenarien
-                            sind keine ausführbaren Preise.
-                          </p>
-                        )}
                         <ChainMatrix
+                          key={chain.expiration}
                           calls={calls}
                           puts={puts}
                           profile={profile}
@@ -1230,8 +1382,10 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         />
                         <p className="insights-fineprint">
                           IV annualisiert in %; „—“ bedeutet fehlender Wert.
-                          Kauf zu Ask (Fallback Mark), Verkauf nur zu positiver
-                          Bid (kein Mark-Fallback).
+                          Kauf zu Briefkurs (ersatzweise Mark), Verkauf nur zu
+                          positivem Geldkurs (kein Mark-Ersatz). Unplausible
+                          oder unvollständige Geld-/Briefkurse werden nicht
+                          angezeigt.
                         </p>
                       </div>
                     </section>
@@ -1249,7 +1403,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                           <EChart
                             option={ivOption}
                             height={176}
-                            ariaLabel={`Implied Volatility nach Strike für Calls und Puts am ${chain.expiration}`}
+                            ariaLabel={`Implied Volatility nach Strike für Calls und Puts am ${fmtDateOnly(chain.expiration, profile.locale)}`}
                           />
                         ) : (
                           <EmptyState title="Keine IV-Daten in der Kette.">
@@ -1308,13 +1462,30 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                           </p>
                         )}
                         {legs.length === 0 ? (
-                          <EmptyState
-                            icon={<Calculator aria-hidden="true" />}
-                            title="Noch keine Legs gewählt."
-                          >
-                            Kontrakt in der Kette über „Kauf“ oder „Verk.“
-                            hinzufügen oder ATM-Schnellauswahl nutzen.
-                          </EmptyState>
+                          <>
+                            <EmptyState
+                              icon={<Calculator aria-hidden="true" />}
+                              title="Noch keine Strategie gewählt."
+                            >
+                              Kontrakt in der Kette über „Kaufen“ oder
+                              „Verkaufen“ hinzufügen oder eine ATM-Schnellauswahl
+                              starten.
+                            </EmptyState>
+                            <ol className="insights-strategy-guide">
+                              <li>
+                                Kontrakt in der Kette wählen: „Kaufen“ eröffnet
+                                eine Long-, „Verkaufen“ eine Short-Position.
+                              </li>
+                              <li>
+                                Menge und optional einen Zielkurs bei Verfall
+                                festlegen.
+                              </li>
+                              <li>
+                                Payoff, Break-even und maximalen Gewinn oder
+                                Verlust ablesen.
+                              </li>
+                            </ol>
+                          </>
                         ) : (
                           <>
                             <table className="insights-table insights-legs-table">
@@ -1364,8 +1535,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                             : "Verkauf"}
                                         </Badge>
                                         <small className="insights-cell-sub">
-                                          {leg.contract.expiration} · ×
-                                          {leg.contract.multiplier}
+                                          {fmtDateOnly(
+                                            leg.contract.expiration,
+                                            profile.locale,
+                                          )}{" "}
+                                          · ×{leg.contract.multiplier}
                                         </small>
                                       </td>
                                       <td>
@@ -1392,7 +1566,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                           2,
                                         )}
                                         <small className="insights-cell-sub">
-                                          {leg.priceSource}
+                                          {leg.priceSource === "Ask"
+                                            ? "Briefkurs"
+                                            : leg.priceSource === "Bid"
+                                              ? "Geldkurs"
+                                              : "Mark"}
                                         </small>
                                       </td>
                                       <td>
@@ -1671,7 +1849,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
               )}
 
               <GapList
-                gaps={data.gaps}
+                gaps={displayGaps}
                 title="Datenlücken & Hinweise (Optionen)"
               />
               <div className="insights-page-footer">

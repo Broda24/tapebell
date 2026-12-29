@@ -22,7 +22,6 @@ import type { FeatureProps } from "../feature";
 import {
   MarketError,
   describeMarketError,
-  formatTime,
   marketRequest,
   probeProvider,
 } from "./client";
@@ -185,6 +184,24 @@ function monogram(id: ProviderCard["id"]): string {
   return id === "alpaca" ? "AL" : "YF";
 }
 
+function formatStamp(ms: number | null, zone: string, locale: string): string {
+  if (ms === null) return "—";
+  try {
+    return new Date(ms).toLocaleString(locale, {
+      timeZone: zone,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
 interface Draft {
   preferred: "auto" | "alpaca" | "yfinance";
   alpacaFeed: "iex" | "sip";
@@ -214,6 +231,7 @@ export function ProvidersPage({ p, go }: FeatureProps) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [selectedId, setSelectedId] = useState<ProviderCard["id"] | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
   const aiRef = useRef<HTMLDivElement>(null);
 
   const fetchHub = useCallback(
@@ -271,12 +289,13 @@ export function ProvidersPage({ p, go }: FeatureProps) {
       draft.alpacaEnabled !== alpaca?.enabled ||
       draft.yfinanceEnabled !== yfinance?.enabled),
   );
+  const hasCredentialInput =
+    keyId.trim().length > 0 && apiSecret.trim().length > 0;
   const saveDisabled =
     !writeAllowed ||
     busy ||
     !credentials?.masterKey.writable ||
-    !keyId.trim() ||
-    !apiSecret.trim();
+    !hasCredentialInput;
 
   const providers = data?.providers ?? [];
   const normalizedQuery = query.trim().toLowerCase();
@@ -481,15 +500,26 @@ export function ProvidersPage({ p, go }: FeatureProps) {
         </div>
         <div className="providers-toolbar-actions">
           <Button
-            onClick={() =>
-              aiRef.current?.scrollIntoView({
-                behavior: "smooth",
-                block: "start",
-              })
+            aria-expanded={aiOpen}
+            aria-controls="providers-ai"
+            title={
+              aiOpen ? "KI-Zugang-Panel ausblenden" : "KI-Zugang-Panel anzeigen"
             }
+            onClick={() => {
+              const next = !aiOpen;
+              setAiOpen(next);
+              if (next) {
+                requestAnimationFrame(() =>
+                  aiRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "start",
+                  }),
+                );
+              }
+            }}
           >
             <Bot />
-            KI-Zugang
+            {aiOpen ? "KI-Zugang schließen" : "KI-Zugang"}
           </Button>
           <Button disabled={busy || dirty} onClick={() => void load()}>
             <RefreshCw />
@@ -714,7 +744,7 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                     <p>{displayText(selected.role)}</p>
                     <p>
                       {selected.checkedAt
-                        ? formatTime(selected.checkedAt, p.zone, p.locale)
+                        ? formatStamp(selected.checkedAt, p.zone, p.locale)
                         : "Noch nicht geprüft"}{" "}
                       ·{" "}
                       {displayText(
@@ -897,11 +927,27 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                                 />
                               </label>
                             </div>
+                            {!hasCredentialInput &&
+                              credentials.masterKey.writable && (
+                                <p className="market-muted market-small provider-credential-hint">
+                                  Key ID und Secret eingeben, damit „
+                                  {credentials.stored
+                                    ? "Schlüssel ersetzen"
+                                    : "Zugang speichern"}
+                                  “ aktiv wird. Beide Felder werden nie
+                                  angezeigt.
+                                </p>
+                              )}
                             <div className="market-row market-wrap market-credential-actions">
                               <Button
                                 type="submit"
                                 className="primary"
                                 disabled={saveDisabled}
+                                title={
+                                  saveDisabled && !hasCredentialInput
+                                    ? "Key ID und Secret sind erforderlich"
+                                    : undefined
+                                }
                               >
                                 <KeyRound />
                                 {credBusy === "save"
@@ -912,29 +958,44 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                               </Button>
                               {credentials.stored &&
                                 (confirmDelete ? (
-                                  <span className="market-row market-wrap market-danger-row">
-                                    <span className="market-small">
-                                      Gespeicherte Schlüssel wirklich löschen?
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      className="danger"
-                                      disabled={inputsDisabled}
-                                      onClick={() => void deleteCredentials()}
-                                    >
-                                      <Trash2 />
-                                      {credBusy === "delete"
-                                        ? "Lösche …"
-                                        : "Löschen bestätigen"}
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      disabled={credBusy !== null}
-                                      onClick={() => setConfirmDelete(false)}
-                                    >
-                                      Abbrechen
-                                    </Button>
-                                  </span>
+                                  <div
+                                    className="provider-delete-confirm"
+                                    role="alertdialog"
+                                    aria-label="Gespeicherte Alpaca-Schlüssel löschen"
+                                  >
+                                    <p className="market-small">
+                                      <strong>
+                                        Gespeicherte Schlüssel endgültig
+                                        löschen?
+                                      </strong>{" "}
+                                      Ohne Serverzugang ist Alpaca danach nicht
+                                      mehr konfiguriert. Ein vorhandener
+                                      Serverzugang bleibt als Reserve aktiv.
+                                      Löschen kann nicht rückgängig gemacht
+                                      werden.
+                                    </p>
+                                    <div className="market-row market-wrap">
+                                      <Button
+                                        type="button"
+                                        className="danger"
+                                        disabled={inputsDisabled}
+                                        onClick={() => void deleteCredentials()}
+                                      >
+                                        <Trash2 />
+                                        {credBusy === "delete"
+                                          ? "Lösche …"
+                                          : "Endgültig löschen"}
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        autoFocus
+                                        disabled={credBusy !== null}
+                                        onClick={() => setConfirmDelete(false)}
+                                      >
+                                        Abbrechen
+                                      </Button>
+                                    </div>
+                                  </div>
                                 ) : (
                                   <Button
                                     type="button"
@@ -986,7 +1047,7 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                                 ? credentials.storedReadable
                                   ? `vorhanden und lesbar${
                                       credentials.storedUpdatedAt
-                                        ? ` (${formatTime(credentials.storedUpdatedAt, p.zone, p.locale)})`
+                                        ? ` (${formatStamp(credentials.storedUpdatedAt, p.zone, p.locale)})`
                                         : ""
                                     }`
                                   : "vorhanden, nicht lesbar"
@@ -1018,7 +1079,7 @@ export function ProvidersPage({ p, go }: FeatureProps) {
             </section>
           </div>
 
-          <div className="providers-bottom">
+          <div className={`providers-bottom${aiOpen ? "" : " is-ai-closed"}`}>
             <section
               className="providers-block providers-routing"
               aria-label="Datenrouting"
@@ -1064,7 +1125,7 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                   {dirty
                     ? "Ungespeicherte Änderungen"
                     : data.updatedAt
-                      ? `Gespeichert ${formatTime(data.updatedAt, p.zone, p.locale)}`
+                      ? `Gespeichert ${formatStamp(data.updatedAt, p.zone, p.locale)}`
                       : "Noch nicht gespeichert"}
                 </span>
                 <Button
@@ -1078,9 +1139,11 @@ export function ProvidersPage({ p, go }: FeatureProps) {
               </div>
             </section>
 
-            <div className="providers-ai" ref={aiRef}>
-              <ProviderSettings />
-            </div>
+            {aiOpen && (
+              <div className="providers-ai" id="providers-ai" ref={aiRef}>
+                <ProviderSettings key="ai-provider-open" />
+              </div>
+            )}
           </div>
 
           <section className="providers-block providers-more">

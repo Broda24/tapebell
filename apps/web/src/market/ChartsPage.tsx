@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -54,12 +60,20 @@ import {
   type ActualSource,
   type ChartHandoffConsume,
 } from "./handoff";
-import { bareSymbol, velaSymbol } from "./provider";
+import {
+  bareSymbol,
+  clearSeriesWarning,
+  getSeriesLimits,
+  getSeriesWarning,
+  subscribeSeriesWarnings,
+  velaSymbol,
+} from "./provider";
 import { searchResultProvider } from "../symbolSearch";
 import { ScreenshotStudio } from "./ScreenshotStudio";
 import { SessionStats } from "./SessionStats";
 import type { InstrumentMeta, SearchResult } from "./types";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
+import { CHART_HISTORY_BARS } from "./vela";
 
 /** D01 – Charts: original Vela workspace with tools, drawings and persistence. */
 export function ChartsPage({
@@ -125,6 +139,7 @@ export function ChartsPage({
   );
   const framedRef = useRef(false);
   const savedHandoffRef = useRef(false);
+  const deepenedHistoryRef = useRef("");
   const handoffFeed = useTickerFeed(store, handoff?.symbol ?? null);
   const selectedFeed = useTickerFeed(store, selected || null);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -134,7 +149,6 @@ export function ChartsPage({
   const [manageOpen, setManageOpen] = useState(false);
   const [searchIntent, setSearchIntent] = useState<SearchIntent>("open");
   const [historyNonce, setHistoryNonce] = useState(0);
-  const [, setHistoryRetryTick] = useState(0);
   const [history, setHistory] = useState<{
     symbol: string;
     interval: string;
@@ -150,6 +164,43 @@ export function ChartsPage({
     error: null,
     retryAt: null,
   });
+  // Keep year boundaries readable on the X axis (Vela's built-in day/month ticks omit
+  // the year) without touching library files. The locale message supplement lives in
+  // vela.ts; this formatter is applied to the live workspace only.
+  useEffect(() => {
+    if (!ws || !ready) return;
+    try {
+      ws.setLocale({
+        formatters: {
+          timeTick(ms, ctx) {
+            const date = new Date(ms + (ctx.offsetMs ?? 0));
+            const year = date.getUTCFullYear();
+            const month = date.getUTCMonth();
+            const day = date.getUTCDate();
+            if (ctx.unit === "year") return String(year);
+            if (ctx.unit === "month" && month === 0) {
+              const monthLabel = new Intl.DateTimeFormat(ctx.locale || "de-DE", {
+                month: "short",
+                timeZone: "UTC",
+              }).format(date);
+              return `${monthLabel} ${year}`;
+            }
+            if (ctx.unit === "day" && month === 0 && day === 1) {
+              const monthLabel = new Intl.DateTimeFormat(ctx.locale || "de-DE", {
+                month: "short",
+                timeZone: "UTC",
+              }).format(date);
+              return `${day}. ${monthLabel} ${year}`;
+            }
+            return ctx.fallback();
+          },
+        },
+      });
+    } catch {
+      // Keep Vela's built-in tick formatter when the host override is rejected.
+    }
+  }, [ws, ready]);
+
   const timeframeKey = selectedTimeframe.toUpperCase();
   const historyInterval: "D" | "W" | "M" | null =
     timeframeKey === "W" || timeframeKey === "1W"
@@ -159,6 +210,16 @@ export function ChartsPage({
         : timeframeKey === "D" || timeframeKey === "1D" || timeframeKey === ""
           ? "D"
           : null;
+  const warningInterval =
+    historyInterval ?? (selectedTimeframe || timeframeKey || "D");
+  const seriesWarning = useSyncExternalStore(
+    subscribeSeriesWarnings,
+    () => getSeriesWarning(selected, warningInterval),
+  );
+  const seriesLimits = useSyncExternalStore(
+    subscribeSeriesWarnings,
+    () => getSeriesLimits(selected, warningInterval),
+  );
   useEffect(() => {
     if (!ready || !selected || !historyInterval) return;
     if (selectedFeed?.state !== "ok" && selectedFeed?.state !== "cache") return;
@@ -189,9 +250,31 @@ export function ChartsPage({
           error: null,
           retryAt: null,
         });
+        const MAX_BACKFILL_ATTEMPTS = 30;
+        const BASE_DELAY_MS = 400;
+        const MAX_DELAY_MS = 5000;
+        let attempts = 0;
+        let delayMs = BASE_DELAY_MS;
+        let stagnant = 0;
         while (!cancelled && !current.historyComplete) {
-          await new Promise((resolve) => window.setTimeout(resolve, 160));
+          if (attempts >= MAX_BACKFILL_ATTEMPTS) {
+            setHistory((previous) =>
+              previous.symbol === selected
+                ? {
+                    ...previous,
+                    loading: false,
+                    error: `Historie noch nicht vollständig (${current.barCount} Bars geladen). Ältere Bars können über „Erneut versuchen“ nachgeladen werden.`,
+                    retryAt: null,
+                  }
+                : previous,
+            );
+            break;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, delayMs));
           if (cancelled) return;
+          attempts += 1;
+          const beforeCount = current.barCount;
+          const beforeEarliest = current.earliestBar;
           const response = await backfillHistory(
             selected,
             historyInterval,
@@ -200,6 +283,12 @@ export function ChartsPage({
           );
           if (cancelled) return;
           current = response.status;
+          const progressed =
+            response.fetchedUpstream ||
+            (response.window?.bars ?? 0) > 0 ||
+            current.barCount > beforeCount ||
+            current.earliestBar !== beforeEarliest ||
+            current.historyComplete;
           setHistory({
             symbol: selected,
             interval: historyInterval,
@@ -208,6 +297,44 @@ export function ChartsPage({
             error: null,
             retryAt: null,
           });
+          if (progressed) {
+            stagnant = 0;
+            delayMs = BASE_DELAY_MS;
+          } else {
+            stagnant += 1;
+            delayMs = Math.min(MAX_DELAY_MS, delayMs * 2);
+            if (stagnant >= 3) {
+              setHistory((previous) =>
+                previous.symbol === selected
+                  ? {
+                      ...previous,
+                      loading: false,
+                      error:
+                        "Weitere Historie ist derzeit nicht verfügbar. Erneut versuchen prüft ältere Bars.",
+                      retryAt: null,
+                    }
+                  : previous,
+              );
+              break;
+            }
+          }
+        }
+        if (!cancelled && current.historyComplete) {
+          clearSeriesWarning(selected, historyInterval);
+        }
+        // Once the server has the full stored history, make sure the live chart
+        // also exposes the older bars (Vela may have finished early while the
+        // server cache was still backfilling). A depth-only setMarket prepends
+        // older real bars through ranged getBars and preserves the viewport.
+        if (!cancelled && ws && current.historyComplete) {
+          const key = `${selected}|${historyInterval}`;
+          if (deepenedHistoryRef.current !== key) {
+            deepenedHistoryRef.current = key;
+            const target = Math.max(CHART_HISTORY_BARS, current.barCount) + 1;
+            void ws.chart
+              .setMarket({ bars: target })
+              .catch(() => undefined);
+          }
         }
       } catch (error) {
         if (cancelled) return;
@@ -232,8 +359,16 @@ export function ChartsPage({
       cancelled = true;
       controller.abort();
     };
-  }, [ready, selected, historyInterval, selectedFeed?.state, historyNonce]);
+  }, [ready, ws, selected, historyInterval, selectedFeed?.state, historyNonce]);
   const activeHistory = history.symbol === selected ? history : null;
+  const historyLimits = seriesLimits ?? activeHistory?.status?.limits;
+  const historyLimitHint = historyLimits
+    ? historyLimits.truncatedByLimit
+      ? `Historie begrenzt: ${historyLimits.returnedBars} von ${activeHistory?.status?.barCount ?? historyLimits.returnedBars} gespeicherten Bars geladen.`
+      : !historyLimits.historyComplete
+        ? `Historie noch unvollständig: ${historyLimits.returnedBars} Bars geladen; ältere Bars werden nachgeladen.`
+        : null
+    : null;
   const historyRetryAt = activeHistory?.error
     ? activeHistory.retryAt
     : null;
@@ -242,7 +377,7 @@ export function ChartsPage({
     const delay = historyRetryAt - Date.now();
     if (delay <= 0) return;
     const timer = window.setTimeout(
-      () => setHistoryRetryTick((value) => value + 1),
+      () => setHistoryNonce((value) => value + 1),
       Math.min(delay + 25, 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
@@ -572,7 +707,7 @@ export function ChartsPage({
           onClick: () => togglePanel("connections"),
         },
         {
-          label: "Einstellungen",
+          label: "Schnelleinstellungen",
           icon: <SettingsIcon />,
           active: railPanel === "settings",
           onClick: () => togglePanel("settings"),
@@ -795,6 +930,24 @@ export function ChartsPage({
                           : "Abrufzeit unbekannt"}
                       </div>
                     )}
+                  {seriesWarning && (
+                    <div
+                      className="market-chart-loader market-chart-loader-warn"
+                      role="status"
+                      title={seriesWarning}
+                    >
+                      <AlertTriangle aria-hidden="true" />
+                      <span>{seriesWarning}</span>
+                    </div>
+                  )}
+                  {historyLimitHint && !activeHistory?.loading && (
+                    <div
+                      className="market-chart-loader market-chart-loader-warn"
+                      role="status"
+                    >
+                      <span>{historyLimitHint}</span>
+                    </div>
+                  )}
                 </div>
               )}
               {!selected && !explicitSymbol && p.watchlist.length === 0 && (
@@ -885,6 +1038,7 @@ export function ChartsPage({
             interval={selectedTimeframe || "D"}
             controller={controller}
             commit={commit}
+            go={go}
             showNotice={showNotice}
             onScreenshotStudio={handleScreenshot}
           />

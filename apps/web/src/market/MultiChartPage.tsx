@@ -108,17 +108,40 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     setGrouped(next);
   }, [ws, ready]);
 
-  // Give every empty Vela cell its own unobtrusive placeholder instead of
-  // dimming the whole grid when the watchlist has no symbols.
+  // Give every empty Vela cell its own clickable placeholder and keep the
+  // shared topbar symbol button labelled instead of blank while it is active.
   useEffect(() => {
     const root = containerRef.current;
     if (!root || !ws || !ready) return;
     const infoById = new Map(cellInfos.map((cell) => [cell.id, cell]));
+    const openPicker = (cellId: string) => {
+      try {
+        ws.setActiveCell(cellId);
+      } catch {
+        // The cell may have changed; the shared picker still opens.
+      }
+      const symbolButton = root.querySelector<HTMLButtonElement>(
+        ".vela-widget-topbar .vela-widget-symbol, .vela-widget-symbol",
+      );
+      if (symbolButton) {
+        symbolButton.click();
+        return;
+      }
+      try {
+        const internals = ws as unknown as {
+          symbolPicker?: { open?: () => void };
+        };
+        internals.symbolPicker?.open?.();
+      } catch {
+        // No picker available; keep the placeholder inert.
+      }
+    };
     const syncEmptyCells = () => {
       root
         .querySelectorAll<HTMLElement>(".vela-cell[data-cell-id]")
         .forEach((cellEl) => {
-          const info = infoById.get(cellEl.dataset.cellId ?? "");
+          const cellId = cellEl.dataset.cellId ?? "";
+          const info = infoById.get(cellId);
           const empty = Boolean(info && !info.symbol);
           const existing = cellEl.querySelector<HTMLElement>(
             ":scope > .market-cell-empty",
@@ -128,14 +151,52 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             overlay.className = "market-cell-empty";
             const strong = document.createElement("strong");
             strong.textContent = "Kein Symbol";
-            const span = document.createElement("span");
-            span.textContent = "Symbol über die Suche wählen";
-            overlay.append(strong, span);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "market-cell-empty-button";
+            button.textContent = "Symbol wählen";
+            button.setAttribute(
+              "aria-label",
+              `Symbol für Zelle ${cellId.toUpperCase() || "?"} wählen`,
+            );
+            button.title = "Symbolsuche für diese Zelle öffnen";
+            button.addEventListener("click", (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              openPicker(cellId);
+            });
+            overlay.append(strong, button);
             cellEl.appendChild(overlay);
           } else if (!empty && existing) {
             existing.remove();
           }
         });
+      const activeInfo = cellInfos.find((cell) => cell.active);
+      const topSymbol = root.querySelector<HTMLButtonElement>(
+        ".vela-widget-topbar .vela-widget-symbol, .vela-widget-symbol",
+      );
+      if (topSymbol) {
+        if (activeInfo && !activeInfo.symbol) {
+          topSymbol.textContent = "Symbol wählen";
+          topSymbol.classList.add("market-symbol-empty");
+          topSymbol.setAttribute(
+            "aria-label",
+            "Symbol wählen (Symbolsuche öffnen)",
+          );
+          topSymbol.title = "Symbol wählen";
+        } else {
+          const symbol = activeInfo?.symbol ?? "";
+          if (topSymbol.classList.contains("market-symbol-empty")) {
+            topSymbol.classList.remove("market-symbol-empty");
+            topSymbol.textContent = symbol;
+          }
+          topSymbol.setAttribute(
+            "aria-label",
+            symbol ? `Symbol ${symbol} wechseln` : "Symbol wählen",
+          );
+          topSymbol.title = symbol ? `Symbol wechseln (${symbol})` : "Symbol wählen";
+        }
+      }
     };
     syncEmptyCells();
     const grid = root.querySelector(".vela-ws-grid") ?? root;
@@ -192,6 +253,19 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     () => [...new Set(cellInfos.map((cell) => cell.symbol).filter(Boolean))],
     [cellInfos],
   );
+  const firstTwo = cellInfos.slice(0, 2);
+  const firstTwoSymbols = firstTwo.filter((cell) => Boolean(cell.symbol));
+  const canCoupleFirstTwo =
+    Boolean(ws) &&
+    firstTwo.length === 2 &&
+    firstTwoSymbols.length === 2;
+  const coupleTitle = !ws
+    ? "Multi-Chart wird geladen"
+    : firstTwo.length < 2
+      ? "Mindestens zwei Zellen nötig"
+      : firstTwoSymbols.length < 2
+        ? "Zellen A und B müssen zuerst ein Symbol haben"
+        : "Zellen A und B zu Gruppe A koppeln (Symbol, Intervall, Ansicht, Fadenkreuz)";
 
   return (
     <div className="market-root market-multichart">
@@ -225,14 +299,17 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
                 key={cell.id}
                 className={
                   grouped[cell.id]
-                    ? "market-chip market-chip-active"
-                    : "market-chip"
+                    ? "market-chip market-chip-active market-coupling-chip"
+                    : "market-chip market-coupling-chip"
                 }
-                title={`Zelle ${cell.id} · ${cell.symbol || "leer"}`}
+                title={`Zelle ${cell.id.toUpperCase()} koppeln · ${cell.symbol || "leer"}`}
               >
                 <input
                   type="checkbox"
                   checked={Boolean(grouped[cell.id])}
+                  aria-label={`Zelle ${cell.id.toUpperCase()} koppeln${
+                    cell.symbol ? ` (${cell.symbol})` : ""
+                  }`}
                   onChange={() => toggleGroup(cell.id)}
                 />
                 <span>
@@ -243,10 +320,11 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             ))}
             <Button
               onClick={coupleFirstTwo}
-              disabled={!ws || cellInfos.length < 2}
-              title="Erste zwei Zellen zu Gruppe A koppeln"
+              disabled={!canCoupleFirstTwo}
+              title={coupleTitle}
+              aria-label="Zellen A und B koppeln"
             >
-              Erste zwei koppeln
+              A + B koppeln
             </Button>
           </div>
         </div>

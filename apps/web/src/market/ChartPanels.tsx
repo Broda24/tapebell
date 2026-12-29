@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type {
   NativeIndicatorInfo,
@@ -22,8 +23,12 @@ import {
 } from "lucide-react";
 import type { Profile } from "@tapebell/contracts";
 import { Button, Tool } from "@tapebell/ui";
-import { api, bars } from "../feature";
-import type { CalendarResponse } from "../insights/types";
+import { api, bars, type FeatureProps } from "../feature";
+import type {
+  CalendarResponse,
+  Gap,
+  YieldCurve,
+} from "../insights/types";
 import {
   pineAlertsApi,
   type AlertRecord,
@@ -39,7 +44,13 @@ import {
   getFeedStatus,
   getHistory,
   reasonLabel,
+  toApiInterval,
 } from "./client";
+import {
+  getSeriesLimits,
+  getSeriesWarning,
+  subscribeSeriesWarnings,
+} from "./provider";
 import type {
   FeedEvent,
   FeedStatus,
@@ -74,6 +85,7 @@ interface PanelProps {
   commit: (profile: Profile) => Promise<boolean>;
   showNotice: (message: string) => void;
   onPanel: (panel: ChartPanelId | null) => void;
+  go: FeatureProps["go"];
   onScreenshotStudio: () => void;
 }
 
@@ -768,10 +780,75 @@ function ObjectsPanel({
 
 const DAY_MS = 86_400_000;
 
+function calendarGapTitle(gap: Gap): string {
+  switch (gap.code) {
+    case "unconfigured":
+      return "Keine Kalenderquelle eingerichtet. Makro- und Unternehmensereignisse sind derzeit nicht verfügbar.";
+    case "invalid_response":
+      return "Die Kalenderquelle liefert derzeit kein lesbares Format.";
+    case "timeout":
+      return "Die Kalenderquelle hat nicht rechtzeitig geantwortet.";
+    case "unavailable":
+      return "Die Kalenderquelle ist derzeit nicht erreichbar.";
+    case "partial":
+      return "Einige Kalendereinträge waren unvollständig oder wurden ausgelassen.";
+    case "omitted":
+      return "Einige Kalendereinträge wurden nicht übernommen.";
+    default:
+      return gap.message;
+  }
+}
+
+function yieldCurveStatus(
+  curve: YieldCurve,
+  data: CalendarResponse,
+): { text: string; details: string[] } {
+  if (curve.available) {
+    const count = curve.points.filter(
+      (point) => point.yieldPercent !== null,
+    ).length;
+    return {
+      text: `${count} Laufzeiten · Quelle ${curve.source ?? "unbekannt"}`,
+      details: [],
+    };
+  }
+  const yieldGaps = data.gaps.filter((gap) => gap.area === "yieldCurve");
+  const source = data.sources.find((item) => item.role === "Zinskurve");
+  const details = [
+    ...new Set(
+      [
+        ...yieldGaps.map((gap) => gap.message?.trim()),
+        curve.reason?.trim(),
+        source?.message?.trim(),
+      ].filter((item): item is string => Boolean(item)),
+    ),
+  ];
+  const unconfigured =
+    yieldGaps.some((gap) => gap.code === "unconfigured") ||
+    source?.configured === false ||
+    /nicht konfiguriert|not_configured|nicht eingerichtet|keine datenquelle/i.test(
+      curve.reason ?? "",
+    );
+  const failed =
+    yieldGaps.some((gap) =>
+      ["unavailable", "timeout", "invalid_response", "partial"].includes(
+        gap.code,
+      ),
+    ) || Boolean(curve.reason);
+  const text = unconfigured
+    ? "Zinsdatenquelle nicht eingerichtet – Einrichtung in den Datenquellen."
+    : failed
+      ? "Zinsdaten konnten nicht geladen werden. Datenquelle prüfen oder erneut versuchen."
+      : "Keine Zinsdaten verfügbar – die Quelle lieferte keine gültigen Laufzeiten.";
+  return { text, details };
+}
+
 function CalendarPanel({
   p,
+  go,
 }: {
   p: Profile;
+  go: FeatureProps["go"];
 }) {
   const resource = usePanelResource<CalendarResponse>(
     `chart-calendar:${p.zone}`,
@@ -787,6 +864,48 @@ function CalendarPanel({
     },
   );
   const events = resource.data?.events ?? [];
+  const calendarGaps = useMemo(
+    () =>
+      (resource.data?.gaps ?? []).filter((gap) => gap.area === "calendar"),
+    [resource.data?.gaps],
+  );
+  const gaps = useMemo(() => {
+    const seenFriendly = new Set<string>();
+    const seenTechnical = new Set<string>();
+    const friendly: string[] = [];
+    const technical: string[] = [];
+    for (const gap of calendarGaps) {
+      const title = calendarGapTitle(gap);
+      if (title && !seenFriendly.has(title)) {
+        seenFriendly.add(title);
+        friendly.push(title);
+      }
+      const detail = gap.message?.trim();
+      if (detail && detail !== title && !seenTechnical.has(detail)) {
+        seenTechnical.add(detail);
+        technical.push(detail);
+      }
+    }
+    return { friendly, technical };
+  }, [calendarGaps]);
+  const yieldStatus = useMemo(
+    () =>
+      resource.data
+        ? yieldCurveStatus(resource.data.yieldCurve, resource.data)
+        : null,
+    [resource.data],
+  );
+  const technicalDetails = useMemo(
+    () => [
+      ...new Set([...gaps.technical, ...(yieldStatus?.details ?? [])]),
+    ],
+    [gaps.technical, yieldStatus],
+  );
+  const hasUnconfiguredSource =
+    calendarGaps.some((gap) => gap.code === "unconfigured") ||
+    (resource.data?.gaps ?? []).some(
+      (gap) => gap.area === "yieldCurve" && gap.code === "unconfigured",
+    );
   return (
     <div className="market-rail-section">
       <div className="market-row market-between">
@@ -802,12 +921,9 @@ function CalendarPanel({
         loading={resource.loading && !resource.data}
         onRetry={resource.reload}
       >
-        {resource.data && events.length === 0 && (
+        {resource.data && events.length === 0 && gaps.friendly.length === 0 && (
           <p className="market-muted market-small">
             Keine Kalendereinträge im Zeitraum.
-            {resource.data.gaps.length
-              ? ` ${resource.data.gaps[0]!.message}`
-              : ""}
           </p>
         )}
         {events.length > 0 && (
@@ -853,19 +969,42 @@ function CalendarPanel({
             ))}
           </ul>
         )}
-        {resource.data?.yieldCurve && (
-          <p className="market-muted market-small">
-            Zinskurve:{" "}
-            {resource.data.yieldCurve.available
-              ? `${resource.data.yieldCurve.points.filter((point) => point.yieldPercent !== null).length} Laufzeiten · Quelle ${resource.data.yieldCurve.source ?? "unbekannt"}`
-              : resource.data.yieldCurve.reason ?? "nicht verfügbar"}
+        {resource.data?.yieldCurve && yieldStatus && (
+          <p
+            className="market-muted market-small"
+            title={
+              yieldStatus.details.length
+                ? yieldStatus.details.join(" · ")
+                : undefined
+            }
+          >
+            Zinskurve: {yieldStatus.text}
           </p>
         )}
-        {resource.data?.gaps.slice(0, 2).map((gap) => (
-          <p key={gap.code + gap.message} className="market-muted market-small">
-            {gap.message}
+        {gaps.friendly.map((message) => (
+          <p key={message} className="market-muted market-small" role="status">
+            {message}
           </p>
         ))}
+        {hasUnconfiguredSource && (
+          <button
+            type="button"
+            className="market-inline-link"
+            onClick={() => go("D20")}
+          >
+            Datenquellen öffnen
+          </button>
+        )}
+        {technicalDetails.length > 0 && (
+          <details className="market-calendar-details">
+            <summary>Technische Details</summary>
+            {technicalDetails.map((message) => (
+              <p key={message} className="market-muted market-small">
+                {message}
+              </p>
+            ))}
+          </details>
+        )}
       </PanelMessage>
     </div>
   );
@@ -1003,11 +1142,15 @@ function ChatPanel({
   symbol,
   interval,
   showNotice,
+  go,
+  onPanel,
 }: {
   p: Profile;
   symbol: string;
   interval: string;
   showNotice: (message: string) => void;
+  go: FeatureProps["go"];
+  onPanel: (panel: ChartPanelId | null) => void;
 }) {
   const [status, setStatus] = useState<{
     settings: { aiEnabled: boolean };
@@ -1168,49 +1311,58 @@ function ChatPanel({
           Assistentenstatus wird geladen …
         </p>
       )}
-      {status && !status.settings.aiEnabled && (
+      {status && !status.ai.available && (
+        <div className="market-rail-form">
+          <p className="market-muted market-small">
+            Kein KI-Anbieter eingerichtet. Richte einen Anbieter im
+            Copilot-Bereich ein, um den Chart-Chat zu nutzen; der Chart bleibt
+            unabhängig bedienbar.
+          </p>
+          <Button
+            className="primary"
+            onClick={() => {
+              onPanel(null);
+              go("D15");
+            }}
+          >
+            Copilot-Einrichtung öffnen
+          </Button>
+        </div>
+      )}
+      {status && status.ai.available && !status.settings.aiEnabled && (
         <div className="market-rail-form">
           <p className="market-muted market-small">
             KI ist deaktiviert (Opt-in erforderlich). Ohne Aktivierung werden
             keine Eingaben oder Chartdaten an einen KI-Dienst gesendet.
           </p>
-          {!status.ai.available && (
-            <p className="market-muted market-small">
-              Kein KI-Anbieter eingerichtet. Einrichtung im Copilot-Bereich
-              nötig; der Chart bleibt unabhängig bedienbar.
-            </p>
-          )}
           <label className="market-check-line">
             <input
               type="checkbox"
               checked={optInChecked}
               onChange={(event) => setOptInChecked(event.target.checked)}
-              disabled={!status.ai.available}
             />
-            <span>KI ausdrücklich aktivieren</span>
+            <span>
+              KI ausdrücklich aktivieren und Daten an den konfigurierten
+              KI-Dienst senden
+            </span>
           </label>
           <Button
             className="primary"
-            disabled={!optInChecked || !status.ai.available}
+            disabled={!optInChecked}
             onClick={() => void enable()}
           >
             KI aktivieren
           </Button>
         </div>
       )}
-      {status && status.settings.aiEnabled && (
+      {status && status.settings.aiEnabled && status.ai.available && (
         <>
-          {!status.ai.available && (
-            <p className="market-muted market-small">
-              KI aktiviert, aber kein gültiger Anbieter konfiguriert.
-            </p>
-          )}
           {status.ai.dailyLimit === 0 && (
             <p className="market-muted market-small">
               Tageskontingent ist 0; KI-Anfragen sind gesperrt.
             </p>
           )}
-          {status.ai.available && status.ai.dailyLimit > 0 && (
+          {status.ai.dailyLimit > 0 && (
             <p className="market-muted market-small">
               Modell {status.ai.model ?? "unbekannt"} · Kontingent{" "}
               {status.ai.used}/{status.ai.dailyLimit}
@@ -1276,8 +1428,10 @@ function ChatPanel({
         </>
       )}
       <p className="market-muted market-small">
-        Zeitzone {p.zone} · Antworten stammen ausschließlich vom konfigurierten
-        KI-Dienst.
+        Zeitzone {p.zone}
+        {status && !status.ai.available
+          ? " · Kein KI-Dienst konfiguriert."
+          : " · Antworten stammen ausschließlich vom konfigurierten KI-Dienst."}
       </p>
     </div>
   );
@@ -1318,6 +1472,23 @@ function ConnectionsPanel({
     return { status, history, historyError, events: events.events };
   });
   const data = resource.data;
+  const warningInterval = toApiInterval(interval || "D") ?? (interval || "D");
+  const seriesWarning = useSyncExternalStore(
+    subscribeSeriesWarnings,
+    () => getSeriesWarning(symbol, warningInterval),
+  );
+  const seriesLimits = useSyncExternalStore(
+    subscribeSeriesWarnings,
+    () => getSeriesLimits(symbol, warningInterval),
+  );
+  const historyLimits = seriesLimits ?? data?.history?.limits;
+  const limitHint = historyLimits
+    ? historyLimits.truncatedByLimit
+      ? `Historie begrenzt: ${historyLimits.returnedBars} von ${data?.history?.barCount ?? historyLimits.returnedBars} gespeicherten Bars geladen.`
+      : !historyLimits.historyComplete
+        ? `Historie noch unvollständig: ${historyLimits.returnedBars} Bars geladen; ältere Bars werden nachgeladen.`
+        : null
+    : null;
   return (
     <div className="market-rail-section">
       <div className="market-row market-between">
@@ -1411,6 +1582,16 @@ function ConnectionsPanel({
             </dl>
             {data.historyError && (
               <p className="market-muted market-small">{data.historyError}</p>
+            )}
+            {limitHint && (
+              <p className="market-banner market-banner-warn market-small" role="status">
+                {limitHint}
+              </p>
+            )}
+            {seriesWarning && (
+              <p className="market-banner market-banner-warn market-small" role="status">
+                {seriesWarning}
+              </p>
             )}
             {data.status.status === "error" && data.status.reason && (
               <p className="market-error market-small">
@@ -1626,7 +1807,7 @@ export function ChartPanel({
     notes: "Notizen",
     chat: "Chat",
     connections: "Verbindungen",
-    settings: "Einstellungen",
+    settings: "Schnelleinstellungen",
     help: "Hilfe & Shortcuts",
   };
   useEffect(() => {
@@ -1657,7 +1838,7 @@ export function ChartPanel({
           />
         );
       case "calendar":
-        return <CalendarPanel p={props.p} />;
+        return <CalendarPanel p={props.p} go={props.go} />;
       case "notes":
         return (
           <NotesPanel
@@ -1673,6 +1854,8 @@ export function ChartPanel({
             symbol={props.symbol}
             interval={props.interval}
             showNotice={props.showNotice}
+            go={props.go}
+            onPanel={props.onPanel}
           />
         );
       case "connections":

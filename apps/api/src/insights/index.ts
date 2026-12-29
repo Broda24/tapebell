@@ -37,6 +37,7 @@ import {
 import {
   dashboardUniverseLimit,
   heatmapUniverseLimit,
+  loadUniverse,
   universeLimit,
 } from "./universe";
 import {
@@ -214,21 +215,42 @@ export async function handle(ctx: Context): Promise<Response> {
 
     if (head === "news") {
       if (method !== "GET") return methodNotAllowed(["GET"]);
-      const portfolio = new Set(
-        queryList(ctx.url.searchParams.get("portfolio")),
-      );
-      const watchlist = new Set(
-        queryList(ctx.url.searchParams.get("watchlist")),
-      );
+      const scope =
+        ctx.url.searchParams.get("scope") === "market" ? "market" : "personal";
       const limit = positiveInteger(
         ctx.url.searchParams.get("limit"),
         30,
         1,
         60,
       );
+      if (scope === "market") {
+        let marketUniverseSymbols: string[] = [];
+        if (companionConfigured(ctx)) {
+          const universe = await loadUniverse(ctx, 50);
+          marketUniverseSymbols = universe.entries.map((entry) => entry.symbol);
+        }
+        const result = await fetchNews(ctx, [], new Set(), new Set(), limit, {
+          scope: "market",
+          marketUniverseSymbols,
+        });
+        return json({ generatedAt: Date.now(), ...result });
+      }
+      const portfolio = new Set(
+        queryList(ctx.url.searchParams.get("portfolio")),
+      );
+      const watchlist = new Set(
+        queryList(ctx.url.searchParams.get("watchlist")),
+      );
       const allSymbols = [...new Set([...portfolio, ...watchlist])];
       const symbols = allSymbols.slice(0, 50);
-      const result = await fetchNews(ctx, symbols, portfolio, watchlist, limit);
+      const result = await fetchNews(
+        ctx,
+        symbols,
+        portfolio,
+        watchlist,
+        limit,
+        { scope: "personal" },
+      );
       if (allSymbols.length > symbols.length) {
         result.gaps.push({
           area: "news",

@@ -20,6 +20,7 @@ import {
 import { EChart } from "./charts";
 import {
   fmtClock,
+  fmtDecimal,
   fmtMoney,
   fmtPrice,
   fmtQty,
@@ -387,7 +388,7 @@ function AccountSimulation({
   async function cancel(order: OrderView) {
     if (
       !confirm(
-        `Order ${order.id} (${order.symbol}) im Handelskonto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
+        `Order ${order.id} (${order.symbol}) im Paper-Konto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
       )
     )
       return;
@@ -469,7 +470,7 @@ function AccountSimulation({
               .join(" · ")}`
           : "";
       setNotice(
-        `Kurse verarbeitet (${result.processed} Ereignis(se)): ${result.fills.length} neue(r) Fill(s).${used}${skipped}`,
+        `Kurse verarbeitet (${result.processed} Ereignis(se)): ${result.fills.length} neue Ausführung(en).${used}${skipped}`,
       );
     } catch (cause) {
       setActionError(
@@ -562,7 +563,7 @@ function AccountSimulation({
       });
       state.update(result.snapshot);
       setNotice(
-        `Replay-Uhr: ${fmtClock(result.clock, p.locale, p.zone)} · ${result.processed} Bar(s) verarbeitet · ${result.fills.length} neue(r) Fill(s).`,
+        `Replay-Uhr: ${fmtClock(result.clock, p.locale, p.zone)} · ${result.processed} Bar(s) verarbeitet · ${result.fills.length} neue Ausführung(en).`,
       );
     } catch (cause) {
       setPlaying(false);
@@ -578,7 +579,7 @@ function AccountSimulation({
   }
 
   if (state.loading && !snapshot)
-    return <FinLoading label="Konto und Handelsdaten werden geladen …" />;
+    return <FinLoading label="Konto und Marktdaten werden geladen …" />;
   if (state.error && !snapshot)
     return <FinErrorBox message={state.error} retry={state.reload} />;
   if (!snapshot || !account) return null;
@@ -595,7 +596,7 @@ function AccountSimulation({
           <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
             {account.mode === "replay"
               ? "Replay-Konto (eigene Uhr)"
-              : "Handelskonto (Live-Kurse)"}
+              : "Paper-Konto (interne Simulation)"}
           </FinBadge>
           <span>
             {account.name} · {account.currency}
@@ -603,8 +604,9 @@ function AccountSimulation({
           <small>
             Startkapital{" "}
             {fmtMoney(account.capital, account.currency, p.locale, p.privacy)} ·
-            Gebühren {account.feeBps} bp · Slippage {account.slippageBps} bp ·
-            Liquidität {account.participationBps} bp
+            Gebühren {fmtDecimal(account.feeBps, p.locale, 0, 2)} bp · Slippage{" "}
+            {fmtDecimal(account.slippageBps, p.locale, 0, 2)} bp · Liquidität{" "}
+            {fmtDecimal(account.participationBps, p.locale, 0, 2)} bp
           </small>
           {account.mode === "replay" && account.clock !== null && (
             <small>
@@ -633,7 +635,7 @@ function AccountSimulation({
           <strong>
             {fmtMoney(snapshot.cash, account.currency, p.locale, p.privacy)}
           </strong>
-          <small>Aus Fills abgeleitet</small>
+          <small>Aus Ausführungen abgeleitet</small>
         </div>
         <div className="fin-metric">
           <span>Realisiert</span>
@@ -653,9 +655,9 @@ function AccountSimulation({
           <small>{snapshot.orders.length} Orders insgesamt</small>
         </div>
         <div className="fin-metric">
-          <span>Fills</span>
+          <span>Ausführungen</span>
           <strong>{snapshot.fills.length}</strong>
-          <small>idempotent je Order und Marktzeit</small>
+          <small>inkl. Teilausführungen · idempotent je Order und Marktzeit</small>
         </div>
       </div>
 
@@ -995,8 +997,8 @@ function AccountSimulation({
                       setTicketTif(event.target.value as "gtc" | "day")
                     }
                   >
-                    <option value="gtc">GTC</option>
-                    <option value="day">Tag</option>
+                    <option value="gtc">GTC (bis Storno)</option>
+                    <option value="day">Tag (bis 00:00 UTC)</option>
                   </select>
                 </Field>
                 {ticketType === "limit" && (
@@ -1033,14 +1035,15 @@ function AccountSimulation({
 
           {account.mode === "paper" ? (
             <Panel
-              title="Live-Handel (intern)"
+              title="Paper-Simulation (Live-Kurse)"
               action={<small>nur aktuelle, unverzögerte Kurse</small>}
             >
               <div className="fin-sim-actions fin-sim-actions-compact">
                 <p className="fin-hint">
-                  Offene Market-, Limit-, Stop- und Bracket-Orders werden gegen
-                  aktuelle Kurse geprüft; verzögerte oder fehlende Kurse werden
-                  nicht ausgeführt.
+                  Interne Paper-Simulation ohne Broker-Anbindung: Es werden keine
+                  echten Orders gesendet oder ausgeführt. Offene Market-, Limit-,
+                  Stop- und Bracket-Orders werden gegen aktuelle Kurse geprüft;
+                  verzögerte oder fehlende Kurse werden nicht ausgeführt.
                 </p>
                 <div className="fin-row fin-wrap">
                   <Button
@@ -1145,7 +1148,7 @@ function AccountSimulation({
                           })
                         }
                       >
-                        Order prüfen
+                        Zur Orderprüfung
                       </Button>
                       {replayEnded && (
                         <FinBadge tone="muted">
@@ -1155,7 +1158,7 @@ function AccountSimulation({
                     </div>
                     <small className="fin-hint">
                       Orders handeln nur in Bars, die nach dem Orderzeitpunkt
-                      öffneten; Teilfüllungen über den Liquiditätsanteil. Offene
+                      öffneten; Teilausführungen über den Liquiditätsanteil. Offene
                       oder zukünftige Bars weist die API ab.
                     </small>
                   </>
@@ -1196,31 +1199,42 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
   }, [accounts, selected, pending]);
 
   const current = accounts.find((item) => item.id === selected) ?? null;
+  const hasAccounts = accounts.length > 0;
 
   return (
     <div className="fin">
       <FinPageHead
         title="Handel & Replay"
-        subtitle="Interne Orderausführung mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Keine Broker-Anbindung."
+        subtitle="Interne Paper-Simulation ohne Broker mit Market, Limit, Stop, Bracket, Teilausführungen, Gebühren, Slippage und getrenntem Replay."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
           Konten neu laden
         </Button>
-        <Button onClick={() => setCreating((value) => !value)}>
-          {creating ? "Formular schließen" : "Konto anlegen"}
-        </Button>
+        {(hasAccounts || creating) && (
+          <Button onClick={() => setCreating((value) => !value)}>
+            {creating ? "Formular schließen" : "Konto anlegen"}
+          </Button>
+        )}
         <Button onClick={() => go("D10")}>Orders</Button>
         <Button
-          className="primary"
+          className={hasAccounts ? "primary" : undefined}
           onClick={() =>
             go("D11", symbol, {
               accountId: selected,
               interval: simulation?.interval,
             })
           }
+          disabled={accountsState.loading || !hasAccounts}
+          title={
+            accountsState.loading
+              ? "Konten werden geladen …"
+              : !hasAccounts
+                ? "Zuerst ein Paper- oder Replay-Konto anlegen"
+                : undefined
+          }
         >
-          Neue Order
+          Orderprüfung
         </Button>
       </FinPageHead>
 
@@ -1252,12 +1266,11 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
       )}
 
       {accountsState.data && accounts.length === 0 && !creating && (
-        <FinEmpty>
+        <FinEmpty title="Noch kein Paper- oder Replay-Konto">
           <p>
-            Noch kein Handels- oder Replay-Konto vorhanden. Lege ein Handelskonto
-            für den Live-Handel mit aktuellen Kursen oder ein Replay-Konto
-            mit eigener Uhr und historischen Bars an. Beide Konten sind
-            getrennt.
+            Lege ein Paper-Konto für die interne Simulation mit aktuellen Kursen
+            (ohne Broker) oder ein Replay-Konto mit eigener Uhr und historischen
+            Bars an. Beide Konten sind getrennt.
           </p>
           <Button className="primary" onClick={() => setCreating(true)}>
             Konto anlegen
@@ -1278,8 +1291,8 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
           <small>
             {current
               ? current.mode === "replay"
-                ? "Replay-Konto: eigene Uhr, keine Live-Kurse, keine Änderung am Handelskonto."
-                : "Handelskonto: Ausführung mit aktuellen, unverzögerten Kursen."
+                ? "Replay-Konto: eigene Uhr, keine Live-Kurse, keine Änderung am Paper-Konto."
+                : "Paper-Konto: interne Simulation mit aktuellen, unverzögerten Kursen – kein Broker."
               : ""}
           </small>
         </div>

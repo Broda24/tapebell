@@ -1006,7 +1006,7 @@ function PortfolioDetailView({
   async function removeBooking(booking: Booking) {
     if (
       !confirm(
-        `Manuelle Buchung (${kindLabels[booking.kind]}, ${booking.bookedAt}) löschen?`,
+        `Manuelle Buchung (${kindLabels[booking.kind]}, ${fmtBookedDay(booking.bookedAt, p.locale)}) löschen?`,
       )
     )
       return;
@@ -1116,7 +1116,7 @@ function PortfolioDetailView({
           </span>
           <small>
             {detail.bookings.length} Buchungen · {detail.imports.length} Importe
-            · getrennt vom Handelskonto
+            · getrennt von Paper- und Replay-Konten
           </small>
         </div>
         <div className="fin-row fin-wrap">
@@ -1621,22 +1621,34 @@ export function PortfolioPage({ p, go }: FeatureProps) {
   }
 
   const current = portfolios.find((item) => item.id === selected) ?? null;
+  const hasPortfolios = portfolios.length > 0;
 
   return (
     <div className="fin">
       <FinPageHead
         title="Portfolio"
-        subtitle="Persönliche Depots manuell und per CSV, getrennt vom Handelskonto. Originaldateien bleiben lokal."
+        subtitle="Persönliche Depots manuell und per CSV, getrennt von Paper- und Replay-Konten. Originaldateien bleiben lokal."
       >
         <Button onClick={listState.reload} disabled={listState.loading}>
           <RefreshCw />
           Depots neu laden
         </Button>
-        <Button onClick={() => setCreating((value) => !value)}>
-          <Plus />
-          {creating ? "Formular schließen" : "Depot anlegen"}
-        </Button>
-        <Button className="primary" onClick={() => go("D24")}>
+        {(hasPortfolios || creating) && (
+          <Button onClick={() => setCreating((value) => !value)}>
+            {!creating && <Plus />}
+            {creating ? "Formular schließen" : "Depot anlegen"}
+          </Button>
+        )}
+        <Button
+          className={hasPortfolios ? "primary" : undefined}
+          onClick={() => go("D24")}
+          disabled={!hasPortfolios}
+          title={
+            !hasPortfolios
+              ? "Verfügbar, sobald ein Depot angelegt ist"
+              : undefined
+          }
+        >
           Risiko & Bewertung
         </Button>
       </FinPageHead>
@@ -1675,9 +1687,10 @@ export function PortfolioPage({ p, go }: FeatureProps) {
             </Field>
           </div>
           <p className="fin-hint">
-            Depots und Handelskonten werden getrennt gespeichert. Buchungen
-            können in Fremdwährung erfasst werden; Umrechnung und FX-Effekt
-            zeigt die Risikoübersicht mit manuell gepflegten FX-Kursen.
+            Depots und Paper- sowie Replay-Konten werden getrennt gespeichert.
+            Buchungen können in Fremdwährung erfasst werden; Umrechnung und
+            FX-Effekt zeigt die Risikoübersicht mit manuell gepflegten
+            FX-Kursen.
           </p>
           {createError && <FinNotice tone="danger">{createError}</FinNotice>}
           <div className="fin-row">
@@ -1691,11 +1704,11 @@ export function PortfolioPage({ p, go }: FeatureProps) {
       {notice && <FinNotice tone="ok">{notice}</FinNotice>}
 
       {listState.data && portfolios.length === 0 && !creating && (
-        <FinEmpty>
+        <FinEmpty title="Noch kein manuelles Depot">
           <p>
-            Noch kein manuelles Depot vorhanden. Lege ein Depot an, um Buchungen
-            manuell zu erfassen oder eine CSV-Datei zu importieren. Das
-            Handelskonto bleibt davon getrennt.
+            Lege ein Depot an, um Buchungen manuell zu erfassen oder eine
+            CSV-Datei zu importieren. Risiko & Bewertung benötigt mindestens ein
+            Depot; Paper- und Replay-Konten bleiben getrennt.
           </p>
           <Button className="primary" onClick={() => setCreating(true)}>
             <Plus />

@@ -1,4 +1,6 @@
-import type { ProviderId } from "./types";
+import type { ProviderId, QuoteBook, QuoteBookIssue } from "./types";
+
+export type { QuoteBook, QuoteBookIssue };
 
 /** Same symbol grammar as `symbols` in @tapebell/contracts. */
 export const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
@@ -77,4 +79,69 @@ export function parseEpochMs(value: unknown): number | null {
 
 export function parseDateOnly(value: unknown): string | null {
   return typeof value === "string" && DATE_RE.test(value) ? value : null;
+}
+
+export const MAX_PLAUSIBLE_SPREAD_RATIO = 0.1;
+
+/**
+ * Validate the top of book of a quote. Crossed quotes (bid above ask),
+ * missing/invalid sides and spreads above the plausibility threshold are
+ * discarded as a pair so consumers show "not available" instead of presenting
+ * a misleading tight or inverted book. `book` keeps the raw observation and
+ * the reason so diagnostics and depth views can explain the state.
+ */
+export function sanitizeQuoteBook(
+  _price: number | null,
+  bid: number | null,
+  ask: number | null,
+  maxSpreadRatio = MAX_PLAUSIBLE_SPREAD_RATIO,
+): { bid: number | null; ask: number | null; issue: QuoteBookIssue | null; book: QuoteBook } {
+  const rawBid = bid !== null && Number.isFinite(bid) ? bid : null;
+  const rawAsk = ask !== null && Number.isFinite(ask) ? ask : null;
+  const cleanBid = rawBid !== null && rawBid > 0 ? rawBid : null;
+  const cleanAsk = rawAsk !== null && rawAsk > 0 ? rawAsk : null;
+  if (cleanBid === null || cleanAsk === null) {
+    const book: QuoteBook = {
+      rawBid,
+      rawAsk,
+      spread: null,
+      spreadPercent: null,
+      issue: "missing",
+    };
+    return { bid: null, ask: null, issue: "missing", book };
+  }
+  const mid = (cleanBid + cleanAsk) / 2;
+  const spread = cleanAsk - cleanBid;
+  const spreadPercent = mid > 0 ? (spread / mid) * 100 : null;
+  if (cleanBid > cleanAsk) {
+    const book: QuoteBook = {
+      rawBid,
+      rawAsk,
+      spread,
+      spreadPercent,
+      issue: "crossed",
+    };
+    return { bid: null, ask: null, issue: "crossed", book };
+  }
+  if (
+    spreadPercent === null ||
+    spreadPercent / 100 > maxSpreadRatio + 1e-9
+  ) {
+    const book: QuoteBook = {
+      rawBid,
+      rawAsk,
+      spread,
+      spreadPercent,
+      issue: "implausible_spread",
+    };
+    return { bid: null, ask: null, issue: "implausible_spread", book };
+  }
+  const book: QuoteBook = {
+    rawBid,
+    rawAsk,
+    spread,
+    spreadPercent,
+    issue: null,
+  };
+  return { bid: cleanBid, ask: cleanAsk, issue: null, book };
 }

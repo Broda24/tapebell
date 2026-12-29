@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { CircleAlert, RefreshCw } from "lucide-react";
 import { Button, Field, Panel } from "@tapebell/ui";
 import { bars as fetchBars, type FeatureProps, type Series } from "../feature";
-import { fin, type DepthResponse } from "./api";
+import { fin, type DepthResponse, type QuoteBookIssue } from "./api";
 import { EChart } from "./charts";
 import {
-  fmtDateTime,
+  fmtClock,
   fmtDecimal,
   fmtPrice,
   fmtQty,
@@ -25,6 +25,202 @@ import {
 const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
 
 const CHART_INTERVALS = ["1", "5", "15", "60", "D"] as const;
+
+// Spreads über 5 % gelten bei liquiden US-Aktien als auffällig und werden
+// nicht als normaler Spread präsentiert (möglicherweise veraltete Quote).
+const MAX_PLAUSIBLE_SPREAD = 0.05;
+
+function parseQuoteNumber(value: unknown): number | null {
+  if (typeof value === "number")
+    return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function quoteAgeSeconds(
+  generatedAt: unknown,
+  quoteTime: number | null,
+): number | null {
+  if (
+    typeof generatedAt !== "number" ||
+    !Number.isFinite(generatedAt) ||
+    quoteTime === null
+  )
+    return null;
+  return Math.max(0, Math.round((generatedAt - quoteTime) / 1000));
+}
+
+function dataAgeLabel(seconds: number | null): string {
+  if (seconds === null) return "unbekannt";
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 60)
+    return rest > 0 ? `${minutes} Min. ${rest} s` : `${minutes} Min.`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes > 0
+    ? `${hours} Std. ${remainingMinutes} Min.`
+    : `${hours} Std.`;
+}
+
+function parseFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+// API-Feld spreadPercent ist eine Prozentzahl (z. B. 10,11 für 10,11 %);
+// fmtWeight erwartet dagegen einen Bruchteil (0,1011).
+function normalizeSpreadFraction(value: number | null): number | null {
+  if (value === null) return null;
+  return Math.abs(value) / 100;
+}
+
+interface FriendlyError {
+  title: string;
+  text: string;
+}
+
+function quoteMissingCopy(raw: string | null | undefined): FriendlyError {
+  const error = (raw ?? "").toLowerCase();
+  if (/readinternal|marktroute/.test(error))
+    return {
+      title: "Top-of-Book derzeit nicht verfügbar",
+      text: "Die Marktdatenquelle ist derzeit nicht erreichbar. Bitte später erneut versuchen.",
+    };
+  if (/nicht konfiguriert|not.?configured|konfiguration/.test(error))
+    return {
+      title: "Marktdaten nicht eingerichtet",
+      text: "Für Marktdaten ist derzeit keine Quelle eingerichtet.",
+    };
+  if (/kein aktueller|kein .*kurs|geld|brief|quote|unavailable/.test(error))
+    return {
+      title: "Kein Top-of-Book-Kurs verfügbar",
+      text: "Für dieses Symbol liegt aktuell kein Geld-/Briefkurs vor. Es werden keine Kurse geschätzt.",
+    };
+  return {
+    title: "Kein Top-of-Book-Kurs verfügbar",
+    text: "Der Marktdienst liefert für dieses Symbol aktuell keinen Geld-/Briefkurs.",
+  };
+}
+
+function depthErrorCopy(
+  raw: string | null | undefined,
+  configured: boolean,
+): FriendlyError {
+  const hint =
+    "Preisstufen werden weder geschätzt noch erfunden. Für echte Tiefe sind Datenrechte und Freigabe der Quelle nötig.";
+  if (!configured)
+    return {
+      title: "L2-Feed nicht eingerichtet",
+      text: `Der optionale L2-Feed ist nicht eingerichtet. ${hint}`,
+    };
+  const error = (raw ?? "").toLowerCase();
+  if (!error)
+    return {
+      title: "Markttiefe nicht verfügbar",
+      text: `Der L2-Feed liefert derzeit keine nutzbaren Daten. ${hint}`,
+    };
+  if (/finance_l2_feed_url|nicht konfiguriert|nicht eingerichtet|not.?configured/.test(error))
+    return {
+      title: "L2-Feed nicht eingerichtet",
+      text: `Der optionale L2-Feed ist nicht oder nicht gültig eingerichtet. ${hint}`,
+    };
+  if (/401|403|abgelehnt|berechtigung|unauthorized|forbidden|zugriff/.test(error))
+    return {
+      title: "Markttiefe nicht verfügbar",
+      text: `Der L2-Feed hat den Zugriff abgelehnt (Berechtigung prüfen). ${hint}`,
+    };
+  if (/429|abruflimit|rate.?limit|zu viele/.test(error))
+    return {
+      title: "Markttiefe nicht verfügbar",
+      text: `Der L2-Feed begrenzt aktuell die Abfragen. Bitte später erneut versuchen. ${hint}`,
+    };
+  if (/timeout|zeitüberschreitung|netzwerk|nicht erreichbar|verbindung/.test(error))
+    return {
+      title: "Markttiefe nicht verfügbar",
+      text: `Der L2-Feed ist derzeit nicht erreichbar (Zeitüberschreitung oder Netzwerkfehler). ${hint}`,
+    };
+  if (/http\s*\d+|status/.test(error))
+    return {
+      title: "Markttiefe nicht verfügbar",
+      text: `Der L2-Feed meldet derzeit einen Anbieterfehler. ${hint}`,
+    };
+  return {
+    title: "Markttiefe nicht verfügbar",
+    text: `Der L2-Feed liefert derzeit keine nutzbaren Daten. ${hint}`,
+  };
+}
+
+function tradeErrorCopy(
+  raw: string | null | undefined,
+  configured: boolean,
+): FriendlyError {
+  const error = (raw ?? "").toLowerCase();
+  if (
+    !configured ||
+    /nicht konfiguriert|alpaca_api_key|alpaca_api_secret|not.?configured/.test(error)
+  )
+    return {
+      title: "Time & Sales nicht eingerichtet",
+      text: "Für Time & Sales ist derzeit keine Marktdatenquelle eingerichtet.",
+    };
+  if (/keine trade-liste|keine gültigen trades|keine trades/.test(error))
+    return {
+      title: "Time & Sales nicht verfügbar",
+      text: "Für dieses Symbol liefert der Anbieter derzeit keine Trades.",
+    };
+  if (/401|403|abgelehnt|berechtigung|unauthorized|forbidden|zugriff/.test(error))
+    return {
+      title: "Time & Sales nicht verfügbar",
+      text: "Der Anbieter hat den Trade-Datenabruf abgelehnt (Zugriff verweigert oder Feed nicht berechtigt).",
+    };
+  if (/429|abruflimit|rate.?limit|zu viele/.test(error))
+    return {
+      title: "Time & Sales nicht verfügbar",
+      text: "Der Anbieter begrenzt aktuell die Trade-Abfragen (Abruflimit erreicht). Bitte später erneut versuchen.",
+    };
+  if (/timeout|zeitüberschreitung|netzwerk|nicht erreichbar|verbindung/.test(error))
+    return {
+      title: "Time & Sales nicht verfügbar",
+      text: "Der Anbieter ist für Trade-Daten derzeit nicht erreichbar (Zeitüberschreitung oder Netzwerkfehler).",
+    };
+  if (/http\s*\d+/.test(error))
+    return {
+      title: "Time & Sales nicht verfügbar",
+      text: "Der Anbieter meldet für Trade-Daten derzeit einen Fehler.",
+    };
+  return {
+    title: "Time & Sales nicht verfügbar",
+    text: "Für dieses Symbol liefert der Anbieter derzeit keine Trades.",
+  };
+}
+
+function tradeSourceLabel(source: string | null | undefined): string {
+  const value = (source ?? "").trim();
+  if (!value) return "Marktdatenanbieter";
+  if (value === "alpaca") return "Alpaca-Marktdaten";
+  return value;
+}
+
+function TechnicalDetails({ value }: { value: string | null | undefined }) {
+  const text = (value ?? "").trim();
+  if (!text) return null;
+  return (
+    <details className="fin-tech-details">
+      <summary>Technische Details</summary>
+      <code>{text}</code>
+    </details>
+  );
+}
 
 export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
   const initial = (incomingSymbol || p.watchlist[0] || "").toUpperCase();
@@ -118,7 +314,11 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
       },
       yAxis: {
         scale: true,
-        axisLabel: { color: "#a1a3ad", fontSize: 10 },
+        axisLabel: {
+          color: "#a1a3ad",
+          fontSize: 10,
+          formatter: (value: number) => fmtDecimal(value, p.locale, 2, 2),
+        },
         splitLine: { lineStyle: { color: "#2a2b30" } },
       },
       series: [
@@ -142,8 +342,100 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
   const depth = data?.depth ?? null;
   const trades = data?.trades ?? null;
 
+  const bid = quote ? parseQuoteNumber(quote.bid) : null;
+  const ask = quote ? parseQuoteNumber(quote.ask) : null;
+  const lastPrice = quote ? parseQuoteNumber(quote.price) : null;
+  const quoteTime = quote ? parseQuoteNumber(quote.time) : null;
+  const quoteCurrency = quote?.currency?.trim() ?? "";
+  const quoteFeed = quote?.feed?.trim() || "unbekannt";
+  const book = quote?.book ?? null;
+  const rawBid = book ? parseQuoteNumber(book.rawBid) : null;
+  const rawAsk = book ? parseQuoteNumber(book.rawAsk) : null;
+  const bookSpread = book ? parseFiniteNumber(book.spread) : null;
+  const bookSpreadPctRaw = book ? parseFiniteNumber(book.spreadPercent) : null;
+  const bookSpreadPct = normalizeSpreadFraction(bookSpreadPctRaw);
+  const rawMid =
+    rawBid !== null && rawAsk !== null ? (rawBid + rawAsk) / 2 : null;
+  const rawCrossed = rawBid !== null && rawAsk !== null && rawAsk < rawBid;
+  const rawSpread =
+    rawBid !== null && rawAsk !== null && !rawCrossed
+      ? rawAsk - rawBid
+      : null;
+  const rawSpreadPct =
+    rawSpread !== null && rawMid !== null && rawMid > 0
+      ? rawSpread / rawMid
+      : null;
+  const computedCrossed = bid !== null && ask !== null && ask < bid;
+  const computedMid =
+    bid !== null && ask !== null ? (bid + ask) / 2 : null;
+  const computedSpread =
+    bid !== null && ask !== null && !computedCrossed ? ask - bid : null;
+  const computedSpreadPct =
+    computedSpread !== null && computedMid !== null && computedMid > 0
+      ? computedSpread / computedMid
+      : null;
+  const bookIssueValue = book?.issue ?? null;
+  const bookIssue: QuoteBookIssue | null =
+    bookIssueValue === "missing" ||
+    bookIssueValue === "crossed" ||
+    bookIssueValue === "implausible_spread"
+      ? bookIssueValue
+      : null;
+  let quoteIssue: QuoteBookIssue | null = null;
+  if (quote) {
+    if (bookIssue) quoteIssue = bookIssue;
+    else if (bid === null || ask === null) quoteIssue = "missing";
+    else if (computedCrossed) quoteIssue = "crossed";
+    else if (
+      computedSpreadPct !== null &&
+      computedSpreadPct > MAX_PLAUSIBLE_SPREAD
+    )
+      quoteIssue = "implausible_spread";
+  }
+  const warningSpreadPct =
+    quoteIssue === "implausible_spread"
+      ? (bookSpreadPct ?? rawSpreadPct ?? computedSpreadPct)
+      : computedSpreadPct;
+  const spreadSuspect = quoteIssue === "implausible_spread";
+  const ageSeconds = quote
+    ? quoteAgeSeconds(data?.generatedAt, quoteTime)
+    : null;
+  const quoteWarnings: string[] = [];
+  if (quote) {
+    if (quoteIssue === "missing")
+      quoteWarnings.push(
+        "Geld- oder Briefkurs fehlt – der Spread ist nicht verfügbar.",
+      );
+    else if (quoteIssue === "crossed")
+      quoteWarnings.push(
+        "Gekreuzter Kurs (Brief unter Geld) – Quote ist unplausibel oder veraltet.",
+      );
+    else if (quoteIssue === "implausible_spread") {
+      const pct =
+        warningSpreadPct !== null
+          ? ` (${fmtWeight(warningSpreadPct, p.locale)})`
+          : "";
+      quoteWarnings.push(
+        `Spread auffällig / Quote unplausibel${pct}: Quote möglicherweise veraltet – nicht als normalen Spread verwenden.`,
+      );
+    }
+    if (lastPrice === null)
+      quoteWarnings.push("Letzter Kurs nicht verfügbar.");
+  }
+  const hasQuoteData =
+    quote !== null && (lastPrice !== null || bid !== null || ask !== null);
+  const quoteMissing = quoteMissingCopy(data?.quoteError);
+  const depthMissing = depth
+    ? depthErrorCopy(depth.error, depth.configured)
+    : null;
+  const tradeMissing = trades
+    ? tradeErrorCopy(trades.error, trades.configured)
+    : null;
+  const tradeSource = tradeSourceLabel(trades?.source);
+  const tradeFeedLabel = trades?.feed ? ` (${trades.feed})` : "";
+
   return (
-    <div className="fin">
+    <div className="fin fin-depth-page">
       <FinPageHead
         title="Orderbuch"
         subtitle="Chart, Top-of-Book, Markttiefe und Time & Sales aus echten Marktdaten. Fehlende Quellen werden ausgewiesen; es werden keine Stufen oder Trades erfunden."
@@ -160,7 +452,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
           onClick={() => go("D11", active)}
           disabled={!valid}
         >
-          Order prüfen · {valid ? active : "—"}
+          Zur Orderprüfung · {valid ? active : "—"}
         </Button>
       </FinPageHead>
 
@@ -223,65 +515,119 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                 </div>
               }
             >
-              {quote ? (
-                <div className="fin-quote-strip">
+              {hasQuoteData ? (
+                <div className="fin-quote-strip fin-topbook-grid">
                   <div>
                     <span>Geld</span>
-                    <strong>
-                      {fmtPrice(quote.bid, p.locale)} {quote.currency}
+                    <strong className={bid === null ? "fin-quote-missing" : undefined}>
+                      {bid === null
+                        ? "nicht verfügbar"
+                        : `${fmtPrice(bid, p.locale)} ${quoteCurrency}`.trim()}
                     </strong>
                   </div>
                   <div>
                     <span>Brief</span>
-                    <strong>
-                      {fmtPrice(quote.ask, p.locale)} {quote.currency}
+                    <strong className={ask === null ? "fin-quote-missing" : undefined}>
+                      {ask === null
+                        ? "nicht verfügbar"
+                        : `${fmtPrice(ask, p.locale)} ${quoteCurrency}`.trim()}
                     </strong>
                   </div>
                   <div>
                     <span>Spread</span>
-                    <strong>
-                      {fmtPrice(
-                        Number(quote.ask) - Number(quote.bid),
-                        p.locale,
-                      )}{" "}
-                      {quote.currency}
-                      {Number(quote.bid) > 0 && Number(quote.ask) > 0
-                        ? ` (${fmtWeight(
-                            (Number(quote.ask) - Number(quote.bid)) /
-                              ((Number(quote.ask) + Number(quote.bid)) / 2),
-                            p.locale,
-                          )})`
-                        : ""}
+                    <strong
+                      className={
+                        computedSpread === null || spreadSuspect
+                          ? "fin-quote-warn"
+                          : undefined
+                      }
+                    >
+                      {quoteIssue === "implausible_spread" &&
+                        "Spread auffällig"}
+                      {quoteIssue !== "implausible_spread" &&
+                        computedSpread === null &&
+                        "nicht verfügbar"}
+                      {quoteIssue === null &&
+                        computedSpread !== null &&
+                        computedSpreadPct !== null && (
+                          <>
+                            {fmtPrice(computedSpread, p.locale)}{" "}
+                            {quoteCurrency} (
+                            {fmtWeight(computedSpreadPct, p.locale)})
+                          </>
+                        )}
                     </strong>
+                    {quoteIssue === "implausible_spread" && (
+                      <small className="fin-quote-cell-note">
+                        {computedSpread !== null &&
+                        computedSpreadPct !== null
+                          ? `rechnerisch ${fmtPrice(computedSpread, p.locale)} ${quoteCurrency} (${fmtWeight(computedSpreadPct, p.locale)}) · Quote ggf. veraltet`
+                          : warningSpreadPct !== null
+                            ? `Spread ${fmtWeight(warningSpreadPct, p.locale)} · Quote unplausibel oder veraltet`
+                            : "Quote unplausibel oder veraltet"}
+                      </small>
+                    )}
+                    {quoteIssue === "crossed" && (
+                      <small className="fin-quote-cell-note">
+                        Brief &lt; Geld (gekreuzt)
+                      </small>
+                    )}
                   </div>
                   <div>
                     <span>Letzter</span>
-                    <strong>
-                      {fmtPrice(quote.price, p.locale)} {quote.currency}
+                    <strong
+                      className={
+                        lastPrice === null ? "fin-quote-missing" : undefined
+                      }
+                    >
+                      {lastPrice === null
+                        ? "nicht verfügbar"
+                        : `${fmtPrice(lastPrice, p.locale)} ${quoteCurrency}`.trim()}
                     </strong>
                   </div>
-                  <div>
+                  <div className="fin-quote-wide">
                     <span>Zeit · Feed</span>
                     <strong>
-                      {fmtQuoteTime(quote.time, p.locale, p.zone)} ·{" "}
-                      {quote.feed}
+                      {quoteTime !== null
+                        ? fmtQuoteTime(quoteTime, p.locale, p.zone)
+                        : "nicht verfügbar"}{" "}
+                      · {quoteFeed}
                     </strong>
                   </div>
-                  <small>
+                  {quoteWarnings.length > 0 && (
+                    <FinNotice tone="warn">
+                      {quoteWarnings.map((warning) => (
+                        <span key={warning}>{warning}</span>
+                      ))}
+                    </FinNotice>
+                  )}
+                  <small className="fin-quote-meta">
                     Vollständiger Zeitstempel:{" "}
-                    {fmtDateTime(quote.time, p.locale, p.zone)} · Top-of-Book
-                    (eine Preisstufe je Seite).
+                    {quoteTime !== null
+                      ? fmtClock(quoteTime, p.locale, p.zone)
+                      : "nicht verfügbar"}{" "}
+                    · Datenalter: {dataAgeLabel(ageSeconds)} · Top-of-Book (eine
+                    Preisstufe je Seite).
                   </small>
+                  {book && quoteIssue && (
+                    <details className="fin-tech-details">
+                      <summary>Technische Details zur Quote</summary>
+                      <code>
+                        issue={book.issue ?? "—"} · rawBid=
+                        {book.rawBid ?? "—"} · rawAsk={book.rawAsk ?? "—"} ·
+                        spread={bookSpread ?? "—"} · spreadPercent=
+                        {bookSpreadPctRaw ?? "—"}
+                      </code>
+                    </details>
+                  )}
                 </div>
               ) : (
                 <div className="fin-missing fin-missing-compact">
                   <CircleAlert />
                   <div>
-                    <strong>Kein Top-of-Book-Kurs verfügbar</strong>
-                    <p>
-                      {data?.quoteError ??
-                        "Der Marktdienst liefert für dieses Symbol aktuell keinen Geld-/Briefkurs."}
-                    </p>
+                    <strong>{quoteMissing.title}</strong>
+                    <p>{quoteMissing.text}</p>
+                    <TechnicalDetails value={data?.quoteError} />
                   </div>
                 </div>
               )}
@@ -338,7 +684,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     <FinBadge tone={depth.configured ? "danger" : "muted"}>
                       {depth.configured
                         ? "Nicht verfügbar"
-                        : "Nicht konfiguriert"}
+                        : "Nicht eingerichtet"}
                     </FinBadge>
                   )
                 ) : undefined
@@ -359,7 +705,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                   <div className="fin-summary-strip">
                     <FinBadge tone="info">Feed {depth.feed}</FinBadge>
                     <small>
-                      Stand {fmtDateTime(depth.time, p.locale, p.zone)}
+                      Stand {fmtClock(depth.time, p.locale, p.zone)}
                       {depth.delayed ? " · verzögert" : " · unverzögert"}
                       {depth.stale ? " · älter als 30 s" : ""}
                     </small>
@@ -417,17 +763,13 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                   <CircleAlert />
                   <div>
                     <strong>
-                      {depth.configured
-                        ? "Markttiefe nicht verfügbar"
-                        : "Kein L2-Feed konfiguriert"}
+                      {depthMissing?.title ?? "Markttiefe nicht verfügbar"}
                     </strong>
                     <p>
-                      {(depth.configured && depth.error) ||
-                        "Der optionale L2-Feed ist nicht eingerichtet."}{" "}
-                      Preisstufen werden weder geschätzt noch erfunden. Für
-                      echte Tiefe sind Datenrechte und Freigabe der Quelle
-                      nötig.
+                      {depthMissing?.text ??
+                        "Der optionale L2-Feed ist nicht eingerichtet. Preisstufen werden weder geschätzt noch erfunden."}
                     </p>
+                    <TechnicalDetails value={depth.error} />
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
@@ -462,7 +804,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     >
                       {data.trades.configured
                         ? "Nicht verfügbar"
-                        : "Nicht konfiguriert"}
+                        : "Nicht eingerichtet"}
                     </FinBadge>
                   )
                 ) : undefined
@@ -518,8 +860,14 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                   </>
                 ) : (
                   <FinEmpty>
-                    Für {data.symbol} wurden keine Trades geliefert. Es werden
-                    keine Trades erfunden.
+                    <p>
+                      Für {data.symbol} wurden keine Trades geliefert. Es werden
+                      keine Trades erfunden.
+                    </p>
+                    <small className="fin-hint">
+                      Quelle: {tradeSource}
+                      {tradeFeedLabel}.
+                    </small>
                   </FinEmpty>
                 )
               ) : (
@@ -527,14 +875,18 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                   <CircleAlert />
                   <div>
                     <strong>
-                      {trades.configured
-                        ? "Time & Sales nicht verfügbar"
-                        : "Marktdaten nicht konfiguriert"}
+                      {tradeMissing?.title ?? "Time & Sales nicht verfügbar"}
                     </strong>
                     <p>
-                      {(trades.configured && trades.error) ||
-                        "Keine Trade-Daten verfügbar; es werden keine Trades simuliert."}
+                      {tradeMissing?.text ??
+                        "Für dieses Symbol liefert der Anbieter derzeit keine Trades."}
                     </p>
+                    <p className="fin-hint">
+                      Quelle: {tradeSource}
+                      {tradeFeedLabel}. Es werden keine Trades erfunden oder
+                      simuliert.
+                    </p>
+                    <TechnicalDetails value={trades.error} />
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
@@ -559,7 +911,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
 
       {valid && data && depth && trades && (
         <small className="fin-hint">
-          Datenstand: {fmtDateTime(data.generatedAt, p.locale, p.zone)} ·{" "}
+          Datenstand: {fmtClock(data.generatedAt, p.locale, p.zone)} ·{" "}
           {fmtDecimal(depth.bids.length, p.locale, 0, 0)} Geldstufen ·{" "}
           {fmtDecimal(trades.trades.length, p.locale, 0, 0)} Trades geladen.
         </small>

@@ -37,7 +37,7 @@ import type {
   Quote,
   Series,
 } from "./types";
-import type { ParsedInterval } from "./validate";
+import { sanitizeQuoteBook, type ParsedInterval } from "./validate";
 
 export interface ConfiguredProviders {
   alpaca: boolean;
@@ -485,6 +485,7 @@ export async function loadSeries(
         bars: outcome.bars,
         stale: data.stale,
         history: data.history,
+        ...(data.warning ? { warning: data.warning } : {}),
       },
       meta: {
         provider: plan.provider,
@@ -682,14 +683,15 @@ export async function loadQuote(
     const result = await alpacaQuote(config, symbol, settings.alpacaFeed);
     if (!result.ok) return alpacaFailure(result.reason, brief);
     const data = result.data;
+    const book = sanitizeQuoteBook(data.price, data.bid, data.ask);
     const change =
       data.previousClose !== null ? data.price - data.previousClose : null;
     return {
       ok: true,
       quote: {
         symbol,
-        bid: data.bid,
-        ask: data.ask,
+        bid: book.bid,
+        ask: book.ask,
         price: data.price,
         previousClose: data.previousClose,
         change,
@@ -701,6 +703,7 @@ export async function loadQuote(
         feed: plan.feed,
         delayed: plan.delayed,
         currency: data.currency,
+        book: book.book,
       },
       meta: {
         provider: plan.provider,
@@ -734,8 +737,7 @@ export async function loadQuote(
       ...brief,
     };
   }
-  const bid = data.bid !== null && data.bid > 0 ? data.bid : data.price;
-  const ask = data.ask !== null && data.ask > 0 ? data.ask : data.price;
+  const book = sanitizeQuoteBook(data.price, data.bid, data.ask);
   // Preserve the provider's previous close instead of dropping it here; the
   // insights quote finalizer can then show day changes without a bar lookup.
   const previousClose =
@@ -747,8 +749,8 @@ export async function loadQuote(
     ok: true,
     quote: {
       symbol,
-      bid,
-      ask,
+      bid: book.bid,
+      ask: book.ask,
       price: data.price,
       previousClose,
       change,
@@ -760,6 +762,7 @@ export async function loadQuote(
       feed: plan.feed,
       delayed: true,
       currency: data.currency ?? "UNKNOWN",
+      book: book.book,
     },
     meta: {
       provider: plan.provider,

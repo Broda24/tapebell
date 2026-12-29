@@ -282,7 +282,11 @@ export async function listBacktests(ctx: Context): Promise<Response> {
       report_hash: string;
       document: string;
     }>();
-  const reports = (rows.results ?? []).map((row) => {
+  const seenHashes = new Set<string>();
+  const reports = [];
+  for (const row of rows.results ?? []) {
+    if (seenHashes.has(row.report_hash)) continue;
+    seenHashes.add(row.report_hash);
     let netProfit: number | null = null;
     let equity: number | null = null;
     try {
@@ -300,7 +304,7 @@ export async function listBacktests(ctx: Context): Promise<Response> {
     } catch {
       // Beschädigte Dokumente bleiben in der Liste sichtbar, ohne Kennzahlen zu erfinden.
     }
-    return {
+    reports.push({
       id: row.id,
       createdAt: row.created_at,
       scriptId: row.script_id,
@@ -311,8 +315,8 @@ export async function listBacktests(ctx: Context): Promise<Response> {
       reportHash: row.report_hash,
       netProfit,
       equity,
-    };
-  });
+    });
+  }
   return json({ reports });
 }
 
@@ -336,6 +340,24 @@ export async function saveBacktest(ctx: Context): Promise<Response> {
       400,
       "Skript-Hash passt nicht zur gespeicherten Version.",
     );
+  const existingRow = await ctx.db
+    .prepare(
+      "SELECT document FROM pine_backtests WHERE owner=? AND report_hash=? ORDER BY created_at ASC LIMIT 1",
+    )
+    .bind(ctx.owner, doc.reportHash)
+    .first<{ document: string }>();
+  if (existingRow) {
+    try {
+      const existing = JSON.parse(existingRow.document) as unknown;
+      return json({ report: existing, duplicate: true }, 200);
+    } catch {
+      return fail(
+        "conflict",
+        409,
+        "Bericht mit identischer Prüfsumme ist bereits gespeichert, aber beschädigt.",
+      );
+    }
+  }
   const id = crypto.randomUUID();
   const createdAt = nowSec();
   const report = { ...doc, id, createdAt };

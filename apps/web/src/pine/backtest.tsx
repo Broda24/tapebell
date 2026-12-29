@@ -51,7 +51,7 @@ const DEFAULT_PARAMS: ParamForm = {
   commissionValue: "0.05",
   slippageTicks: "1",
   executionModel: "next_open",
-  inputsJson: "{}",
+  inputsJson: "",
 };
 
 function cleanBars(raw: Bar[]): Bar[] {
@@ -148,6 +148,18 @@ function commissionLabel(type: CommissionType): string {
   if (type === "percent") return "Prozent vom Ordervolumen";
   if (type === "cash_per_order") return "Bargeld je Order";
   return "Bargeld je Kontrakt";
+}
+
+function formatInputValue(
+  value: string | number | boolean,
+  locale: string,
+): string {
+  if (typeof value === "number")
+    return value.toLocaleString(locale || "de-DE", {
+      maximumFractionDigits: 6,
+    });
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return value;
 }
 
 function executionLabel(model: ExecutionModel): string {
@@ -329,8 +341,15 @@ function ReportMeta({
       <div>
         <dt>Eingaben</dt>
         <dd>
-          <code>{JSON.stringify(report.parameters.inputs)}</code> · Prüfsumme{" "}
-          <code>{report.parameters.inputsHash.slice(0, 16)}…</code>
+          {Object.keys(report.parameters.inputs).length
+            ? Object.entries(report.parameters.inputs)
+                .map(
+                  ([key, value]) =>
+                    `${key} = ${formatInputValue(value, locale)}`,
+                )
+                .join(" · ")
+            : "Keine Overrides (Standardwerte des Skripts)"}{" "}
+          · Prüfsumme <code>{report.parameters.inputsHash.slice(0, 16)}…</code>
         </dd>
       </div>
       <div>
@@ -900,10 +919,15 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
     setSaving(true);
     setSaveMessage("");
     try {
-      const response = await pineBacktestsApi.save(report);
+      const response = (await pineBacktestsApi.save(report)) as {
+        report: SavedBacktest;
+        duplicate?: boolean;
+      };
       if (!mountedRef.current) return;
       setSaveMessage(
-        `Bericht gespeichert (${response.report.id.slice(0, 8)}…).`,
+        response.duplicate
+          ? "Bericht mit identischer Prüfsumme bereits gespeichert."
+          : `Bericht gespeichert (${response.report.id.slice(0, 8)}…).`,
       );
       await refreshSaved();
     } catch (err) {
@@ -933,6 +957,9 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
 
   const shownReport: BacktestReport | SavedBacktest | null =
     openReport ?? report;
+  const uniqueSaved = [
+    ...new Map(saved.map((entry) => [entry.reportHash, entry])).values(),
+  ];
 
   return (
     <div className="pine-module pine-backtest">
@@ -979,7 +1006,9 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               </div>
             )}
           </header>
-          <div className="pine-bt-scroll">
+          <div
+            className={`pine-bt-scroll ${!shownReport && !error ? "pine-bt-scroll-empty" : ""}`}
+          >
             {notice && (
               <div className="pine-banner" role="status">
                 {notice}
@@ -1339,9 +1368,9 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               </Button>
             </div>
             <p className="pine-muted pine-small">
-              Gleiche Bars, gleiches Skript und gleiche Parameter ergeben
-              denselben Berichtsprüfsumme. Der Datenabruf wird als
-              Momentaufnahme mit Daten-Prüfsumme festgehalten.
+              Gleiche Bars, Skript und Parameter ergeben dieselbe
+              Berichtsprüfsumme; Details unter „Reproduzierbarkeit &amp;
+              Grenzen“.
             </p>
           </div>
           <section className="pine-bt-saved">
@@ -1361,13 +1390,13 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               </div>
             )}
             <div className="pine-saved-list">
-              {!saved.length && !savedError && (
+              {!uniqueSaved.length && !savedError && (
                 <p className="pine-muted">
                   Noch keine gespeicherten Berichte. „Bericht speichern“ sichert
                   ihn im Profil.
                 </p>
               )}
-              {saved.map((entry) => (
+              {uniqueSaved.map((entry) => (
                 <button
                   key={entry.id}
                   type="button"
@@ -1389,10 +1418,8 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               ))}
             </div>
             <p className="pine-muted pine-small">
-              Gespeichert wird der vollständige Bericht samt Prüfsumme. Ein
-              erneuter Lauf mit identischen Daten und Parametern muss dieselbe
-              Prüfsumme liefern; die Ablage kann das Ergebnis nicht selbst
-              nachrechnen.
+              Gespeicherte Berichte werden im Profil abgelegt und nicht
+              automatisch neu gerechnet.
             </p>
           </section>
         </aside>
@@ -1418,6 +1445,10 @@ function ParamFields({
 }) {
   const patch = (change: Partial<ParamForm>) =>
     onChange({ ...form, ...change });
+  const parsedInputs = parseInputsJson(form.inputsJson);
+  const inputCount = parsedInputs.ok
+    ? Object.keys(parsedInputs.value).length
+    : 0;
   return (
     <div className="pine-param-grid">
       <label className="pine-field">
@@ -1441,8 +1472,11 @@ function ParamFields({
           }
           disabled={disabled}
           aria-label={`${prefix} Gebührentyp`}
+          title="Prozent vom Ordervolumen, Bargeld je Order oder Bargeld je Kontrakt"
         >
-          <option value="percent">Prozent (percent)</option>
+          <option value="percent" title="Prozent vom Ordervolumen (percent)">
+            Prozent
+          </option>
           <option value="cash_per_order">Bargeld je Order</option>
           <option value="cash_per_contract">Bargeld je Kontrakt</option>
         </select>
@@ -1488,16 +1522,26 @@ function ParamFields({
         </select>
       </label>
       <label className="pine-field pine-span-2">
-        <span>Eingabewerte (Titel → Wert)</span>
+        <span>Eingabewerte (optional, JSON)</span>
         <textarea
           value={form.inputsJson}
           onChange={(event) => patch({ inputsJson: event.target.value })}
           disabled={disabled}
-          rows={2}
+          rows={3}
           spellCheck={false}
           placeholder='{"Schnelle Laenge": 10}'
           aria-label={`${prefix} Eingabewerte`}
+          aria-invalid={!parsedInputs.ok}
         />
+        <small
+          className={`pine-field-hint ${!parsedInputs.ok ? "pine-error-inline" : ""}`}
+        >
+          {!parsedInputs.ok
+            ? parsedInputs.error
+            : inputCount > 0
+              ? `${inputCount} Override(s) gültig – Beispiel: {"Schnelle Laenge": 10}`
+              : 'Leer oder {} = Standardwerte. Beispiel: {"Schnelle Laenge": 10}'}
+        </small>
       </label>
     </div>
   );

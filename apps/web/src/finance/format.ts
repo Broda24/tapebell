@@ -19,8 +19,8 @@ export const kindLabels: Record<BookingKind, string> = {
 
 export const orderStateLabels: Record<OrderState, string> = {
   open: "Offen",
-  partial: "Teilweise gefüllt",
-  filled: "Gefüllt",
+  partial: "Teilweise ausgeführt",
+  filled: "Ausgeführt",
   cancelled: "Storniert",
   expired: "Abgelaufen",
 };
@@ -41,7 +41,7 @@ export const legLabels: Record<OrderLeg, string> = {
 
 export const tifLabels: Record<TimeInForce, string> = {
   gtc: "GTC",
-  day: "Tag",
+  day: "Tag (UTC)",
 };
 
 export const actionLabels: Record<ImportRowResult["action"], string> = {

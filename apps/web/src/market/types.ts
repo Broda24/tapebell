@@ -1,11 +1,24 @@
-import type { Bar, Series } from "../feature";
+import type { Bar, Series as BaseSeries } from "../feature";
 
-export type { Bar, Series };
+export type { Bar };
+
+export interface Series extends BaseSeries {
+  /** Honest warning when the served history is truncated or incomplete. */
+  warning?: string | null;
+}
+
+export interface QuoteBook {
+  rawBid: number | null;
+  rawAsk: number | null;
+  spread: number | null;
+  spreadPercent: number | null;
+  issue: "missing" | "crossed" | "implausible_spread" | null;
+}
 
 export interface Quote {
   symbol: string;
-  bid: number;
-  ask: number;
+  bid: number | null;
+  ask: number | null;
   price: number;
   time: number;
   feed: string;
@@ -14,6 +27,7 @@ export interface Quote {
   previousClose?: number | null;
   change?: number | null;
   changePercent?: number | null;
+  book?: QuoteBook | null;
 }
 
 export interface SessionWindow {
@@ -203,6 +217,14 @@ export interface HistoryGap {
   kind: "candidate";
 }
 
+export interface HistoryLimits {
+  fullRequested: boolean;
+  requestedLimit: number | null;
+  returnedBars: number;
+  truncatedByLimit: boolean;
+  historyComplete: boolean;
+}
+
 export interface HistoryStatusResponse {
   symbol: string;
   interval: "D" | "W" | "M";
@@ -240,6 +262,8 @@ export interface HistoryStatusResponse {
     nextTo: number | null;
   };
   gaps: HistoryGap[];
+  /** Honest truncation/incompleteness info of the last bars response. */
+  limits?: HistoryLimits;
 }
 
 export interface HistoryBackfillResponse {

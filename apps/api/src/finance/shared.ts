@@ -1,5 +1,7 @@
 import { Decimal } from "decimal.js";
 import type { Context } from "../context";
+import { sanitizeQuoteBook } from "../market/validate";
+import type { QuoteBook, QuoteBookIssue } from "../market/types";
 
 Decimal.set({ precision: 48, rounding: Decimal.ROUND_HALF_UP });
 
@@ -401,6 +403,11 @@ export function utcDayStartSec(seconds: number): number {
 
 export interface MarketQuote {
   symbol: string;
+  /**
+   * Finance keeps the Decimal-string contract for valuation and serialization.
+   * At runtime bid/ask are null when the top of book is missing or invalid;
+   * executable paths must call assertExecutableQuote before converting them.
+   */
   bid: string;
   ask: string;
   price: string;
@@ -408,25 +415,62 @@ export interface MarketQuote {
   feed: string;
   delayed: boolean;
   currency: string;
+  book: QuoteBook | null;
+}
+
+const QUOTE_BOOK_ISSUES: readonly QuoteBookIssue[] = [
+  "missing",
+  "crossed",
+  "implausible_spread",
+];
+
+function looseNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** String/Number-tolerant parsing of the optional `book` contract. */
+function parseQuoteBookField(raw: unknown): QuoteBook | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const issue =
+    typeof o.issue === "string" &&
+    (QUOTE_BOOK_ISSUES as readonly string[]).includes(o.issue)
+      ? (o.issue as QuoteBookIssue)
+      : null;
+  return {
+    rawBid: looseNumber(o.rawBid),
+    rawAsk: looseNumber(o.rawAsk),
+    spread: looseNumber(o.spread),
+    spreadPercent: looseNumber(o.spreadPercent),
+    issue,
+  };
+}
+
+function parseOptionalPositiveDec(
+  value: unknown,
+  label: string,
+): Decimal | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  return parseMarketDec(value, { label, positive: true });
 }
 
 /** Prüft die Antwortform von GET /api/market/quote. */
 export function parseQuote(value: unknown, label = "Kurs"): MarketQuote {
   const o = obj(value, label);
   const symbol = parseSymbol(o.symbol, `${label}.symbol`);
-  const bidD = parseMarketDec(o.bid, {
-    label: `${label}.bid`,
-    positive: true,
-  });
-  const askD = parseMarketDec(o.ask, {
-    label: `${label}.ask`,
-    positive: true,
-  });
+  const bidD = parseOptionalPositiveDec(o.bid, `${label}.bid`);
+  const askD = parseOptionalPositiveDec(o.ask, `${label}.ask`);
   const priceD = parseMarketDec(o.price, {
     label: `${label}.price`,
     positive: true,
   });
-  if (askD.lt(bidD))
+  if (bidD !== null && askD !== null && askD.lt(bidD))
     fail(400, "invalid_input", `${label}: Briefkurs liegt unter Geldkurs.`);
   const time = int(o.time, `${label}.time`, 1, Number.MAX_SAFE_INTEGER);
   if (time > nowMs() + 5000)
@@ -434,15 +478,29 @@ export function parseQuote(value: unknown, label = "Kurs"): MarketQuote {
   const feed = text(o.feed, `${label}.feed`, { min: 1, max: 40 });
   const delayed = bool(o.delayed, `${label}.delayed`);
   const currency = parseCurrency(o.currency, `${label}.currency`);
+  let book = parseQuoteBookField(o.book);
+  if (!book) {
+    const derived = sanitizeQuoteBook(
+      priceD.toNumber(),
+      bidD === null ? null : bidD.toNumber(),
+      askD === null ? null : askD.toNumber(),
+    );
+    book = derived.book;
+  }
+  // Price-based valuation and risk paths (label "Kurse[i]") only need price;
+  // an invalid/missing top-of-book is carried as `book` metadata instead of
+  // rejecting the whole request. Only executable paths reject it loudly in
+  // assertExecutableQuote.
   return {
     symbol,
-    bid: fmtDec(bidD),
-    ask: fmtDec(askD),
+    bid: bidD === null ? (null as unknown as string) : fmtDec(bidD),
+    ask: askD === null ? (null as unknown as string) : fmtDec(askD),
     price: fmtDec(priceD),
     time,
     feed,
     delayed,
     currency,
+    book,
   };
 }
 
@@ -491,6 +549,43 @@ export function assertExecutableQuote(
 ): void {
   if (quote.symbol !== symbol)
     fail(400, "invalid_input", "Kurs passt nicht zum Symbol.");
+  const issue = quote.book?.issue ?? null;
+  const bid = quote.bid as unknown as string | null;
+  const ask = quote.ask as unknown as string | null;
+  if (bid === null || ask === null || issue !== null) {
+    const details = {
+      book: quote.book,
+      bid,
+      ask,
+    };
+    if (issue === "crossed") {
+      fail(
+        422,
+        "invalid_book",
+        "Gekreuzter Geld-/Briefkurs (Brief unter Geld) – Quote ist nicht ausführbar.",
+        details,
+      );
+    }
+    if (issue === "implausible_spread") {
+      const pct = quote.book?.spreadPercent;
+      const suffix =
+        typeof pct === "number" && Number.isFinite(pct)
+          ? ` (${pct.toFixed(2)} %)`
+          : "";
+      fail(
+        422,
+        "invalid_book",
+        `Unplausibler Geld-/Brief-Spread${suffix} – Quote ist nicht ausführbar.`,
+        details,
+      );
+    }
+    fail(
+      422,
+      "invalid_book",
+      "Geld- oder Briefkurs fehlt – Quote ist nicht ausführbar.",
+      details,
+    );
+  }
   if (quote.delayed)
     fail(
       422,

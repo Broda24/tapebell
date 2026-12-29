@@ -89,9 +89,13 @@ export type ScreenRunResult = {
 
 class ScreenTimeLimitError extends Error {
   constructor() {
-    super("Zeitlimit für den Batchlauf erreicht.");
+    super("Zeitlimit für den Chargenlauf erreicht.");
     this.name = "ScreenTimeLimitError";
   }
+}
+
+function chargeLabel(count: number): string {
+  return `${count} ${count === 1 ? "Charge" : "Chargen"}`;
 }
 
 function abortError(): Error {
@@ -332,7 +336,7 @@ export async function runBatchedScreen(
           {
             area: "screener",
             code: "omitted",
-            message: `Batchlimit von ${MAX_BATCHES} erreicht; weitere Symbole wurden nicht geprüft.`,
+            message: `Chargenlimit von ${MAX_BATCHES} erreicht; weitere Symbole wurden nicht geprüft.`,
           },
         ]);
         break;
@@ -383,7 +387,7 @@ export async function runBatchedScreen(
               {
                 area: "screener",
                 code: "partial",
-                message: `Rate-Limit 429: Batch wird nach ${Math.round(delayMs / 1000)} s wiederholt (Versuch ${attempt + 2} von ${SCREENER_MAX_429_RETRIES + 1}).`,
+                message: `Rate-Limit 429: Charge wird nach ${Math.round(delayMs / 1000)} s wiederholt (Versuch ${attempt + 2} von ${SCREENER_MAX_429_RETRIES + 1}).`,
               },
             ]);
             continue;
@@ -396,7 +400,7 @@ export async function runBatchedScreen(
               throw new ScreenTimeLimitError();
             }
             throw new Error(
-              `Zeitlimit von ${Math.round(BATCH_TIMEOUT_MS / 1000)} s für einen Batch überschritten.`,
+              `Zeitlimit von ${Math.round(BATCH_TIMEOUT_MS / 1000)} s für eine Charge überschritten.`,
             );
           }
           throw caught;
@@ -404,7 +408,7 @@ export async function runBatchedScreen(
           timed.done();
         }
       }
-      if (!response) throw new Error("Leere Batch-Antwort.");
+      if (!response) throw new Error("Leere Chargenantwort.");
       if (signal?.aborted) throw abortError();
       // Adopt the server's real capacity (e.g. 12 without Alpaca, 40 with
       // Alpaca) for all following batches. The server already advanced
@@ -585,7 +589,7 @@ export async function runBatchedScreen(
         {
           area: "screener",
           code: "partial",
-          message: `Zeitlimit von ${Math.round(timeBudgetMs / 1000)} s erreicht nach ${processed}${total !== null ? ` von ${total}` : ""} Titeln und ${batches} Batches. Der Zwischenstand kann ausdrücklich fortgesetzt werden; keine automatische Fortsetzung.`,
+          message: `Zeitlimit von ${Math.round(timeBudgetMs / 1000)} s erreicht nach ${processed}${total !== null ? ` von ${total}` : ""} Titeln und ${chargeLabel(batches)}. Der Zwischenstand kann ausdrücklich fortgesetzt werden; keine automatische Fortsetzung.`,
         },
       ]);
     } else if (isAbort(caught, signal)) {
@@ -595,7 +599,7 @@ export async function runBatchedScreen(
         {
           area: "screener",
           code: "partial",
-          message: `Lauf abgebrochen nach ${processed}${total !== null ? ` von ${total}` : ""} Titeln und ${batches} Batches; Teilergebnisse bleiben sichtbar.`,
+          message: `Lauf abgebrochen nach ${processed}${total !== null ? ` von ${total}` : ""} Titeln und ${chargeLabel(batches)}; Teilergebnisse bleiben sichtbar.`,
         },
       ]);
       try {
@@ -610,7 +614,7 @@ export async function runBatchedScreen(
         {
           area: "screener",
           code: "unavailable",
-          message: `Lauf nach ${batches} Batches fehlgeschlagen: ${error}`,
+          message: `Lauf nach ${chargeLabel(batches)} fehlgeschlagen: ${error}`,
         },
       ]);
       try {

@@ -137,6 +137,14 @@ export interface HistoryStatus {
     nextTo: number | null;
   };
   gaps: HistoryGap[];
+  /** Request-specific limits of the last bars response (honest truncation info). */
+  limits?: {
+    fullRequested: boolean;
+    requestedLimit: number | null;
+    returnedBars: number;
+    truncatedByLimit: boolean;
+    historyComplete: boolean;
+  };
 }
 
 export interface HistoryLoadSuccess {
@@ -176,7 +184,19 @@ function asHistoryInterval(value: string): HistoryInterval {
   return value === "W" || value === "M" ? value : "D";
 }
 
-export function tailTtlMs(env: Record<string, string | undefined>): number {
+export function positiveIntegerEnv(
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function tailTtlMs(env: Record<string, string | undefined>): number {
   const raw = env.MARKET_HISTORY_TAIL_TTL_SEC;
   if (raw === undefined || raw.trim() === "") return DEFAULT_TAIL_TTL_SEC * 1000;
   const parsed = Number(raw);
@@ -857,6 +877,17 @@ async function loadHistoryBarsInner(
   const from = options.from;
   const to = options.to;
   const live = options.live === true;
+  // full=1 reads the complete stored history but keeps any initial upstream
+  // fetch to one bounded chunk; older bars are loaded through the existing
+  // staged backfill endpoint/status instead of fanning out in one request.
+  const fullInitialLimit: Record<HistoryInterval, number> = {
+    D: 750,
+    W: 300,
+    M: 150,
+  };
+  const effectiveLimit = options.full
+    ? Math.max(1, Math.min(limit, fullInitialLimit[interval]))
+    : limit;
   const ttl = tailTtlMs(ctx.env);
   const floor = floorFor(from);
   let state = await readState(ctx, source, symbol, interval);
@@ -906,7 +937,10 @@ async function loadHistoryBarsInner(
     const end = now;
     // May span >5000 calendar-estimated bars for limit=5000; fetchRange
     // chunks each upstream call and fetchWindow guards provider-capped windows.
-    const estimateStart = Math.max(floor, end - initialSpanMs(interval, limit));
+    const estimateStart = Math.max(
+      floor,
+      end - initialSpanMs(interval, effectiveLimit),
+    );
     let needsFetch = false;
     let fetchFrom = estimateStart;
     if (!current || current.covered_to === null) {
@@ -1040,9 +1074,41 @@ async function loadHistoryBarsInner(
     const end = Math.max(floor, to ?? now);
     const estimateStart = Math.max(
       floor,
-      end - initialSpanMs(interval, limit),
+      end - initialSpanMs(interval, effectiveLimit),
     );
     await runFetch(estimateStart, end);
+  }
+
+  if (options.full && from === null && to === null) {
+    // Optional opt-in only: default 0 keeps full=1 as a read of stored bars
+    // plus at most one bounded initial/tail fetch. Staged backfill stays on
+    // the dedicated backfill endpoint/history status.
+    const maxChunks = positiveIntegerEnv(
+      ctx.env.MARKET_HISTORY_FULL_BACKFILL_CHUNKS,
+      0,
+      0,
+      4,
+    );
+    for (let chunk = 0; chunk < maxChunks; chunk += 1) {
+      const fresh = await readState(ctx, source, symbol, interval);
+      if (!fresh || fresh.history_complete === 1) break;
+      const outcome = await runBackfillChunk(ctx, {
+        source,
+        symbol,
+        interval,
+        fetcher,
+        now,
+      });
+      if (!outcome.ok) {
+        failed = outcome;
+        warning = warning ?? failureSummary(outcome);
+        break;
+      }
+      if (outcome.fetchedUpstream) fetchedUpstream = true;
+      if (outcome.warning) warning = outcome.warning;
+      if (!outcome.fetchedUpstream) break;
+    }
+    state = (await readState(ctx, source, symbol, interval)) ?? state;
   }
 
   const rows = await readBars(
@@ -1055,7 +1121,25 @@ async function loadHistoryBarsInner(
     options.full ? null : limit > 0 ? Math.min(limit, 50_000) : null,
   );
   const active = state as StateRow | null;
-  const status = await buildHistoryStatus(ctx, source, symbol, interval, now);
+  const baseStatus = await buildHistoryStatus(ctx, source, symbol, interval, now);
+  const status: HistoryStatus = {
+    ...baseStatus,
+    limits: {
+      fullRequested: options.full === true,
+      requestedLimit: options.full ? null : limit,
+      returnedBars: rows.length,
+      truncatedByLimit:
+        !options.full &&
+        from === null &&
+        to === null &&
+        rows.length < baseStatus.barCount,
+      historyComplete: baseStatus.historyComplete,
+    },
+  };
+  if (options.full && !status.historyComplete && !warning) {
+    warning =
+      "Ältere Historie ist noch nicht vollständig geladen; weitere Bars werden über den gestaffelten Backfill nachgeladen (history.backfill.nextFrom/nextTo).";
+  }
   const couldServeCache =
     rows.length > 0 || (active?.history_complete === 1 && rows.length === 0);
   if (failed && !fetchedUpstream) {
@@ -1132,7 +1216,7 @@ export function loadHistoryBars(
   return promise;
 }
 
-async function backfillInner(
+async function runBackfillChunk(
   ctx: Context,
   options: {
     source: HistorySource;
@@ -1146,37 +1230,12 @@ async function backfillInner(
   const now = options.now ?? Date.now();
   let state = await readState(ctx, source, symbol, interval);
   if (!state || state.covered_to === null || state.covered_from === null) {
-    const initial = await loadHistoryBarsInner({
-      ctx,
-      source,
-      symbol,
-      interval,
-      from: null,
-      to: null,
-      limit: 500,
-      fetcher,
-      now,
-    });
-    if (!initial.ok) return initial;
-    state = await readState(ctx, source, symbol, interval);
-    if (!state) {
-      return {
-        ok: false,
-        error: "unavailable",
-        status: 503,
-        reason: "history_state_missing",
-      };
-    }
-    if (state.history_complete !== 1) {
-      const status = await buildHistoryStatus(ctx, source, symbol, interval, now);
-      return {
-        ok: true,
-        status,
-        fetchedUpstream: initial.meta.fetchedUpstream,
-        window: null,
-        warning: initial.meta.warning,
-      };
-    }
+    return {
+      ok: false,
+      error: "unavailable",
+      status: 503,
+      reason: "history_state_missing",
+    };
   }
   if (state.history_complete === 1) {
     const status = await buildHistoryStatus(ctx, source, symbol, interval, now);
@@ -1272,6 +1331,55 @@ async function backfillInner(
     },
     warning: null,
   };
+}
+
+async function backfillInner(
+  ctx: Context,
+  options: {
+    source: HistorySource;
+    symbol: string;
+    interval: HistoryInterval;
+    fetcher: HistoryFetcher;
+    now?: number;
+  },
+): Promise<HistoryBackfillOutcome> {
+  const { source, symbol, interval, fetcher } = options;
+  const now = options.now ?? Date.now();
+  let state = await readState(ctx, source, symbol, interval);
+  if (!state || state.covered_to === null || state.covered_from === null) {
+    const initial = await loadHistoryBarsInner({
+      ctx,
+      source,
+      symbol,
+      interval,
+      from: null,
+      to: null,
+      limit: 500,
+      fetcher,
+      now,
+    });
+    if (!initial.ok) return initial;
+    state = await readState(ctx, source, symbol, interval);
+    if (!state) {
+      return {
+        ok: false,
+        error: "unavailable",
+        status: 503,
+        reason: "history_state_missing",
+      };
+    }
+    if (state.history_complete !== 1) {
+      const status = await buildHistoryStatus(ctx, source, symbol, interval, now);
+      return {
+        ok: true,
+        status,
+        fetchedUpstream: initial.meta.fetchedUpstream,
+        window: null,
+        warning: initial.meta.warning,
+      };
+    }
+  }
+  return runBackfillChunk(ctx, { source, symbol, interval, fetcher, now });
 }
 
 export function backfillHistory(
