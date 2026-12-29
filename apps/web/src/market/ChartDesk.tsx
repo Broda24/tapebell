@@ -10,12 +10,13 @@ import {
 import type { Profile, Screen } from "@tapebell/contracts";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type SimulationContext } from "../feature";
-import { getMeta, getQuote, saveInstrument } from "./client";
+import { getMeta, getQuote, marketRequest, saveInstrument } from "./client";
 import { assetLabel } from "./components";
 import type {
   InstrumentMeta,
   Quote,
   SearchResult,
+  Series,
 } from "./types";
 import {
   addSymbolToActive,
@@ -163,10 +164,6 @@ export function ChartSidebar({
 
   return (
     <div className="market-watch-pane">
-      <div className="market-pane-head">
-        <span>Arbeitsbereich</span>
-        <small>Simulation · Lokal</small>
-      </div>
       <div className="market-watchlist-head">
         <label className="market-watchlist-select">
           <span className="market-watchlist-title">Watchlist</span>
@@ -286,6 +283,7 @@ export function ChartSidebar({
       </div>
 
       <InstrumentDetail
+        key={selected}
         p={p}
         symbol={selected}
         row={bySymbol.get(selected.toUpperCase())}
@@ -330,6 +328,7 @@ function InstrumentDetail({
 }) {
   const [meta, setMeta] = useState<InstrumentMeta | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [daily, setDaily] = useState<Series | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -337,22 +336,44 @@ function InstrumentDetail({
     if (!symbol) {
       setMeta(null);
       setQuote(null);
+      setDaily(null);
       setError(null);
+      setLoading(false);
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    setMeta(null);
+    setQuote(null);
+    setDaily(null);
     setError(null);
+    setLoading(true);
+    const params = new URLSearchParams({
+      symbol: symbol.trim().toUpperCase(),
+      interval: "D",
+      limit: "2",
+    });
     void Promise.allSettled([
       getMeta(symbol, undefined, controller.signal),
       getQuote(symbol, controller.signal),
-    ]).then(([metaResult, quoteResult]) => {
+      marketRequest<Series>(
+        `market/bars?${params.toString()}`,
+        undefined,
+        controller.signal,
+      ),
+    ]).then(([metaResult, quoteResult, dailyResult]) => {
       if (controller.signal.aborted) return;
-      if (metaResult.status === "fulfilled") setMeta(metaResult.value);
-      else setMeta(null);
-      if (quoteResult.status === "fulfilled") setQuote(quoteResult.value);
-      else setQuote(null);
-      if (metaResult.status === "rejected" && quoteResult.status === "rejected") {
+      setMeta(metaResult.status === "fulfilled" ? metaResult.value : null);
+      setQuote(quoteResult.status === "fulfilled" ? quoteResult.value : null);
+      setDaily(
+        dailyResult.status === "fulfilled" && dailyResult.value.bars.length > 0
+          ? dailyResult.value
+          : null,
+      );
+      if (
+        metaResult.status === "rejected" &&
+        quoteResult.status === "rejected" &&
+        dailyResult.status === "rejected"
+      ) {
         setError("Instrumentdaten nicht verfügbar.");
       }
       setLoading(false);
@@ -373,10 +394,26 @@ function InstrumentDetail({
     );
   }
 
-  const price = quote?.price ?? row?.price ?? null;
-  const currency = quote?.currency ?? meta?.currency ?? row?.currency ?? null;
-  const change = row?.change ?? null;
-  const changePercent = row?.changePercent ?? null;
+  const lastBar = daily?.bars[daily.bars.length - 1] ?? null;
+  const previousBar =
+    daily && daily.bars.length > 1 ? daily.bars[daily.bars.length - 2] : null;
+  const pricedRow = row?.price != null ? row : null;
+  const source = quote ?? pricedRow ?? daily;
+  const price = quote?.price ?? pricedRow?.price ?? lastBar?.close ?? null;
+  const currency = source?.currency ?? meta?.currency ?? null;
+  const derivedChange =
+    lastBar && previousBar && previousBar.close > 0
+      ? lastBar.close - previousBar.close
+      : null;
+  const derivedChangePercent =
+    derivedChange !== null && previousBar && previousBar.close > 0
+      ? (derivedChange / previousBar.close) * 100
+      : null;
+  const matchingRow = pricedRow && (!quote ||
+    (pricedRow.price === quote.price && pricedRow.currency === quote.currency));
+  const matchingBar = lastBar && price === lastBar.close && currency === daily?.currency;
+  const change = matchingRow ? pricedRow.change : matchingBar ? derivedChange : null;
+  const changePercent = matchingRow ? pricedRow.changePercent : matchingBar ? derivedChangePercent : null;
   const displayName = meta?.name ?? symbol;
   const exchange = meta?.exchange ?? null;
   const assetClass = meta?.assetClass ?? null;
@@ -388,8 +425,9 @@ function InstrumentDetail({
         : changePercent < 0
           ? "down"
           : "";
-  const feedLabel = feed?.feed ?? quote?.feed ?? meta?.feed ?? null;
-  const delayed = feed?.delayed ?? quote?.delayed ?? meta?.delayed ?? null;
+  const priceTime = quote?.time ?? (pricedRow ? pricedRow.time : lastBar?.time) ?? null;
+  const feedLabel = source?.feed ?? feed?.feed ?? meta?.feed ?? null;
+  const delayed = source?.delayed ?? feed?.delayed ?? meta?.delayed ?? null;
 
   return (
     <div className="market-instrument">
@@ -415,7 +453,7 @@ function InstrumentDetail({
         </Button>
       </div>
 
-      {loading && !meta && !quote && (
+      {loading && !meta && !quote && !lastBar && (
         <p className="market-muted market-small" role="status">
           Instrumentdaten werden geladen …
         </p>
@@ -451,11 +489,9 @@ function InstrumentDetail({
         <div>
           <dt>Stand</dt>
           <dd>
-            {quote?.time
-              ? fmtDate(quote.time, { locale: p.locale, zone: p.zone, clock24: p.clock24 })
-              : row?.time
-                ? fmtDate(row.time, { locale: p.locale, zone: p.zone, clock24: p.clock24 })
-                : "—"}
+            {priceTime
+              ? fmtDate(priceTime, { locale: p.locale, zone: p.zone, clock24: p.clock24 })
+              : "—"}
           </dd>
         </div>
         <div>
@@ -730,10 +766,18 @@ export function TradingPanel({
   ];
 
   const hasAccount = Boolean(accountId);
+  const noAccount =
+    !hasAccount && !accountsState.loading && !accountsState.error;
 
   return (
     <section
-      className={collapsed ? "market-trade-panel collapsed" : "market-trade-panel"}
+      className={[
+        "market-trade-panel",
+        collapsed ? "collapsed" : "",
+        noAccount ? "no-account" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       aria-label="Paper-Handel"
     >
       <header className="market-trade-head">
@@ -824,18 +868,19 @@ export function TradingPanel({
 
       {!collapsed && (
         <div className="market-trade-body" role="tabpanel">
-          {!hasAccount && !accountsState.loading && (
-            <div className="market-trade-empty">
-              <strong>Noch kein Paper-Konto.</strong>
-              <p>
-                Lege ein Paper-Konto an oder öffne die Orderprüfung, um eine
-                Simulation vorzubereiten.
-              </p>
+          {noAccount && (
+            <div className="market-trade-empty market-trade-empty-inline">
+              <span>
+                <strong>Kein Paper-Konto.</strong>{" "}
+                <span className="market-muted">
+                  Simulation erst nach Anlage.
+                </span>
+              </span>
               <div className="market-row">
                 <Button className="primary" onClick={() => go("D10")}>
                   Paper-Konto anlegen
                 </Button>
-                <Button onClick={() => go("D11")}>Orderprüfung öffnen</Button>
+                <Button onClick={() => go("D11")}>Orderprüfung</Button>
                 <Button onClick={() => go("D14")}>Paper Trading</Button>
               </div>
             </div>

@@ -1,14 +1,24 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
+  Bell,
+  Bot,
   Check,
   ChevronLeft,
-  Settings2,
+  Database,
+  ExternalLink,
   Globe2,
+  HardDrive,
+  Keyboard,
+  Palette,
+  RotateCcw,
+  Save,
+  Scale,
+  Settings2,
+  ShieldCheck,
   Star,
   Wallet,
-  ShieldCheck,
-  Database,
+  LineChart,
 } from "lucide-react";
 import {
   defaults,
@@ -17,7 +27,8 @@ import {
   screens,
   type Profile,
 } from "@tapebell/contracts";
-import { Button, Field, Tabs } from "@tapebell/ui";
+import { Button, Field } from "@tapebell/ui";
+import "./profile.css";
 
 export type Commit = (p: Profile) => Promise<boolean>;
 const steps = [
@@ -27,14 +38,26 @@ const steps = [
   "Paper Trading",
   "Überblick",
 ];
-const icons = [Settings2, Globe2, Star, Wallet, ShieldCheck];
-const tabs = ["Allgemein", "Darstellung", "Märkte", "Speicher & Sync"];
+const stepIcons = [Settings2, Globe2, Star, Wallet, ShieldCheck];
 const zones = {
   "Europe/Berlin": "Berlin",
   "Europe/Zurich": "Zürich",
   "America/New_York": "New York",
   UTC: "UTC",
 };
+const categories = [
+  { id: "allgemein", label: "Allgemein", Icon: Settings2 },
+  { id: "darstellung", label: "Darstellung", Icon: Palette },
+  { id: "chart", label: "Chart", Icon: LineChart },
+  { id: "daten", label: "Daten", Icon: Database },
+  { id: "ki", label: "KI & Agenten", Icon: Bot },
+  { id: "benachrichtigungen", label: "Benachrichtigungen", Icon: Bell },
+  { id: "tastatur", label: "Tastaturkürzel", Icon: Keyboard },
+  { id: "datenschutz", label: "Datenschutz & Speicher", Icon: HardDrive },
+  { id: "lizenzen", label: "Lizenzen", Icon: Scale },
+] as const;
+type CategoryId = (typeof categories)[number]["id"];
+
 export function ProfilePage({
   initial,
   setup,
@@ -57,6 +80,7 @@ export function ProfilePage({
   const [step, setStep] = useState(
     setup && !initial.ready ? (initial.setupStep ?? 0) : 0,
   );
+  const [activeCategory, setActiveCategory] = useState<CategoryId>("allgemein");
   const [draft, setDraft] = useState(initial);
   const [list, setList] = useState(initial.watchlist.join(", "));
   const [error, setError] = useState("");
@@ -115,13 +139,13 @@ export function ProfilePage({
   }
   function toggle(label: string, key: "compact" | "clock24" | "privacy") {
     return (
-      <label className="toggle">
+      <label className="toggle profile-toggle">
         <input
           type="checkbox"
           checked={draft[key]}
           onChange={(e) => patch({ [key]: e.target.checked })}
         />
-        {label}
+        <span>{label}</span>
       </label>
     );
   }
@@ -143,7 +167,6 @@ export function ProfilePage({
       ],
     });
     if (!parsed.success) {
-      if (!setup) setStep(2);
       setError(
         parsed.error.issues[0]?.path[0] === "capital"
           ? "Bitte 1 bis 1.000.000.000 ganze USD eingeben."
@@ -173,13 +196,22 @@ export function ProfilePage({
       submitting.current = false;
     }
   }
+  function jumpTo(id: CategoryId) {
+    setActiveCategory(id);
+    document
+      .getElementById(`profile-${id}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   const general = (
     <>
-      <Field label="Sprache">
-        <select disabled>
-          <option>Deutsch</option>
-        </select>
-      </Field>
+      <div
+        className="profile-readonly"
+        aria-describedby="profile-language-note"
+      >
+        <span>Sprache</span>
+        <strong>Deutsch</strong>
+      </div>
       {choice("Zeitzone", "zone", profile.shape.zone.options, zones)}
       {choice("Basiswährung", "currency", profile.shape.currency.options)}
       {choice("Zahlen und Datum", "locale", profile.shape.locale.options, {
@@ -198,7 +230,11 @@ export function ProfilePage({
         "provider",
         profile.shape.provider.options,
       )}
-      {!setup && <p>Unter „Datenquellen“ siehst du, welcher Anbieter die Kurse liefert.</p>}
+      {!setup && (
+        <p className="profile-hint">
+          Unter „Datenquellen“ siehst du, welcher Anbieter die Kurse liefert.
+        </p>
+      )}
       <Field label="Symbole deiner Watchlist">
         <textarea
           value={list}
@@ -206,9 +242,9 @@ export function ProfilePage({
           onChange={(e) => setList(e.target.value)}
         />
       </Field>
-      <p>
-        Trenne bis zu 100 Symbole mit Kommas. Weitere Listen verwaltest du in der
-        Symbolsuche.
+      <p className="profile-hint">
+        Trenne bis zu 100 Symbole mit Kommas. Weitere Listen verwaltest du in
+        der Symbolsuche.
       </p>
     </>
   );
@@ -226,145 +262,135 @@ export function ProfilePage({
           onChange={(e) => setCapital(e.target.value)}
         />
       </Field>
-      <p>
+      <p className="profile-hint">
         Das Startkapital gilt für neue Simulationskonten. Persönliche Depots
         bleiben getrennt. Es werden keine Orders an einen Broker gesendet.
       </p>
     </>
   );
-  const intro = (
-    <>
-      <h1>Willkommen bei TAPEBELL</h1>
-      <p>
-        Lege deine Marktansicht fest und stelle deine erste Watchlist zusammen.
-        Deine Einstellungen bleiben in diesem Browser.
-      </p>
-      <div className="summary">
-        <span>Arbeitsbereich</span>
-        <strong>Privat</strong>
-        <span>Handel</span>
-        <strong>Nur Simulation</strong>
-        <span>Speicher</span>
-        <strong>Dieses Gerät</strong>
-      </div>
-    </>
-  );
-  const review = (
-    <div className="summary">
-      <span>Zeitzone</span>
-      <strong>{zones[draft.zone]}</strong>
-      <span>Basiswährung</span>
-      <strong>{draft.currency}</strong>
-      <span>Markt</span>
-      <strong>
-        {draft.market} · {draft.provider}
-      </strong>
-      <span>Watchlist</span>
-      <strong>{draft.watchlist.length} Symbole</strong>
-      <span>Startkapital</span>
-      <strong>
-        {draft.privacy ? "••••" : draft.capital.toLocaleString(draft.locale)}{" "}
-        USD
-      </strong>
-    </div>
-  );
-  const views = [intro, general, market, paper, review];
-  const settings = [
-    general,
-    <>
-      {choice(
-        "Startansicht",
-        "start",
-        screenIds.filter((id) => id !== "D23"),
-        screens,
-      )}
-      {choice(
-        "Schnellzugriff mit Alt",
-        "shortcut",
-        profile.shape.shortcut.options,
-        { k: "Alt + K", j: "Alt + J", p: "Alt + P" },
-      )}
-      {toggle("Kompakte Abstände", "compact")}
-      {toggle("Geldbeträge verbergen", "privacy")}
-      <Button
-        onClick={() => patch({ left: defaults.left, right: defaults.right })}
-      >
-        Spaltenbreiten zurücksetzen
-      </Button>
-    </>,
-    <>
-      {market}
-      {paper}
-    </>,
-    <>
-      <p>
-        Dein Browser speichert Profil und Watchlist lokal. Für den manuellen
-        Abgleich brauchst du einen eingerichteten, geschützten Profilserver.
-      </p>
-      <div className="row">
-        <Button disabled={busy || changed} onClick={() => synchronize(true)}>
-          Profil hochladen
-        </Button>
-        <Button disabled={busy || changed} onClick={() => synchronize(false)}>
-          Serverstand laden
-        </Button>
-      </div>
-      <Button className="danger" disabled={busy} onClick={reset}>
-        Lokale Einstellungen und Watchlist löschen
-      </Button>
-    </>,
+
+  const watchlistSymbols = [
+    ...new Set(
+      list
+        .toUpperCase()
+        .split(/[,;\s]+/)
+        .filter(Boolean),
+    ),
   ];
-  return (
-    <article className={setup ? "profile" : "profile settings"}>
-      {!setup && (
-        <>
-          <div className="profile-head">
-            <h1>Einstellungen</h1>
-            <a
-              className="sources-link"
-              href="#D20"
-              title="Datenquellen anzeigen"
-            >
-              <Database />
-              Datenquellen
-            </a>
+  const numericCapital = Number(capital);
+  const formattedCapital = Number.isFinite(numericCapital)
+    ? numericCapital.toLocaleString(draft.locale)
+    : capital;
+
+  if (setup) {
+    const overview = (
+      <div className="summary">
+        <span>Zeitzone</span>
+        <strong>{zones[draft.zone]}</strong>
+        <span>Basiswährung</span>
+        <strong>{draft.currency}</strong>
+        <span>Markt</span>
+        <strong>
+          {draft.market} · {draft.provider}
+        </strong>
+        <span>Watchlist</span>
+        <strong>{watchlistSymbols.length} Symbole</strong>
+        <span>Startkapital</span>
+        <strong>{draft.privacy ? "••••" : formattedCapital} USD</strong>
+      </div>
+    );
+    const intro = (
+      <>
+        <p className="setup-lead">
+          Lege deine Marktansicht fest und stelle deine erste Watchlist
+          zusammen. Deine Einstellungen bleiben in diesem Browser.
+        </p>
+        <div className="summary setup-summary">
+          <span>Arbeitsbereich</span>
+          <strong>Privat</strong>
+          <span>Handel</span>
+          <strong>Nur Simulation</strong>
+          <span>Speicher</span>
+          <strong>Dieses Gerät</strong>
+        </div>
+      </>
+    );
+    const views = [intro, general, market, paper, overview];
+    const StepIcon = stepIcons[step];
+    return (
+      <article className="profile profile-setup">
+        <header className="setup-top">
+          <div className="setup-title">
+            <span className="setup-mark">
+              <StepIcon />
+            </span>
+            <div>
+              <p className="profile-eyebrow">Einrichtung · TAPEBELL</p>
+              <h1>{step === 0 ? "Willkommen bei TAPEBELL" : steps[step]}</h1>
+            </div>
           </div>
-          <Tabs
-            label="Einstellungen"
-            items={tabs}
-            active={step}
-            select={(index) => {
-              setStep(index);
-              setError("");
-              clearSaveError();
-            }}
-          />
-        </>
-      )}
-      <div className={setup ? "wizard" : ""}>
-        {setup && (
-          <ol>
-            {steps.map((name, i) => {
-              const Icon = i < step ? Check : icons[i];
-              return (
-                <li key={name} aria-current={step === i ? "step" : undefined}>
-                  <Icon />
-                  {name}
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        <form onSubmit={submit} className={!setup || step === 1 || step === 2 ? "profile-grid" : undefined}>
-          {!setup && <h2>{tabs[step]}</h2>}
-          {setup && <p className="progress">Schritt {step + 1} von {steps.length}</p>}
-          {setup && step > 0 && <h1>{steps[step]}</h1>}
-          {setup ? views[step] : settings[step]}
-          {(error || saveError) && <p role="alert">{error || saveError}</p>}
-          {(setup || step !== 3 || changed) && (
-            <div className="row actions">
-              {!setup && changed && <Button disabled={busy} onClick={discard}>Verwerfen</Button>}
-              {setup && step > 0 && (
+          <span className="setup-count">
+            Schritt {step + 1} von {steps.length}
+          </span>
+        </header>
+
+        <ol className="setup-progress" aria-label="Einrichtungsfortschritt">
+          {steps.map((name, i) => (
+            <li
+              key={name}
+              aria-current={step === i ? "step" : undefined}
+              className={
+                i < step ? "is-done" : i === step ? "is-current" : undefined
+              }
+            >
+              <span className="setup-dot" aria-hidden="true">
+                {i < step ? <Check /> : i + 1}
+              </span>
+              <span className="setup-step-label">{name}</span>
+            </li>
+          ))}
+        </ol>
+
+        <div className="setup-layout">
+          <aside
+            className="setup-aside setup-aside-left"
+            aria-label="Quelle und Einrichtung"
+          >
+            <section className="setup-summary-card">
+              <h2>
+                <Database />
+                Quelle &amp; Einrichtung
+              </h2>
+              <dl>
+                <div>
+                  <dt>Markt</dt>
+                  <dd>{draft.market}</dd>
+                </div>
+                <div>
+                  <dt>Datenquelle</dt>
+                  <dd>{draft.provider}</dd>
+                </div>
+                <div>
+                  <dt>Zeitzone</dt>
+                  <dd>{zones[draft.zone]}</dd>
+                </div>
+                <div>
+                  <dt>Watchlist</dt>
+                  <dd>{watchlistSymbols.length} Symbole</dd>
+                </div>
+              </dl>
+            </section>
+          </aside>
+
+          <form onSubmit={submit} className="setup-form">
+            {views[step]}
+            {(error || saveError) && (
+              <p role="alert" className="profile-alert">
+                {error || saveError}
+              </p>
+            )}
+            <div className="row actions setup-actions">
+              {step > 0 && (
                 <Button
                   disabled={busy}
                   onClick={() => {
@@ -378,17 +404,475 @@ export function ProfilePage({
                 </Button>
               )}
               <Button type="submit" className="primary" disabled={busy}>
-                {setup
-                  ? step === 4
-                    ? "Dashboard öffnen"
-                    : "Weiter"
-                  : "Speichern"}
-                {setup && <ArrowRight />}
+                {step === 4 ? "Dashboard öffnen" : "Weiter"}
+                <ArrowRight />
               </Button>
             </div>
-          )}
-        </form>
-      </div>
+          </form>
+
+          <aside
+            className="setup-aside setup-aside-right"
+            aria-label="Start und Simulation"
+          >
+            <section className="setup-summary-card">
+              <h2>
+                <Wallet />
+                Start &amp; Simulation
+              </h2>
+              <dl>
+                <div>
+                  <dt>Startansicht</dt>
+                  <dd>{screens[draft.start]}</dd>
+                </div>
+                <div>
+                  <dt>Startkapital</dt>
+                  <dd>{draft.privacy ? "••••" : formattedCapital} USD</dd>
+                </div>
+                <div>
+                  <dt>Handel</dt>
+                  <dd>Nur Simulation</dd>
+                </div>
+              </dl>
+            </section>
+            <p className="setup-note">
+              Deine Einstellungen bleiben zunächst in diesem Browser. Ein
+              Profilserver ist optional und wird später manuell abgeglichen.
+            </p>
+          </aside>
+        </div>
+      </article>
+    );
+  }
+
+  const previewAmount = new Intl.NumberFormat(draft.locale, {
+    style: "currency",
+    currency: draft.currency,
+    maximumFractionDigits: 2,
+  }).format(1234.56);
+  const shortcutKey = `Alt + ${draft.shortcut.toUpperCase()}`;
+  const schemeLinks = [
+    {
+      href: "#D15",
+      label: "KI-Copilot",
+      detail: "Chart erklären, Pine-Hilfe, Opt-in",
+    },
+    {
+      href: "#D16",
+      label: "Freigaben & Rechte",
+      detail: "Vorschläge, Einzelfreigaben, Audit",
+    },
+    {
+      href: "#D17",
+      label: "MCP",
+      detail: "Clients, Tool-Rechte, externe Server",
+    },
+  ];
+  const chartLinks = [
+    { href: "#D01", label: "Charts" },
+    { href: "#D02", label: "Multi-Chart" },
+    { href: "#D04", label: "Indikatoren" },
+    { href: "#D05", label: "Zeichnungen" },
+  ];
+
+  return (
+    <article className="profile profile-overview">
+      <header className="profile-top">
+        <div>
+          <p className="profile-eyebrow">Profil · dieses Gerät</p>
+          <h1>Einstellungen</h1>
+          <p className="profile-subtitle">
+            Kompakte Übersicht aller Einstellungen. Änderungen werden erst mit
+            „Speichern“ übernommen.
+          </p>
+        </div>
+        <div className="profile-top-actions">
+          <Button
+            disabled={busy || !changed}
+            onClick={discard}
+            title={changed ? "Änderungen verwerfen" : "Keine Änderungen"}
+          >
+            <RotateCcw />
+            Verwerfen
+          </Button>
+          <Button
+            type="submit"
+            form="profile-form"
+            className="primary"
+            disabled={busy}
+          >
+            <Save />
+            {busy ? "Speichere …" : "Speichern"}
+          </Button>
+        </div>
+      </header>
+
+      <nav className="profile-cats" aria-label="Einstellungskategorien">
+        {categories.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={activeCategory === id}
+            onClick={() => jumpTo(id)}
+          >
+            <Icon />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {(error || saveError) && (
+        <p role="alert" className="profile-alert">
+          {error || saveError}
+        </p>
+      )}
+
+      <form
+        id="profile-form"
+        onSubmit={submit}
+        className="profile-overview-grid"
+      >
+        <section
+          id="profile-allgemein"
+          className="profile-card"
+          aria-labelledby="profile-allgemein-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Settings2 />
+            </span>
+            <div>
+              <h2 id="profile-allgemein-title">Allgemein</h2>
+              <p>Sprache, Zeitzone, Währung und Uhrzeit</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            {general}
+            <p className="profile-hint" id="profile-language-note">
+              Oberfläche derzeit nur auf Deutsch verfügbar.
+            </p>
+          </div>
+        </section>
+
+        <section
+          id="profile-darstellung"
+          className="profile-card"
+          aria-labelledby="profile-darstellung-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Palette />
+            </span>
+            <div>
+              <h2 id="profile-darstellung-title">Darstellung</h2>
+              <p>Abstände und Sichtbarkeit von Beträgen</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            {toggle("Kompakte Abstände", "compact")}
+            {toggle("Geldbeträge verbergen", "privacy")}
+            <div className="profile-previews">
+              <div className="profile-preview">
+                <span className="profile-preview-label">
+                  Listen-Vorschau · {draft.compact ? "kompakt" : "Normal"}
+                </span>
+                <div
+                  className={`profile-preview-rows${draft.compact ? " is-compact" : ""}`}
+                  aria-hidden="true"
+                >
+                  <div>
+                    <strong>Beispiel A</strong>
+                    <span>Watchlist</span>
+                  </div>
+                  <div>
+                    <strong>Beispiel B</strong>
+                    <span>Watchlist</span>
+                  </div>
+                </div>
+              </div>
+              <div className="profile-preview">
+                <span className="profile-preview-label">
+                  Beträge · {draft.privacy ? "verborgen" : "sichtbar"}
+                </span>
+                <div className="profile-preview-amount" aria-hidden="true">
+                  {draft.privacy ? "••••••" : previewAmount}
+                </div>
+                <small>Vorschau mit Beispieldaten, keine Kursdaten.</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="profile-chart"
+          className="profile-card"
+          aria-labelledby="profile-chart-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <LineChart />
+            </span>
+            <div>
+              <h2 id="profile-chart-title">Chart</h2>
+              <p>Startansicht, Spalten und direkte Wege</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            {choice(
+              "Startansicht",
+              "start",
+              screenIds.filter((id) => id !== "D23"),
+              screens,
+            )}
+            <p className="profile-hint">
+              Aktueller Spaltenstand: links {draft.left} px, rechts{" "}
+              {draft.right} px.
+            </p>
+            <Button
+              onClick={() =>
+                patch({ left: defaults.left, right: defaults.right })
+              }
+            >
+              Spaltenbreiten zurücksetzen
+            </Button>
+            <div className="profile-links">
+              {chartLinks.map((link) => (
+                <a key={link.href} href={link.href}>
+                  {link.label}
+                  <ArrowRight />
+                </a>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="profile-daten"
+          className="profile-card"
+          aria-labelledby="profile-daten-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Database />
+            </span>
+            <div>
+              <h2 id="profile-daten-title">Daten</h2>
+              <p>Marktfokus, Quelle, Watchlist und Simulation</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            {market}
+            {paper}
+            <div className="profile-links">
+              <a href="#D20">
+                Datenquellen
+                <ArrowRight />
+              </a>
+              <a href="#D21">
+                Datenrouting
+                <ArrowRight />
+              </a>
+              <a href="#D03">
+                Symbolsuche
+                <ArrowRight />
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="profile-ki"
+          className="profile-card"
+          aria-labelledby="profile-ki-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Bot />
+            </span>
+            <div>
+              <h2 id="profile-ki-title">KI &amp; Agenten</h2>
+              <p>Opt-in, Freigaben und MCP-Zugänge</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            <p className="profile-hint">
+              KI und MCP sind standardmäßig deaktiviert und werden nur nach
+              ausdrücklicher Aktivierung genutzt. Es gibt keine Orderausführung.
+            </p>
+            <div className="profile-link-list">
+              {schemeLinks.map((link) => (
+                <a key={link.href} href={link.href}>
+                  <span>
+                    <strong>{link.label}</strong>
+                    <small>{link.detail}</small>
+                  </span>
+                  <ArrowRight />
+                </a>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="profile-benachrichtigungen"
+          className="profile-card"
+          aria-labelledby="profile-benachrichtigungen-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Bell />
+            </span>
+            <div>
+              <h2 id="profile-benachrichtigungen-title">Benachrichtigungen</h2>
+              <p>Preisalarme und Hinweise</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            <p className="profile-hint">
+              Preisalarme verwaltest du in der Alarmansicht. Dort siehst du
+              aktive Regeln, Auslöser und den Prüfstand. Weitere
+              Benachrichtigungskanäle sind nicht eingerichtet.
+            </p>
+            <div className="profile-links">
+              <a href="#D06">
+                Alarme öffnen
+                <ArrowRight />
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="profile-tastatur"
+          className="profile-card"
+          aria-labelledby="profile-tastatur-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Keyboard />
+            </span>
+            <div>
+              <h2 id="profile-tastatur-title">Tastaturkürzel</h2>
+              <p>Schnellzugriff auf alle Ansichten</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            {choice(
+              "Schnellzugriff mit Alt",
+              "shortcut",
+              profile.shape.shortcut.options,
+              { k: "Alt + K", j: "Alt + J", p: "Alt + P" },
+            )}
+            <div className="profile-shortcut-preview">
+              <span>Alle Ansichten öffnen</span>
+              <kbd>{shortcutKey}</kbd>
+            </div>
+            <p className="profile-hint">
+              Das Kürzel öffnet die Befehlspalette mit allen Ansichten. Weitere
+              Kürzel werden je Ansicht angezeigt.
+            </p>
+          </div>
+        </section>
+
+        <section
+          id="profile-datenschutz"
+          className="profile-card"
+          aria-labelledby="profile-datenschutz-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <HardDrive />
+            </span>
+            <div>
+              <h2 id="profile-datenschutz-title">Datenschutz &amp; Speicher</h2>
+              <p>Lokales Profil und manueller Profilabgleich</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            <p className="profile-hint">
+              Dein Browser speichert Profil und Watchlist lokal. Für den
+              manuellen Abgleich brauchst du einen eingerichteten, geschützten
+              Profilserver. Der Abgleich ist nur ohne ungespeicherte Änderungen
+              möglich.
+            </p>
+            <div className="profile-button-row">
+              <Button
+                disabled={busy || changed}
+                onClick={() => synchronize(true)}
+              >
+                Profil hochladen
+              </Button>
+              <Button
+                disabled={busy || changed}
+                onClick={() => synchronize(false)}
+              >
+                Serverstand laden
+              </Button>
+            </div>
+            <Button className="danger" disabled={busy} onClick={reset}>
+              Lokale Einstellungen und Watchlist löschen
+            </Button>
+            {changed && (
+              <p className="profile-hint">
+                Ungespeicherte Änderungen: erst speichern oder verwerfen, dann
+                abgleichen.
+              </p>
+            )}
+          </div>
+        </section>
+
+        <section
+          id="profile-lizenzen"
+          className="profile-card"
+          aria-labelledby="profile-lizenzen-title"
+        >
+          <header className="profile-card-head">
+            <span className="profile-card-icon">
+              <Scale />
+            </span>
+            <div>
+              <h2 id="profile-lizenzen-title">Lizenzen</h2>
+              <p>Hinweise, Quellcode und Version</p>
+            </div>
+          </header>
+          <div className="profile-card-body">
+            <p className="profile-hint">
+              TAPEBELL wird unter AGPL-3.0-only veröffentlicht. Hinweise zu
+              Drittanbieter-Komponenten stehen in der NOTICE-Datei.
+            </p>
+            <div className="profile-link-list">
+              <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
+                <span>
+                  <strong>Drittanbieter-Hinweise</strong>
+                  <small>NOTICE.txt</small>
+                </span>
+                <ExternalLink />
+              </a>
+              <a
+                href="https://github.com/Broda24/tapebell/blob/v0.9.6/LICENSE"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>
+                  <strong>Lizenztext</strong>
+                  <small>AGPL-3.0-only</small>
+                </span>
+                <ExternalLink />
+              </a>
+              <a
+                href="https://github.com/Broda24/tapebell/tree/v0.9.6"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>
+                  <strong>Quellcode</strong>
+                  <small>Version 0.9.6</small>
+                </span>
+                <ExternalLink />
+              </a>
+            </div>
+          </div>
+        </section>
+      </form>
     </article>
   );
 }

@@ -15,12 +15,15 @@ import {
 } from "lucide-react";
 import { Button } from "@tapebell/ui";
 import {
+  detailMessage,
+  displayError,
   fmtAge,
   fmtDate,
   messageOf,
   timedSignal,
   type LocaleProfile,
 } from "./format";
+import type { FeatureProps } from "../feature";
 import type { Gap, SourceStatus } from "./types";
 
 export type ResourceState<T> = {
@@ -143,7 +146,7 @@ export function ErrorNote({
             ? "Aktualisierung fehlgeschlagen – letzter Stand bleibt sichtbar."
             : "Daten konnten nicht geladen werden."}
         </strong>
-        <p>{message}</p>
+        <p>{displayError(message)}</p>
       </div>
       {onRetry && (
         <Button type="button" onClick={onRetry}>
@@ -280,10 +283,19 @@ export function GapList({
       gap.code === "timeout" ||
       gap.code === "unconfigured",
   );
-  const [open, setOpen] = useState(
-    critical || (gaps.length > 0 && gaps.length <= 2),
+  const unique = gaps.filter(
+    (gap, index) =>
+      gaps.findIndex(
+        (other) =>
+          other.area === gap.area &&
+          other.code === gap.code &&
+          other.message === gap.message,
+      ) === index,
   );
-  if (!gaps.length) return null;
+  const [open, setOpen] = useState(
+    critical || (unique.length > 0 && unique.length <= 2),
+  );
+  if (!unique.length) return null;
   return (
     <section
       className={`insights-gaps ${open ? "insights-gaps-open" : ""}`}
@@ -297,18 +309,18 @@ export function GapList({
       >
         <TriangleAlert aria-hidden="true" />
         <span>
-          {title} ({gaps.length})
+          {title} ({unique.length})
         </span>
         <small>{open ? "ausblenden" : "anzeigen"}</small>
       </button>
       {open && (
         <ul>
-          {gaps.map((gap, index) => (
+          {unique.map((gap, index) => (
             <li key={`${gap.area}-${gap.code}-${index}`}>
               <Badge tone={gap.code === "unconfigured" ? "muted" : "warn"}>
                 {gap.area}
               </Badge>
-              <span>{gap.message}</span>
+              <span>{detailMessage(gap.message)}</span>
               {gap.symbols && gap.symbols.length > 0 && (
                 <code>
                   {gap.symbols.slice(0, 10).join(", ")}
@@ -375,7 +387,9 @@ export function SourceList({
                     )}
                   </td>
                   <td>{source.asOf ? fmtDate(source.asOf, profile) : "—"}</td>
-                  <td>{source.message ?? "—"}</td>
+                  <td>
+                    {source.message ? detailMessage(source.message) : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -416,5 +430,44 @@ export function OfflineHint({ error }: { error: string }) {
     <span className="insights-offline" role="status">
       <WifiOff aria-hidden="true" /> {error}
     </span>
+  );
+}
+
+const INSIGHT_TABS: { page: FeatureProps["page"]; label: string }[] = [
+  { page: "D00", label: "Heute" },
+  { page: "D08", label: "Märkte" },
+  { page: "D09", label: "Screener" },
+  { page: "D25", label: "Kalender" },
+  { page: "D26", label: "Fundamentaldaten" },
+  { page: "D27", label: "Optionen" },
+];
+
+export function InsightsTabs({
+  page,
+  go,
+}: {
+  page: FeatureProps["page"];
+  go: FeatureProps["go"];
+}) {
+  return (
+    <nav className="insights-subtabs" aria-label="Analysebereiche">
+      {INSIGHT_TABS.map((tab) => (
+        <button
+          key={tab.page}
+          type="button"
+          className={
+            tab.page === page
+              ? "insights-subtab insights-subtab-active"
+              : "insights-subtab"
+          }
+          aria-current={tab.page === page ? "page" : undefined}
+          onClick={() => {
+            if (tab.page !== page) go(tab.page);
+          }}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </nav>
   );
 }

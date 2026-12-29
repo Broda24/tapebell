@@ -6,6 +6,7 @@ import { EChart, CHART_COLORS } from "./charts";
 import {
   CALENDAR_TYPE_LABELS,
   IMPORTANCE_LABELS,
+  detailMessage,
   fmtAge,
   fmtDate,
   fmtDateOnly,
@@ -19,6 +20,7 @@ import {
   EmptyState,
   ErrorNote,
   GapList,
+  InsightsTabs,
   Loading,
   PanelHeader,
   RefreshButton,
@@ -85,7 +87,7 @@ function YieldCurveCard({
     return {
       backgroundColor: "transparent",
       tooltip: { trigger: "axis" as const },
-      grid: { left: 48, right: 20, top: 16, bottom: 30 },
+      grid: { left: 44, right: 14, top: 12, bottom: 26 },
       xAxis: {
         type: "category" as const,
         data: valid.map((point) => point.label),
@@ -107,7 +109,7 @@ function YieldCurveCard({
           name: "Rendite",
           type: "line" as const,
           smooth: false,
-          symbolSize: 6,
+          symbolSize: 5,
           data: valid.map((point) => Number(point.yieldPercent.toFixed(4))),
           lineStyle: { color: CHART_COLORS.accent, width: 2 },
           itemStyle: { color: CHART_COLORS.accent },
@@ -127,7 +129,7 @@ function YieldCurveCard({
         subtitle={
           curve.available
             ? `${curve.source ?? "Quelle unbekannt"} · ${curve.currency ?? "Währung unbekannt"} · Stand ${fmtDate(curve.asOf, profile)} (${fmtAge(curve.asOf)})`
-            : (curve.reason ?? "Keine Zinskurve geladen")
+            : "Keine Zinskurve geladen"
         }
         actions={
           curve.revision !== null ? (
@@ -140,15 +142,14 @@ function YieldCurveCard({
       <div className="insights-card-body">
         {!curve.available ? (
           <EmptyState title="Zinskurve nicht verfügbar">
-            {curve.reason ?? "Keine Zinsdaten geliefert."} Laufzeiten und
-            Stand werden nicht geschätzt.
+            {detailMessage(curve.reason ?? "Keine Zinsdaten geliefert.")}
           </EmptyState>
         ) : (
           <>
             {option && (
               <EChart
                 option={option}
-                height={250}
+                height={170}
                 ariaLabel={`Zinskurve: ${curve.points
                   .filter((p) => p.yieldPercent !== null)
                   .map(
@@ -159,24 +160,19 @@ function YieldCurveCard({
               />
             )}
             <div className="insights-table-scroll">
-              <table className="insights-table">
+              <table className="insights-table insights-table-compact">
                 <thead>
                   <tr>
                     <th scope="col">Laufzeit</th>
                     <th scope="col">Rendite</th>
-                    <th scope="col">Stand der Laufzeit</th>
+                    <th scope="col">Stand</th>
                     <th scope="col">Quelle</th>
                   </tr>
                 </thead>
                 <tbody>
                   {curve.points.map((point) => (
                     <tr key={point.maturityMonths}>
-                      <td>
-                        {point.label}{" "}
-                        <small className="insights-cell-sub">
-                          {point.maturityMonths} Monate
-                        </small>
-                      </td>
+                      <td>{point.label}</td>
                       <td>
                         {point.yieldPercent === null ? (
                           <Dash label="Rendite fehlt" />
@@ -198,11 +194,8 @@ function YieldCurveCard({
               </table>
             </div>
             <p className="insights-fineprint">
-              Darstellung ohne Interpolation oder Glättung zwischen Laufzeiten.
-              As-of der Kurve:{" "}
-              {curve.asOf ? fmtDate(curve.asOf, profile) : "unbekannt"};
-              Revision {curve.revision ?? "nicht angegeben"}. Fehlende
-              Laufzeiten bleiben leer.
+              Ohne Interpolation; fehlende Laufzeiten bleiben leer. Revision{" "}
+              {curve.revision ?? "nicht angegeben"}.
             </p>
           </>
         )}
@@ -211,7 +204,14 @@ function YieldCurveCard({
   );
 }
 
-function EventRow({
+function eventWhen(event: CalendarEvent, profile: LocaleProfile): string {
+  if (event.allDay || event.time === null) {
+    return event.date ? fmtDateOnly(event.date, profile.locale) : "Datum unbekannt";
+  }
+  return fmtDate(event.time, profile);
+}
+
+function EventDetail({
   event,
   profile,
 }: {
@@ -219,97 +219,99 @@ function EventRow({
   profile: LocaleProfile;
 }) {
   return (
-    <tr>
-      <td>
-        <Badge tone={event.type === "centralbank" ? "info" : "neutral"}>
-          {CALENDAR_TYPE_LABELS[event.type] ?? event.type}
-        </Badge>
-        <small className="insights-cell-sub">
-          {event.country ?? "Region unbekannt"}
-          {event.currency ? ` · ${event.currency}` : ""}
-        </small>
-      </td>
-      <td>
-        <Badge
-          tone={
-            event.importance === "high"
-              ? "warn"
-              : event.importance === "medium"
-                ? "info"
-                : "muted"
-          }
-        >
-          {IMPORTANCE_LABELS[event.importance] ?? event.importance}
-        </Badge>
-      </td>
-      <td className="insights-calendar-title">
-        {event.url ? (
-          <a
-            className="insights-news-title"
-            href={event.url}
-            target="_blank"
-            rel="noopener noreferrer"
+    <section
+      className="insights-card insights-calendar-detail"
+      aria-label="Termindetails"
+    >
+      <PanelHeader
+        title="Termindetails"
+        subtitle={`${CALENDAR_TYPE_LABELS[event.type] ?? event.type}${event.country ? ` · ${event.country}` : ""}${event.currency ? ` · ${event.currency}` : ""}`}
+        actions={
+          <Badge
+            tone={
+              event.importance === "high"
+                ? "warn"
+                : event.importance === "medium"
+                  ? "info"
+                  : "muted"
+            }
           >
-            {event.title} <ExternalLink aria-hidden="true" />
-          </a>
-        ) : (
-          <strong>{event.title}</strong>
-        )}
-        <small className="insights-cell-sub">
-          {event.period ? `Periode ${event.period} · ` : ""}
-          {event.status === "confirmed"
-            ? "bestätigt"
-            : event.status === "estimated"
-              ? "geschätzt"
-              : "Status unbekannt"}
-        </small>
-      </td>
-      <td>
-        {event.allDay || event.time === null ? (
-          <>
-            {event.date
-              ? fmtDateOnly(event.date, profile.locale)
-              : "Datum unbekannt"}
-            <small className="insights-cell-sub">
-              ganztägig / ohne Uhrzeit
-            </small>
-          </>
-        ) : (
-          <>
-            {fmtDate(event.time, profile)}
-            <small className="insights-cell-sub">
-              {profile.zone} · UTC 24h:{" "}
-              {fmtDate(event.time, {
-                locale: profile.locale,
-                zone: "UTC",
-                clock24: true,
-              })}
-            </small>
-          </>
-        )}
-      </td>
-      <td>{formatValue(event.actual, event.unit, profile.locale)}</td>
-      <td>{formatValue(event.estimate, event.unit, profile.locale)}</td>
-      <td>{formatValue(event.previous, event.unit, profile.locale)}</td>
-      <td>
-        <Badge tone={event.revision > 1 ? "warn" : "neutral"}>
-          Rev. {event.revision}
-        </Badge>
-        {event.revisedAt && (
-          <small className="insights-cell-sub">
-            geändert {fmtDate(event.revisedAt, profile)}
-          </small>
-        )}
-      </td>
-      <td>
-        {event.source}
-        <small className="insights-cell-sub">
+            {IMPORTANCE_LABELS[event.importance] ?? event.importance}
+          </Badge>
+        }
+      />
+      <div className="insights-card-body">
+        <h3 className="insights-calendar-detail-title">
+          {event.url ? (
+            <a
+              className="insights-news-title"
+              href={event.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {event.title} <ExternalLink aria-hidden="true" />
+            </a>
+          ) : (
+            <strong>{event.title}</strong>
+          )}
+        </h3>
+        <div className="insights-detail-grid">
+          <div>
+            <span className="insights-meta-label">Lokale Zeit ({profile.zone})</span>
+            <strong>
+              {eventWhen(event, profile)}
+            </strong>
+            {event.time !== null && !event.allDay && (
+              <small>
+                UTC:{" "}
+                {fmtDate(event.time, {
+                  locale: profile.locale,
+                  zone: "UTC",
+                  clock24: true,
+                })}
+              </small>
+            )}
+            {event.allDay && <small>ganztägig / ohne Uhrzeit</small>}
+          </div>
+          <div>
+            <span className="insights-meta-label">Status</span>
+            <strong>
+              {event.status === "confirmed"
+                ? "bestätigt"
+                : event.status === "estimated"
+                  ? "geschätzt"
+                  : "unbekannt"}
+            </strong>
+            <small>{event.period ? `Periode ${event.period}` : "ohne Periode"}</small>
+          </div>
+          <div>
+            <span className="insights-meta-label">Aktuell</span>
+            <strong>{formatValue(event.actual, event.unit, profile.locale)}</strong>
+          </div>
+          <div>
+            <span className="insights-meta-label">Schätzung</span>
+            <strong>{formatValue(event.estimate, event.unit, profile.locale)}</strong>
+          </div>
+          <div>
+            <span className="insights-meta-label">Vorperiode</span>
+            <strong>{formatValue(event.previous, event.unit, profile.locale)}</strong>
+          </div>
+          <div>
+            <span className="insights-meta-label">Revision</span>
+            <strong>Rev. {event.revision}</strong>
+            {event.revisedAt && (
+              <small>geändert {fmtDate(event.revisedAt, profile)}</small>
+            )}
+          </div>
+        </div>
+        <p className="insights-item-meta">
+          Quelle: {event.source}
           {event.updatedAt
-            ? `Stand ${fmtDate(event.updatedAt, profile)}`
-            : "Stand unbekannt"}
-        </small>
-      </td>
-    </tr>
+            ? ` · Stand ${fmtDate(event.updatedAt, profile)}`
+            : " · Stand unbekannt"}
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -328,6 +330,7 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [importanceFilter, setImportanceFilter] = useState<string>("all");
   const [countryFilter, setCountryFilter] = useState<string>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const resource = useResource<CalendarResponse>(
     `insights:calendar:${range.from}:${range.to}`,
@@ -359,6 +362,10 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
     });
   }, [data, typeFilter, importanceFilter, countryFilter]);
 
+  const selectedEvent =
+    filteredEvents.find((event) => event.id === selectedId) ??
+    filteredEvents[0] ??
+    null;
   const revisions = (data?.events ?? []).filter(
     (event) => event.revision > 1,
   ).length;
@@ -373,23 +380,16 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
 
   return (
     <div className="insights-root insights-page insights-calendar">
-      <header className="insights-page-head">
-        <div>
+      <InsightsTabs page="D25" go={go} />
+      <header className="insights-page-head insights-compact-head">
+        <div className="insights-headline">
           <h1>Kalender</h1>
-          <p>
-            Makro- und Zentralbanktermine mit lokaler Zeit ({p.zone}),
-            Quellenständen und Zinskurve. Zeiten werden in deiner Zeitzone
-            inklusive Sommerzeit angezeigt.
-          </p>
+          <span className="insights-head-meta">
+            Makro- und Zentralbanktermine · lokale Zeit {p.zone} · Zinskurve
+          </span>
         </div>
         <div className="insights-page-actions">
           <RefreshButton onClick={resource.reload} loading={resource.loading} />
-          <Button type="button" onClick={() => go("D26")}>
-            Fundamentaldaten <ArrowUpRight aria-hidden="true" />
-          </Button>
-          <Button type="button" onClick={() => go("D00")}>
-            Dashboard <ArrowUpRight aria-hidden="true" />
-          </Button>
         </div>
       </header>
 
@@ -418,11 +418,12 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
               }
             />
           </label>
-          <Button type="button" className="primary" onClick={applyRange}>
-            Zeitraum anwenden
+          <Button type="button" className="primary insights-small-btn" onClick={applyRange}>
+            Anwenden
           </Button>
           <Button
             type="button"
+            className="insights-small-btn"
             onClick={() => {
               const next = defaultRange(p.zone);
               setDraftRange(next);
@@ -430,19 +431,9 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
               setRangeError(null);
             }}
           >
-            Zurücksetzen (-7 / +30 Tage)
+            Zurücksetzen
           </Button>
-          <span className="insights-muted">
-            Angewendet: {fmtDateOnly(range.from, p.locale)} bis{" "}
-            {fmtDateOnly(range.to, p.locale)} · Zeitzone {p.zone}
-          </span>
-        </div>
-        {rangeError && (
-          <p className="insights-inline-gap" role="alert">
-            {rangeError}
-          </p>
-        )}
-        <div className="insights-filter-row">
+          <span className="insights-filter-sep" aria-hidden="true" />
           <label className="insights-inline-field">
             <span>Typ</span>
             <select
@@ -487,107 +478,156 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
               ))}
             </select>
           </label>
-          <span className="insights-muted">
+          <span className="insights-muted insights-filter-count">
             {data
-              ? `${filteredEvents.length} von ${data.events.length} Terminen · ${revisions} mit Revision > 1 · Stand ${fmtDate(data.generatedAt, profile)}`
+              ? `${filteredEvents.length}/${data.events.length} Termine · ${revisions} mit Revision > 1 · ${fmtDateOnly(range.from, p.locale)} bis ${fmtDateOnly(range.to, p.locale)}`
               : "Termine werden geladen …"}
           </span>
         </div>
+        {rangeError && (
+          <p className="insights-inline-gap" role="alert">
+            {rangeError}
+          </p>
+        )}
       </section>
 
-      <div className="insights-calendar-layout">
-        <section
-          className="insights-card insights-calendar-events"
-          aria-label="Makrotermine"
-        >
-          <PanelHeader
-            title="Termine"
-            subtitle={
-              data
-                ? `${data.range.from} bis ${data.range.to} · lokale Zeit ${p.zone}`
-                : "Kalenderdaten werden geladen"
-            }
-            actions={
-              data ? (
-                <AsOf ms={data.generatedAt} profile={profile} label="Abruf" />
-              ) : undefined
-            }
-          />
-          <div className="insights-card-body">
-            {resource.loading && !data && (
-              <Loading label="Kalender wird geladen …" />
-            )}
-            {resource.error && (
-              <ErrorNote
-                message={resource.error}
-                onRetry={resource.reload}
-                stale={Boolean(data)}
-              />
-            )}
-            {data && data.events.length === 0 && (
-              <EmptyState
-                icon={<CalendarDays aria-hidden="true" />}
-                title="Keine Termine im Zeitraum geladen."
-              >
-                Die Kalenderquelle lieferte für {data.range.from} bis{" "}
-                {data.range.to} keine Einträge. Es werden keine Termine
-                erfunden.
-              </EmptyState>
-            )}
-            {data && data.events.length > 0 && filteredEvents.length === 0 && (
-              <EmptyState title="Keine Termine für diese Filter.">
-                {data.events.length} Termine sind geladen, aber keiner passt zu
-                Typ, Bedeutung und Region. Filter zurücksetzen, um alle zu
-                sehen.
-              </EmptyState>
-            )}
-            {data && filteredEvents.length > 0 && (
-              <div className="insights-table-scroll">
-                <table className="insights-table insights-calendar-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Typ / Region</th>
-                      <th scope="col">Bedeutung</th>
-                      <th scope="col">Termin</th>
-                      <th scope="col">Lokale Zeit ({p.zone})</th>
-                      <th scope="col">Aktuell</th>
-                      <th scope="col">Schätzung</th>
-                      <th scope="col">Vorperiode</th>
-                      <th scope="col">Revision</th>
-                      <th scope="col">Quelle / Stand</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredEvents.map((event) => (
-                      <EventRow
-                        key={event.id}
-                        event={event}
-                        profile={profile}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {data && (
-              <p className="insights-fineprint">
-                Status: „bestätigt“, „geschätzt“ und „unbekannt“ werden aus der
-                Quelle übernommen. Ganztägige Termine haben keine Uhrzeit und
-                werden nicht in eine Zeitzone verschoben. Revisionsnummern und
-                Änderungszeiten stammen aus der Quelle; fehlende Werte bleiben
-                „—“.
-              </p>
-            )}
-          </div>
-        </section>
-
-        {data && <YieldCurveCard curve={data.yieldCurve} profile={profile} />}
-      </div>
+      {resource.loading && !data && (
+        <Loading label="Kalender wird geladen …" />
+      )}
+      {resource.error && (
+        <ErrorNote
+          message={resource.error}
+          onRetry={resource.reload}
+          stale={Boolean(data)}
+        />
+      )}
 
       {data && (
-        <GapList gaps={data.gaps} title="Datenlücken & Hinweise (Kalender)" />
+        <>
+          <div className="insights-calendar-layout">
+            <section
+              className="insights-card insights-calendar-events"
+              aria-label="Makrotermine"
+            >
+              <PanelHeader
+                title="Termine"
+                subtitle={`${fmtDateOnly(data.range.from, p.locale)} bis ${fmtDateOnly(data.range.to, p.locale)} · lokale Zeit ${p.zone}`}
+                actions={
+                  <AsOf ms={data.generatedAt} profile={profile} label="Abruf" />
+                }
+              />
+              <div className="insights-card-body insights-calendar-list-body">
+                {data.events.length === 0 && (
+                  <EmptyState
+                    icon={<CalendarDays aria-hidden="true" />}
+                    title="Keine Termine im Zeitraum geladen."
+                  >
+                    Die Kalenderquelle lieferte für{" "}
+                    {fmtDateOnly(data.range.from, p.locale)} bis{" "}
+                    {fmtDateOnly(data.range.to, p.locale)} keine Einträge.
+                  </EmptyState>
+                )}
+                {data.events.length > 0 && filteredEvents.length === 0 && (
+                  <EmptyState title="Keine Termine für diese Filter.">
+                    {data.events.length} Termine sind geladen, aber keiner passt
+                    zu Typ, Bedeutung und Region.
+                  </EmptyState>
+                )}
+                {filteredEvents.length > 0 && (
+                  <ul className="insights-event-list">
+                    {filteredEvents.map((event) => {
+                      const active = selectedEvent?.id === event.id;
+                      return (
+                        <li key={event.id}>
+                          <button
+                            type="button"
+                            className={
+                              active
+                                ? "insights-event-item insights-event-item-active"
+                                : "insights-event-item"
+                            }
+                            onClick={() => setSelectedId(event.id)}
+                            aria-current={active ? "true" : undefined}
+                          >
+                            <span className="insights-event-when">
+                              <strong>{eventWhen(event, profile)}</strong>
+                              <small>
+                                {event.allDay || event.time === null
+                                  ? "ganztägig"
+                                  : p.zone}
+                              </small>
+                            </span>
+                            <span className="insights-event-main">
+                              <span className="insights-event-title">
+                                {event.title}
+                              </span>
+                              <span className="insights-event-meta">
+                                <Badge
+                                  tone={
+                                    event.type === "centralbank"
+                                      ? "info"
+                                      : "neutral"
+                                  }
+                                >
+                                  {CALENDAR_TYPE_LABELS[event.type] ??
+                                    event.type}
+                                </Badge>
+                                <Badge
+                                  tone={
+                                    event.importance === "high"
+                                      ? "warn"
+                                      : event.importance === "medium"
+                                        ? "info"
+                                        : "muted"
+                                  }
+                                >
+                                  {IMPORTANCE_LABELS[event.importance] ??
+                                    event.importance}
+                                </Badge>
+                                <span>
+                                  {event.country ?? "Region unbekannt"}
+                                  {event.currency ? ` · ${event.currency}` : ""}
+                                  {event.revision > 1
+                                    ? ` · Rev. ${event.revision}`
+                                    : ""}
+                                </span>
+                              </span>
+                            </span>
+                            <ArrowUpRight
+                              className="insights-event-chevron"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            <aside className="insights-calendar-side">
+              {selectedEvent ? (
+                <EventDetail event={selectedEvent} profile={profile} />
+              ) : (
+                <section className="insights-card insights-calendar-detail">
+                  <PanelHeader title="Termindetails" />
+                  <div className="insights-card-body">
+                    <EmptyState title="Kein Termin ausgewählt.">
+                      Wähle links einen Termin aus, um Details zu Status,
+                      Werten und Revision zu sehen.
+                    </EmptyState>
+                  </div>
+                </section>
+              )}
+              <YieldCurveCard curve={data.yieldCurve} profile={profile} />
+            </aside>
+          </div>
+
+          <GapList gaps={data.gaps} title="Datenlücken & Hinweise (Kalender)" />
+          <SourceList sources={data.sources} profile={profile} />
+        </>
       )}
-      {data && <SourceList sources={data.sources} profile={profile} />}
     </div>
   );
 }

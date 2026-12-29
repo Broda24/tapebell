@@ -15,6 +15,7 @@ import {
   type ProcessResult,
   type Quote,
   type Series,
+  TICKET_DRAFT_KEY,
 } from "./api";
 import { EChart } from "./charts";
 import {
@@ -24,6 +25,7 @@ import {
   fmtQty,
   fmtQuoteTime,
   fmtSignedMoney,
+  parseLocalDecimal,
 } from "./format";
 import { useLoad } from "./hooks";
 import {
@@ -39,6 +41,7 @@ import {
   FinLoading,
   FinNotice,
   FinPageHead,
+  FinTabs,
 } from "./ui";
 
 interface BarPoint {
@@ -162,7 +165,7 @@ function ReplayChart({
       ],
     };
   }, [visible, interval, locale, zone]);
-  return <EChart option={option} height={300} label={label} />;
+  return <EChart option={option} height={320} label={label} />;
 }
 
 function AccountSimulation({
@@ -215,6 +218,26 @@ function AccountSimulation({
   const [stepping, setStepping] = useState(false);
   const [playing, setPlaying] = useState(false);
   const steppingRef = useRef(false);
+  const [chartSymbol, setChartSymbol] = useState(
+    (symbol || p.watchlist[0] || "").toUpperCase(),
+  );
+  const [chartInterval, setChartInterval] = useState("5");
+  const [chartSeries, setChartSeries] = useState<Series | null>(null);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState("");
+  const [orderTab, setOrderTab] = useState<"orders" | "journal" | "history">(
+    "orders",
+  );
+  const [ticketSide, setTicketSide] = useState<"buy" | "sell">("buy");
+  const [ticketType, setTicketType] = useState<"market" | "limit" | "stop">(
+    "market",
+  );
+  const [ticketQty, setTicketQty] = useState("");
+  const [ticketLimit, setTicketLimit] = useState("");
+  const [ticketStop, setTicketStop] = useState("");
+  const [ticketTif, setTicketTif] = useState<"gtc" | "day">("gtc");
+  const [ticketError, setTicketError] = useState("");
+  const accountMode = account?.mode ?? null;
 
   const clock = account?.clock ?? null;
   const replayEnd = account?.replayEnd ?? null;
@@ -261,7 +284,105 @@ function AccountSimulation({
     setReplaySymbol("");
     setPlaying(false);
     setStepping(false);
+    setTicketError("");
   }, [accountId]);
+
+  useEffect(() => {
+    if (accountMode !== "paper") {
+      setChartSeries(null);
+      setChartError("");
+      setChartLoading(false);
+      return;
+    }
+    const clean = chartSymbol.trim().toUpperCase();
+    if (!SYMBOL_RE.test(clean)) {
+      setChartSeries(null);
+      setChartError("Symbol ungültig.");
+      setChartLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setChartLoading(true);
+    setChartError("");
+    bars(clean, chartInterval, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setChartSeries(result);
+        if (!result.bars.length)
+          setChartError("Der Marktdienst lieferte keine Bars.");
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setChartSeries(null);
+        setChartError(
+          cause instanceof Error
+            ? cause.message
+            : "Chartdaten nicht verfügbar.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChartLoading(false);
+      });
+    return () => controller.abort();
+  }, [accountMode, chartInterval, chartSymbol]);
+
+  function openTicket() {
+    if (!account) return;
+    setTicketError("");
+    const symbolForOrder =
+      account.mode === "replay"
+        ? (replaySymbol || replayInput).trim().toUpperCase()
+        : chartSymbol.trim().toUpperCase();
+    if (!SYMBOL_RE.test(symbolForOrder)) {
+      setTicketError("Symbol ungültig.");
+      return;
+    }
+    const quantity = parseLocalDecimal(ticketQty, "quantity");
+    if (!quantity || quantity.startsWith("-") || quantity === "0") {
+      setTicketError("Stückzahl muss eine positive Dezimalzahl sein.");
+      return;
+    }
+    const draft: Record<string, unknown> = {
+      symbol: symbolForOrder,
+      side: ticketSide,
+      type: ticketType,
+      quantity,
+      timeInForce: ticketTif,
+    };
+    if (ticketType === "limit") {
+      const limit = parseLocalDecimal(ticketLimit, "price");
+      if (!limit || limit.startsWith("-") || limit === "0") {
+        setTicketError("Limitpreis muss eine positive Dezimalzahl sein.");
+        return;
+      }
+      draft.limitPrice = limit;
+    }
+    if (ticketType === "stop") {
+      const stop = parseLocalDecimal(ticketStop, "price");
+      if (!stop || stop.startsWith("-") || stop === "0") {
+        setTicketError("Stopppreis muss eine positive Dezimalzahl sein.");
+        return;
+      }
+      draft.stopPrice = stop;
+    }
+    try {
+      sessionStorage.setItem(TICKET_DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      setTicketError(
+        "Ticket konnte nicht an die Orderprüfung übergeben werden.",
+      );
+      return;
+    }
+    go("D11", symbolForOrder, {
+      accountId,
+      interval:
+        account.mode === "replay"
+          ? series
+            ? seriesInterval
+            : interval
+          : chartInterval,
+    });
+  }
 
   async function cancel(order: OrderView) {
     if (
@@ -469,7 +590,7 @@ function AccountSimulation({
 
   return (
     <div className="fin-stack">
-      <div className="fin-account-bar">
+      <div className="fin-account-bar fin-account-bar-compact">
         <div className="fin-account-meta">
           <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
             {account.mode === "replay"
@@ -483,7 +604,7 @@ function AccountSimulation({
             Startkapital{" "}
             {fmtMoney(account.capital, account.currency, p.locale, p.privacy)} ·
             Gebühren {account.feeBps} bp · Slippage {account.slippageBps} bp ·
-            Liquiditätsanteil {account.participationBps} bp
+            Liquidität {account.participationBps} bp
           </small>
           {account.mode === "replay" && account.clock !== null && (
             <small>
@@ -506,16 +627,16 @@ function AccountSimulation({
       {actionError && <FinNotice tone="danger">{actionError}</FinNotice>}
       {notice && <FinNotice tone="info">{notice}</FinNotice>}
 
-      <div className="fin-metrics">
+      <div className="fin-metrics fin-kpi-row">
         <div className="fin-metric">
           <span>Guthaben</span>
           <strong>
             {fmtMoney(snapshot.cash, account.currency, p.locale, p.privacy)}
           </strong>
-          <small>Aus Fills abgeleitet (kein Doppelbuchen bei Neustart)</small>
+          <small>Aus Fills abgeleitet</small>
         </div>
         <div className="fin-metric">
-          <span>Realisierter Gewinn/Verlust</span>
+          <span>Realisiert</span>
           <strong>
             {fmtSignedMoney(
               snapshot.realizedPnl,
@@ -524,9 +645,7 @@ function AccountSimulation({
               p.privacy,
             )}
           </strong>
-          <small>
-            Average Cost inkl. Kaufgebühren, Verkaufsgebühren abgezogen
-          </small>
+          <small>Average Cost inkl. Gebühren</small>
         </div>
         <div className="fin-metric">
           <span>Offene Orders</span>
@@ -534,76 +653,187 @@ function AccountSimulation({
           <small>{snapshot.orders.length} Orders insgesamt</small>
         </div>
         <div className="fin-metric">
-          <span>Fills im Journal</span>
+          <span>Fills</span>
           <strong>{snapshot.fills.length}</strong>
-          <small>Idempotent je Order und Marktzeit</small>
+          <small>idempotent je Order und Marktzeit</small>
         </div>
       </div>
 
-      {account.mode === "paper" && (
-        <Panel
-          title="Live-Simulation (Paper)"
-          action={
-            <small>
-              Nur aktuelle, unverzögerte Kurse; Slippage und Gebühren je Fill.
-            </small>
-          }
-        >
-          <div className="fin-sim-actions">
-            <p className="fin-hint">
-              Offene Market-, Limit-, Stop- und Bracket-Orders werden gegen
-              aktuelle Kurse geprüft. Market-Orders werden beim Anlegen in der
-              Orderprüfung sofort ausgeführt; offene Orders verarbeitet dieser
-              Schritt mit echten Kursen des Marktdienstes. Verzögerte, veraltete
-              oder fehlende Kurse werden je Symbol ausgewiesen und nicht
-              ausgeführt. Jede Marktzeit wird je Konto nur einmal verarbeitet.
-            </p>
-            <div className="fin-row fin-wrap">
-              <Button
-                className="primary"
-                onClick={() => void processOpenOrders()}
-                disabled={busyAction || openOrders.length === 0}
-              >
-                <StepForward />
-                {busyAction
-                  ? "Kurse werden verarbeitet …"
-                  : `Offene Orders mit Kursen verarbeiten (${openOrders.length})`}
-              </Button>
-              <Button
-                onClick={() => void loadPositionQuotes()}
-                disabled={quotesBusy || snapshot.positions.length === 0}
-              >
-                <RefreshCw />
-                {quotesBusy ? "Kurse werden geladen …" : "Positionskurse laden"}
-              </Button>
-              <Button onClick={() => go("D11", symbol, { accountId })}>
-                Order prüfen
-              </Button>
+      <div className="fin-sim-layout">
+        <div className="fin-stack fin-sim-main">
+          <Panel
+            title={`Chart · ${account.mode === "replay" ? replaySymbol || replayInput || "—" : chartSymbol || "—"}`}
+            action={
+              account.mode === "paper" ? (
+                <div className="fin-row fin-wrap fin-chart-controls">
+                  <input
+                    className="fin-inline-input"
+                    list="sim-symbols"
+                    value={chartSymbol}
+                    onChange={(event) =>
+                      setChartSymbol(event.target.value.trim().toUpperCase())
+                    }
+                    placeholder="Symbol"
+                    aria-label="Chart-Symbol"
+                  />
+                  <datalist id="sim-symbols">
+                    {[...new Set([symbol, ...p.watchlist].filter(Boolean))].map(
+                      (entry) => (
+                        <option key={entry} value={entry} />
+                      ),
+                    )}
+                  </datalist>
+                  <select
+                    className="fin-inline-select"
+                    value={chartInterval}
+                    onChange={(event) => setChartInterval(event.target.value)}
+                    aria-label="Chart-Intervall"
+                  >
+                    {intervals.map((item) => (
+                      <option key={item} value={item}>
+                        {intervalLabel(item)}
+                      </option>
+                    ))}
+                  </select>
+                  {chartSeries && (
+                    <FinBadge tone={chartSeries.delayed ? "warn" : "ok"}>
+                      {chartSeries.feed}
+                      {chartSeries.delayed ? " · verzögert" : ""}
+                    </FinBadge>
+                  )}
+                </div>
+              ) : series ? (
+                <FinBadge tone="info">
+                  {visibleBars.length} geschlossene Bars sichtbar
+                </FinBadge>
+              ) : undefined
+            }
+          >
+            <div className="fin-sim-chart-body">
+              {account.mode === "paper" ? (
+                <>
+                  {chartLoading && !chartSeries && (
+                    <FinLoading label="Chartdaten werden geladen …" />
+                  )}
+                  {chartError && (
+                    <FinNotice tone="warn">
+                      Chartdaten nicht verfügbar: {chartError}
+                    </FinNotice>
+                  )}
+                  {chartSeries && chartSeries.bars.length > 0 ? (
+                    <>
+                      <ReplayChart
+                        bars={chartSeries.bars}
+                        interval={chartInterval}
+                        locale={p.locale}
+                        zone={p.zone}
+                        label={`Kerzenchart ${chartSymbol} ${chartInterval}`}
+                      />
+                      <small className="fin-hint">
+                        {chartSeries.bars.length} Bars · {chartSeries.currency}{" "}
+                        · Marktdaten für Chart und Ticket-Symbol.
+                      </small>
+                    </>
+                  ) : (
+                    !chartLoading &&
+                    !chartError && (
+                      <FinEmpty>
+                        Keine Bars für {chartSymbol || "dieses Symbol"} im
+                        gewählten Intervall.
+                      </FinEmpty>
+                    )
+                  )}
+                </>
+              ) : series ? (
+                visibleBars.length > 0 ? (
+                  <>
+                    <ReplayChart
+                      bars={visibleBars}
+                      interval={seriesInterval}
+                      locale={p.locale}
+                      zone={p.zone}
+                      label={`Replay-Kerzenchart ${replaySymbol} bis zur Replay-Uhrzeit`}
+                    />
+                    <small className="fin-hint">
+                      {visibleBars.length} geschlossene Bars bis zur Replay-Uhr
+                      · Feed {series.feed}
+                      {lastVisible
+                        ? ` · letzter Schluss ${fmtPrice(lastVisible.close, p.locale)}`
+                        : ""}
+                    </small>
+                  </>
+                ) : (
+                  <FinEmpty>
+                    Noch keine geschlossenen Bars bis zur Replay-Uhrzeit
+                    sichtbar. Rechts Bars laden und „Nächster Bar“ verwenden.
+                  </FinEmpty>
+                )
+              ) : (
+                <FinEmpty>
+                  Replay-Bars rechts laden, um den Chart bis zur Replay-Uhrzeit
+                  anzuzeigen.
+                </FinEmpty>
+              )}
             </div>
-            {quoteIssues.length > 0 && (
-              <FinNotice tone="warn">
-                Kurse nicht für alle Positionen verfügbar:{" "}
-                {quoteIssues.join(" · ")}
-              </FinNotice>
+          </Panel>
+
+          <Panel
+            title={`Positionen (${snapshot.positions.length})`}
+            action={<small>Average Cost inkl. Kaufgebühren</small>}
+          >
+            <PositionsTable
+              snapshot={snapshot}
+              locale={p.locale}
+              privacy={p.privacy}
+            />
+            {account.mode === "paper" && quoteIssues.length > 0 && (
+              <div className="fin-inline-note">
+                <FinNotice tone="warn">
+                  Kurse nicht für alle Positionen verfügbar:{" "}
+                  {quoteIssues.join(" · ")}
+                </FinNotice>
+              </div>
             )}
-            {snapshot.positions.length > 0 &&
+            {account.mode === "paper" &&
+              snapshot.positions.length > 0 &&
               Object.keys(positionQuotes).length > 0 && (
-                <div className="fin-table-wrap">
-                  <table className="fin-table">
-                    <thead>
-                      <tr>
-                        <th>Symbol</th>
-                        <th>Stückzahl</th>
-                        <th>Kurs</th>
-                        <th>Kurszeit · Feed</th>
-                        <th>Indikativer Marktwert</th>
-                        <th>Unrealisiert (indikativ)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {snapshot.positions.map((pos) => {
-                        const quote = positionQuotes[pos.symbol];
-                        if (!quote) {
+                <div className="fin-valuation-block">
+                  <h3 className="fin-depth-title">Indikative Bewertung</h3>
+                  <div className="fin-table-wrap">
+                    <table className="fin-table">
+                      <thead>
+                        <tr>
+                          <th>Symbol</th>
+                          <th>Stückzahl</th>
+                          <th>Kurs</th>
+                          <th>Kurszeit · Feed</th>
+                          <th>Indikativer Marktwert</th>
+                          <th>Unrealisiert (indikativ)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {snapshot.positions.map((pos) => {
+                          const quote = positionQuotes[pos.symbol];
+                          if (!quote) {
+                            return (
+                              <tr key={pos.symbol}>
+                                <td>
+                                  <strong>{pos.symbol}</strong>
+                                </td>
+                                <td>
+                                  {fmtQty(pos.quantity, p.locale, p.privacy)}
+                                </td>
+                                <td colSpan={4}>
+                                  <FinBadge tone="warn">
+                                    Kurs nicht verfügbar
+                                  </FinBadge>
+                                </td>
+                              </tr>
+                            );
+                          }
+                          const qty = new Decimal(pos.quantity);
+                          const marketValue = qty.mul(quote.price);
+                          const unrealized = marketValue.minus(pos.costBasis);
                           return (
                             <tr key={pos.symbol}>
                               <td>
@@ -612,236 +842,329 @@ function AccountSimulation({
                               <td>
                                 {fmtQty(pos.quantity, p.locale, p.privacy)}
                               </td>
-                              <td colSpan={4}>
-                                <FinBadge tone="warn">
-                                  Kurs nicht verfügbar
-                                </FinBadge>
+                              <td>
+                                {fmtPrice(quote.price, p.locale)}{" "}
+                                {quote.currency}{" "}
+                                {quote.delayed && (
+                                  <FinBadge tone="warn">Verzögert</FinBadge>
+                                )}
+                              </td>
+                              <td>
+                                {fmtQuoteTime(quote.time, p.locale, p.zone)} ·{" "}
+                                {quote.feed}
+                              </td>
+                              <td>
+                                {fmtMoney(
+                                  marketValue.toFixed(2),
+                                  account.currency,
+                                  p.locale,
+                                  p.privacy,
+                                )}
+                              </td>
+                              <td>
+                                {fmtSignedMoney(
+                                  unrealized.toFixed(2),
+                                  account.currency,
+                                  p.locale,
+                                  p.privacy,
+                                )}
                               </td>
                             </tr>
                           );
-                        }
-                        const qty = new Decimal(pos.quantity);
-                        const marketValue = qty.mul(quote.price);
-                        const unrealized = marketValue.minus(pos.costBasis);
-                        return (
-                          <tr key={pos.symbol}>
-                            <td>
-                              <strong>{pos.symbol}</strong>
-                            </td>
-                            <td>{fmtQty(pos.quantity, p.locale, p.privacy)}</td>
-                            <td>
-                              {fmtPrice(quote.price, p.locale)} {quote.currency}{" "}
-                              {quote.delayed && (
-                                <FinBadge tone="warn">Verzögert</FinBadge>
-                              )}
-                            </td>
-                            <td>
-                              {fmtQuoteTime(quote.time, p.locale, p.zone)} ·{" "}
-                              {quote.feed}
-                            </td>
-                            <td>
-                              {fmtMoney(
-                                marketValue.toFixed(2),
-                                account.currency,
-                                p.locale,
-                                p.privacy,
-                              )}
-                            </td>
-                            <td>
-                              {fmtSignedMoney(
-                                unrealized.toFixed(2),
-                                account.currency,
-                                p.locale,
-                                p.privacy,
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                   <small className="fin-hint">
-                    Indikativ mit zuletzt geladenen Kursen; keine Ausführung und
-                    keine Buchung durch diese Anzeige. Delayed Kennzeichnung
-                    beachten.
+                    Indikativ; keine Ausführung und keine Buchung durch diese
+                    Anzeige. Delayed Kennzeichnung beachten.
                   </small>
                 </div>
               )}
-          </div>
-        </Panel>
-      )}
+          </Panel>
 
-      {account.mode === "replay" && (
-        <Panel
-          title="Replay-Steuerung (eigene Uhr, getrennt vom Paper-Konto)"
-          action={
-            <small>
-              Es werden nur Bars bis zur Replay-Uhrzeit angezeigt und
-              verarbeitet.
-            </small>
-          }
-        >
-          <div className="fin-sim-actions">
-            <p className="fin-hint">
-              Replay nutzt historische Kursdaten und eine eigene Uhr.
-              Bar-Zeitstempel sind Öffnungszeiten: Eine Bar gilt erst als
-              geschlossen, wenn Öffnungszeit + Bardauer ≤ Replay-Uhr.
-              „Nächster Bar“ rückt die Uhr auf die Schlusszeit der nächsten Bar
-              vor; offene Bars werden weder angezeigt noch verarbeitet. Orders
-              werden in der Orderprüfung mit dem Replay-Konto angelegt und
-              handeln nur in Bars, die nach dem Orderzeitpunkt öffneten.
-              Teilfüllungen entstehen durch den Liquiditätsanteil
-              (Anteil × Bar-Volumen). Das normale Paper-Konto bleibt unberührt.
-              Bei einem Bar, der Take-Profit und Stop-Loss gleichzeitig berührt,
-              wird konservativ zuerst der Stop-Loss ausgeführt.
-            </p>
-            <div className="fin-row fin-wrap fin-replay-loader">
-              <Field label="Symbol">
-                <input
-                  value={replayInput}
-                  maxLength={31}
-                  placeholder="z. B. AAPL"
-                  onChange={(event) =>
-                    setReplayInput(event.target.value.toUpperCase())
-                  }
-                />
-              </Field>
-              <Field label="Intervall">
-                <select
-                  value={interval}
-                  onChange={(event) => setInterval(event.target.value)}
-                >
-                  {intervals.map((item) => (
-                    <option key={item} value={item}>
-                      {intervalLabel(item)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Button
-                onClick={() => void loadReplaySeries()}
-                disabled={seriesBusy || stepping}
-              >
-                {seriesBusy ? "Bars werden geladen …" : "Replay-Bars laden"}
-              </Button>
-              <Button onClick={state.reload} disabled={state.loading}>
-                Konto neu laden
-              </Button>
-            </div>
-            {seriesError && <FinNotice tone="danger">{seriesError}</FinNotice>}
-            {series && (
-              <>
-                <div className="fin-summary-strip">
-                  <FinBadge tone="info">
-                    {replaySymbol} · {intervalLabel(seriesInterval)}
-                  </FinBadge>
-                  <FinBadge tone="ok">Feed {series.feed}</FinBadge>
-                  <FinBadge tone="ok">Währung {series.currency}</FinBadge>
-                  <FinBadge tone={series.delayed ? "warn" : "muted"}>
-                    {series.delayed ? "Historisch/verzögert" : "Unverzögert"}
-                  </FinBadge>
-                  <small>
-                    {visibleBars.length} geschlossene(r) Bar(s) bis zur
-                    Replay-Uhrzeit sichtbar
-                    {lastVisible
-                      ? ` · letzter sichtbarer Schluss ${fmtPrice(lastVisible.close, p.locale)}`
-                      : ""}
-                  </small>
+          <Panel
+            title="Orders & Journal"
+            action={
+              <FinTabs
+                label="Simulationsdetails"
+                active={orderTab}
+                onChange={setOrderTab}
+                items={[
+                  {
+                    id: "orders",
+                    label: `Offene Orders (${openOrders.length})`,
+                  },
+                  {
+                    id: "journal",
+                    label: `Journal (${snapshot.fills.length})`,
+                  },
+                  { id: "history", label: "Orderhistorie" },
+                ]}
+              />
+            }
+          >
+            {orderTab === "orders" && (
+              <OpenOrdersTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+                busyId={busyOrderId}
+                onCancel={cancel}
+              />
+            )}
+            {orderTab === "journal" && (
+              <FillsTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+                privacy={p.privacy}
+              />
+            )}
+            {orderTab === "history" && (
+              <OrderHistoryTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+              />
+            )}
+          </Panel>
+        </div>
+
+        <aside className="fin-stack fin-sim-side">
+          <Panel
+            title="Ticket"
+            action={<FinBadge tone="muted">Paper only</FinBadge>}
+          >
+            <div className="fin-ticket-panel">
+              {account.mode === "paper" ? (
+                <Field label="Symbol">
+                  <input
+                    list="sim-symbols"
+                    value={chartSymbol}
+                    onChange={(event) =>
+                      setChartSymbol(event.target.value.trim().toUpperCase())
+                    }
+                    placeholder="z. B. AAPL"
+                  />
+                </Field>
+              ) : (
+                <div className="fin-ticket-symbol">
+                  <span>Symbol (Replay)</span>
+                  <strong>{replaySymbol || replayInput || "—"}</strong>
                 </div>
+              )}
+              <div className="fin-grid fin-grid-2">
+                <Field label="Seite">
+                  <select
+                    value={ticketSide}
+                    onChange={(event) =>
+                      setTicketSide(event.target.value as "buy" | "sell")
+                    }
+                  >
+                    <option value="buy">Kauf</option>
+                    <option value="sell">Verkauf</option>
+                  </select>
+                </Field>
+                <Field label="Ordertyp">
+                  <select
+                    value={ticketType}
+                    onChange={(event) =>
+                      setTicketType(
+                        event.target.value as "market" | "limit" | "stop",
+                      )
+                    }
+                  >
+                    <option value="market">Market</option>
+                    <option value="limit">Limit</option>
+                    <option value="stop">Stop</option>
+                  </select>
+                </Field>
+                <Field label="Stückzahl">
+                  <input
+                    inputMode="decimal"
+                    value={ticketQty}
+                    placeholder="z. B. 10"
+                    onChange={(event) => setTicketQty(event.target.value)}
+                  />
+                </Field>
+                <Field label="Gültigkeit">
+                  <select
+                    value={ticketTif}
+                    onChange={(event) =>
+                      setTicketTif(event.target.value as "gtc" | "day")
+                    }
+                  >
+                    <option value="gtc">GTC</option>
+                    <option value="day">Tag</option>
+                  </select>
+                </Field>
+                {ticketType === "limit" && (
+                  <Field label="Limitpreis">
+                    <input
+                      inputMode="decimal"
+                      value={ticketLimit}
+                      onChange={(event) => setTicketLimit(event.target.value)}
+                    />
+                  </Field>
+                )}
+                {ticketType === "stop" && (
+                  <Field label="Stopppreis">
+                    <input
+                      inputMode="decimal"
+                      value={ticketStop}
+                      onChange={(event) => setTicketStop(event.target.value)}
+                    />
+                  </Field>
+                )}
+              </div>
+              {ticketError && (
+                <FinNotice tone="danger">{ticketError}</FinNotice>
+              )}
+              <Button className="primary" onClick={openTicket}>
+                Weiter zur Orderprüfung
+              </Button>
+              <p className="fin-hint">
+                Unverbindlich: Im nächsten Schritt folgen Kursprüfung, Kaufkraftprüfung und
+                die ausdrückliche Orderbestätigung. Kein automatisches Absenden.
+              </p>
+            </div>
+          </Panel>
+
+          {account.mode === "paper" ? (
+            <Panel
+              title="Live-Simulation (Paper)"
+              action={<small>nur aktuelle, unverzögerte Kurse</small>}
+            >
+              <div className="fin-sim-actions fin-sim-actions-compact">
+                <p className="fin-hint">
+                  Offene Market-, Limit-, Stop- und Bracket-Orders werden gegen
+                  aktuelle Kurse geprüft; verzögerte oder fehlende Kurse werden
+                  nicht ausgeführt.
+                </p>
                 <div className="fin-row fin-wrap">
                   <Button
                     className="primary"
-                    onClick={() =>
-                      nextBar &&
-                      void stepReplay(barCloseMs(nextBar, seriesInterval))
-                    }
-                    disabled={!nextBar || stepping || replayEnded}
+                    onClick={() => void processOpenOrders()}
+                    disabled={busyAction || openOrders.length === 0}
                   >
-                    <SkipForward />
-                    {stepping ? "Bar wird verarbeitet …" : "Nächster Bar"}
+                    <StepForward />
+                    {busyAction
+                      ? "Kurse werden verarbeitet …"
+                      : `Offene Orders verarbeiten (${openOrders.length})`}
                   </Button>
                   <Button
-                    onClick={() => setPlaying((value) => !value)}
-                    disabled={!nextBar || replayEnded}
+                    onClick={() => void loadPositionQuotes()}
+                    disabled={quotesBusy || snapshot.positions.length === 0}
                   >
-                    {playing ? <Pause /> : <Play />}
-                    {playing ? "Pause" : "Abspielen"}
+                    <RefreshCw />
+                    {quotesBusy
+                      ? "Kurse werden geladen …"
+                      : "Positionskurse laden"}
                   </Button>
-                  <Button
-                    onClick={() =>
-                      go("D11", replaySymbol || replayInput, {
-                        accountId,
-                        interval: series ? seriesInterval : interval,
-                      })
-                    }
-                  >
-                    Order prüfen
-                  </Button>
-                  {replayEnded && (
-                    <FinBadge tone="muted">Replay-Endzeit erreicht</FinBadge>
-                  )}
                 </div>
-                {visibleBars.length > 0 ? (
-                  <ReplayChart
-                    bars={visibleBars}
-                    interval={seriesInterval}
-                    locale={p.locale}
-                    zone={p.zone}
-                    label={`Replay-Kerzenchart ${replaySymbol} bis zur Replay-Uhrzeit`}
-                  />
-                ) : (
-                  <FinEmpty>
-                    Noch keine geschlossenen Bars bis zur Replay-Uhrzeit
-                    sichtbar. Bars laden und mit „Nächster Bar“ die Replay-Uhr
-                    auf die Schlusszeit der nächsten Bar vorrücken.
-                  </FinEmpty>
+              </div>
+            </Panel>
+          ) : (
+            <Panel
+              title="Replay-Steuerung"
+              action={<small>nur geschlossene Bars bis zur Replay-Uhr</small>}
+            >
+              <div className="fin-sim-actions fin-sim-actions-compact">
+                <div className="fin-row fin-wrap fin-replay-loader">
+                  <Field label="Symbol">
+                    <input
+                      value={replayInput}
+                      maxLength={31}
+                      placeholder="z. B. AAPL"
+                      onChange={(event) =>
+                        setReplayInput(event.target.value.toUpperCase())
+                      }
+                    />
+                  </Field>
+                  <Field label="Intervall">
+                    <select
+                      value={interval}
+                      onChange={(event) => setInterval(event.target.value)}
+                    >
+                      {intervals.map((item) => (
+                        <option key={item} value={item}>
+                          {intervalLabel(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Button
+                    onClick={() => void loadReplaySeries()}
+                    disabled={seriesBusy || stepping}
+                  >
+                    {seriesBusy ? "Bars werden geladen …" : "Replay-Bars laden"}
+                  </Button>
+                </div>
+                {seriesError && (
+                  <FinNotice tone="danger">{seriesError}</FinNotice>
                 )}
-                <small className="fin-hint">
-                  Angezeigt und verarbeitet werden ausschließlich geschlossene
-                  Bars mit Öffnungszeit + Bardauer ≤ Replay-Uhr. Offene oder
-                  zukünftige Bars weist die API ab; Orders handeln nur in Bars,
-                  die nach dem Orderzeitpunkt öffneten.
-                </small>
-              </>
-            )}
-          </div>
-        </Panel>
-      )}
-
-      <Panel title="Offene Orders">
-        <OpenOrdersTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-          busyId={busyOrderId}
-          onCancel={cancel}
-        />
-      </Panel>
-
-      <Panel title="Positionen">
-        <PositionsTable
-          snapshot={snapshot}
-          locale={p.locale}
-          privacy={p.privacy}
-        />
-      </Panel>
-
-      <Panel title="Journal (Fills)">
-        <FillsTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-          privacy={p.privacy}
-        />
-      </Panel>
-
-      <Panel title="Orderhistorie">
-        <OrderHistoryTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-        />
-      </Panel>
+                {series && (
+                  <>
+                    <div className="fin-summary-strip">
+                      <FinBadge tone="info">
+                        {replaySymbol} · {intervalLabel(seriesInterval)}
+                      </FinBadge>
+                      <FinBadge tone="ok">Feed {series.feed}</FinBadge>
+                      <FinBadge tone="ok">Währung {series.currency}</FinBadge>
+                      <FinBadge tone={series.delayed ? "warn" : "muted"}>
+                        {series.delayed
+                          ? "Historisch/verzögert"
+                          : "Unverzögert"}
+                      </FinBadge>
+                    </div>
+                    <div className="fin-row fin-wrap">
+                      <Button
+                        className="primary"
+                        onClick={() =>
+                          nextBar &&
+                          void stepReplay(barCloseMs(nextBar, seriesInterval))
+                        }
+                        disabled={!nextBar || stepping || replayEnded}
+                      >
+                        <SkipForward />
+                        {stepping ? "Bar wird verarbeitet …" : "Nächster Bar"}
+                      </Button>
+                      <Button
+                        onClick={() => setPlaying((value) => !value)}
+                        disabled={!nextBar || replayEnded}
+                      >
+                        {playing ? <Pause /> : <Play />}
+                        {playing ? "Pause" : "Abspielen"}
+                      </Button>
+                      <Button
+                        onClick={() =>
+                          go("D11", replaySymbol || replayInput, {
+                            accountId,
+                            interval: series ? seriesInterval : interval,
+                          })
+                        }
+                      >
+                        Order prüfen
+                      </Button>
+                      {replayEnded && (
+                        <FinBadge tone="muted">
+                          Replay-Endzeit erreicht
+                        </FinBadge>
+                      )}
+                    </div>
+                    <small className="fin-hint">
+                      Orders handeln nur in Bars, die nach dem Orderzeitpunkt
+                      öffneten; Teilfüllungen über den Liquiditätsanteil. Offene
+                      oder zukünftige Bars weist die API ab.
+                    </small>
+                  </>
+                )}
+              </div>
+            </Panel>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -878,7 +1201,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Paper Trading & Simulation"
-        subtitle="Paper-Simulation mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Ausschließlich Simulation – keine Verbindung zu einem Broker."
+        subtitle="Paper-Simulation mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Keine Broker-Anbindung."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -897,7 +1220,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
             })
           }
         >
-          Order prüfen
+          Neue Order
         </Button>
       </FinPageHead>
 

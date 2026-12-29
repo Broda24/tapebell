@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { CircleAlert, RefreshCw } from "lucide-react";
 import { Button, Field, Panel } from "@tapebell/ui";
-import type { FeatureProps } from "../feature";
+import { bars as fetchBars, type FeatureProps, type Series } from "../feature";
 import { fin, type DepthResponse } from "./api";
+import { EChart } from "./charts";
 import {
   fmtDateTime,
   fmtDecimal,
@@ -23,10 +24,16 @@ import {
 
 const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
 
+const CHART_INTERVALS = ["1", "5", "15", "60", "D"] as const;
+
 export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
   const initial = (incomingSymbol || p.watchlist[0] || "").toUpperCase();
   const [input, setInput] = useState(initial);
   const [active, setActive] = useState(initial);
+  const [chartInterval, setChartInterval] = useState("5");
+  const [series, setSeries] = useState<Series | null>(null);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState("");
   const valid = SYMBOL_RE.test(active);
 
   const dataState = useLoad<DepthResponse | null>(
@@ -48,6 +55,88 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
     setActive(next);
   }
 
+  useEffect(() => {
+    if (!valid) {
+      setSeries(null);
+      setChartError("");
+      setChartLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setChartLoading(true);
+    setChartError("");
+    fetchBars(active, chartInterval, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setSeries(result);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setSeries(null);
+        setChartError(
+          cause instanceof Error
+            ? cause.message
+            : "Chartdaten nicht verfügbar.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChartLoading(false);
+      });
+    return () => controller.abort();
+  }, [active, chartInterval, valid]);
+
+  const chartOption = useMemo(() => {
+    const points = series?.bars ?? [];
+    if (!points.length) return null;
+    const intraday = chartInterval !== "D";
+    const labels = points.map((bar) =>
+      new Intl.DateTimeFormat(p.locale, {
+        timeZone: p.zone,
+        day: "2-digit",
+        month: "2-digit",
+        ...(intraday
+          ? { hour: "2-digit", minute: "2-digit" }
+          : { year: "2-digit" }),
+      }).format(new Date(bar.time)),
+    );
+    return {
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 58, right: 14, top: 14, bottom: 28 },
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: "#1c1d20",
+        borderColor: "#34353b",
+        textStyle: { color: "#f0f1f4", fontSize: 12 },
+      },
+      xAxis: {
+        type: "category",
+        data: labels,
+        boundaryGap: true,
+        axisLabel: { color: "#a1a3ad", fontSize: 10, hideOverlap: true },
+        axisLine: { lineStyle: { color: "#2a2b30" } },
+      },
+      yAxis: {
+        scale: true,
+        axisLabel: { color: "#a1a3ad", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#2a2b30" } },
+      },
+      series: [
+        {
+          type: "candlestick",
+          name: `${active} ${chartInterval}`,
+          data: points.map((bar) => [bar.open, bar.close, bar.low, bar.high]),
+          itemStyle: {
+            color: "#65dabc",
+            color0: "#ff909c",
+            borderColor: "#65dabc",
+            borderColor0: "#ff909c",
+          },
+        },
+      ],
+    };
+  }, [active, chartInterval, p.locale, p.zone, series]);
+
   const data = dataState.data ?? null;
   const quote = data?.quote ?? null;
   const depth = data?.depth ?? null;
@@ -57,7 +146,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Orderbuch"
-        subtitle="Echte Marktdaten: Top-of-Book und Trades sowie optional ein fester L2-Feed für Preistiefe. Fehlende Tiefe, fehlende Berechtigungen und nicht konfigurierte Quellen werden eindeutig ausgewiesen – es werden keine Stufen oder Trades erfunden."
+        subtitle="Chart, Top-of-Book, Markttiefe und Time & Sales aus echten Marktdaten. Fehlende Quellen werden ausgewiesen; es werden keine Stufen oder Trades erfunden."
       >
         <Button
           onClick={dataState.reload}
@@ -88,15 +177,15 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
           <Button type="submit">Anzeigen</Button>
         </form>
         <small>
-          Das Symbol wird an die Orderprüfung übergeben. Top-of-Book und Trades
-          kommen aus dem Marktdienst (nur Marktdaten, kein Handel).
+          Symbol wird an die Orderprüfung übergeben. Nur Marktdaten, kein
+          Handel.
         </small>
       </div>
 
       {!valid && (
         <FinNotice tone="warn">
-          Bitte ein gültiges Symbol eingeben, um Orderbuch und Time & Sales zu
-          laden.
+          Bitte ein gültiges Symbol eingeben, um Chart, Orderbuch und Time &
+          Sales zu laden.
         </FinNotice>
       )}
       {valid && dataState.error && (
@@ -106,119 +195,173 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
         <FinLoading label="Orderbuch, Tiefe und Time & Sales werden geladen …" />
       )}
 
-      {valid && data && depth && trades && (
-        <div className="fin-stack">
-          <Panel
-            title={`Top-of-Book · ${data.symbol}`}
-            action={
-              quote ? (
-                quote.delayed ? (
-                  <FinBadge tone="warn">Verzögert</FinBadge>
-                ) : (
-                  <FinBadge tone="ok">Unverzögert</FinBadge>
-                )
-              ) : undefined
-            }
-          >
-            {quote ? (
-              <div className="fin-quote">
-                <div>
-                  <span>Geld (Bid)</span>
-                  <strong>
-                    {fmtPrice(quote.bid, p.locale)} {quote.currency}
-                  </strong>
+      {valid && (
+        <div className="fin-depth-layout">
+          <div className="fin-stack">
+            <Panel
+              title={`Chart · ${active}`}
+              action={
+                <div className="fin-row fin-wrap">
+                  {quote &&
+                    (quote.delayed ? (
+                      <FinBadge tone="warn">Verzögert</FinBadge>
+                    ) : (
+                      <FinBadge tone="ok">Unverzögert</FinBadge>
+                    ))}
+                  <select
+                    className="fin-inline-select"
+                    value={chartInterval}
+                    onChange={(e) => setChartInterval(e.target.value)}
+                    aria-label="Chart-Intervall"
+                  >
+                    {CHART_INTERVALS.map((item) => (
+                      <option key={item} value={item}>
+                        {item === "D" ? "1 Tag" : `${item} Min`}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div>
-                  <span>Brief (Ask)</span>
-                  <strong>
-                    {fmtPrice(quote.ask, p.locale)} {quote.currency}
-                  </strong>
+              }
+            >
+              {quote ? (
+                <div className="fin-quote-strip">
+                  <div>
+                    <span>Geld</span>
+                    <strong>
+                      {fmtPrice(quote.bid, p.locale)} {quote.currency}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Brief</span>
+                    <strong>
+                      {fmtPrice(quote.ask, p.locale)} {quote.currency}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Spread</span>
+                    <strong>
+                      {fmtPrice(
+                        Number(quote.ask) - Number(quote.bid),
+                        p.locale,
+                      )}{" "}
+                      {quote.currency}
+                      {Number(quote.bid) > 0 && Number(quote.ask) > 0
+                        ? ` (${fmtWeight(
+                            (Number(quote.ask) - Number(quote.bid)) /
+                              ((Number(quote.ask) + Number(quote.bid)) / 2),
+                            p.locale,
+                          )})`
+                        : ""}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Letzter</span>
+                    <strong>
+                      {fmtPrice(quote.price, p.locale)} {quote.currency}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Zeit · Feed</span>
+                    <strong>
+                      {fmtQuoteTime(quote.time, p.locale, p.zone)} ·{" "}
+                      {quote.feed}
+                    </strong>
+                  </div>
+                  <small>
+                    Vollständiger Zeitstempel:{" "}
+                    {fmtDateTime(quote.time, p.locale, p.zone)} · Top-of-Book
+                    (eine Preisstufe je Seite).
+                  </small>
                 </div>
-                <div>
-                  <span>Spread</span>
-                  <strong>
-                    {fmtPrice(Number(quote.ask) - Number(quote.bid), p.locale)}{" "}
-                    {quote.currency}
-                    {Number(quote.bid) > 0 && Number(quote.ask) > 0
-                      ? ` (${fmtWeight(
-                          (Number(quote.ask) - Number(quote.bid)) /
-                            ((Number(quote.ask) + Number(quote.bid)) / 2),
-                          p.locale,
-                        )})`
-                      : ""}
-                  </strong>
+              ) : (
+                <div className="fin-missing fin-missing-compact">
+                  <CircleAlert />
+                  <div>
+                    <strong>Kein Top-of-Book-Kurs verfügbar</strong>
+                    <p>
+                      {data?.quoteError ??
+                        "Der Marktdienst liefert für dieses Symbol aktuell keinen Geld-/Briefkurs."}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <span>Mitte (abgeleitet)</span>
-                  <strong>
-                    {fmtPrice(
-                      (Number(quote.bid) + Number(quote.ask)) / 2,
-                      p.locale,
-                    )}{" "}
-                    {quote.currency}
-                  </strong>
-                </div>
-                <div>
-                  <span>Letzter Kurs</span>
-                  <strong>
-                    {fmtPrice(quote.price, p.locale)} {quote.currency}
-                  </strong>
-                </div>
-                <div>
-                  <span>Zeit · Feed</span>
-                  <strong>
-                    {fmtQuoteTime(quote.time, p.locale, p.zone)} · {quote.feed}
-                  </strong>
-                </div>
-                <small>
-                  Vollständiger Zeitstempel:{" "}
-                  {fmtDateTime(quote.time, p.locale, p.zone)}. Serverseitig über
-                  die Marktroute geladen; eine Preisstufe je Seite
-                  (Top-of-Book).
-                </small>
+              )}
+              <div className="fin-depth-chart-body">
+                {chartLoading && !series && (
+                  <p className="fin-status">Chartdaten werden geladen …</p>
+                )}
+                {chartError && (
+                  <div className="fin-alert" role="alert">
+                    <span>Chartdaten nicht verfügbar: {chartError}</span>
+                  </div>
+                )}
+                {!chartLoading && !chartError && chartOption && (
+                  <>
+                    <EChart
+                      option={chartOption}
+                      height={342}
+                      label={`Kerzenchart ${active} ${chartInterval}`}
+                    />
+                    <small className="fin-hint">
+                      {series?.bars.length ?? 0} Bars · {series?.feed ?? "—"} ·{" "}
+                      {series?.currency ?? "—"} ·{" "}
+                      {series?.delayed
+                        ? "verzögert"
+                        : "nicht als verzögert markiert"}
+                    </small>
+                  </>
+                )}
+                {!chartLoading &&
+                  !chartError &&
+                  !chartOption &&
+                  series &&
+                  series.bars.length === 0 && (
+                    <FinEmpty>
+                      Für {active} liefert der Marktdienst im gewählten
+                      Intervall keine Bars.
+                    </FinEmpty>
+                  )}
               </div>
-            ) : (
-              <div className="fin-missing">
-                <CircleAlert />
-                <div>
-                  <strong>Kein Top-of-Book-Kurs verfügbar</strong>
-                  <p>
-                    {data.quoteError ??
-                      "Der Marktdienst liefert für dieses Symbol aktuell keinen Geld-/Briefkurs."}
-                  </p>
-                </div>
-              </div>
-            )}
-          </Panel>
+            </Panel>
+          </div>
 
-          <div className="fin-two-col">
+          <div className="fin-stack">
             <Panel
               title="Markttiefe (Level 2)"
               action={
-                depth.available ? (
-                  <FinBadge tone={depth.stale ? "warn" : "ok"}>
-                    {depth.stale ? "Veraltet" : "Aktuell"}
-                    {depth.delayed ? " · verzögert" : ""}
-                  </FinBadge>
-                ) : (
-                  <FinBadge tone={depth.configured ? "danger" : "muted"}>
-                    {depth.configured
-                      ? "Nicht verfügbar"
-                      : "Nicht konfiguriert"}
-                  </FinBadge>
-                )
+                depth ? (
+                  depth.available ? (
+                    <FinBadge tone={depth.stale ? "warn" : "ok"}>
+                      {depth.stale ? "Veraltet" : "Aktuell"}
+                      {depth.delayed ? " · verzögert" : ""}
+                    </FinBadge>
+                  ) : (
+                    <FinBadge tone={depth.configured ? "danger" : "muted"}>
+                      {depth.configured
+                        ? "Nicht verfügbar"
+                        : "Nicht konfiguriert"}
+                    </FinBadge>
+                  )
+                ) : undefined
               }
             >
-              {depth.available ? (
+              {!data ? (
+                <p className="fin-note">Wird mit dem Orderbuch geladen.</p>
+              ) : !depth ? (
+                <div className="fin-missing fin-missing-compact">
+                  <CircleAlert />
+                  <div>
+                    <strong>Markttiefe nicht verfügbar</strong>
+                    <p>Der Marktdienst lieferte keine Tiefe.</p>
+                  </div>
+                </div>
+              ) : depth.available ? (
                 <>
                   <div className="fin-summary-strip">
                     <FinBadge tone="info">Feed {depth.feed}</FinBadge>
                     <small>
                       Stand {fmtDateTime(depth.time, p.locale, p.zone)}
                       {depth.delayed ? " · verzögert" : " · unverzögert"}
-                      {depth.stale
-                        ? " · älter als 30 s (als veraltet markiert)"
-                        : ""}
+                      {depth.stale ? " · älter als 30 s" : ""}
                     </small>
                   </div>
                   <div className="fin-depth-grid">
@@ -266,9 +409,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                   </div>
                   <small className="fin-hint">
                     {depth.bids.length} Geld- und {depth.asks.length}{" "}
-                    Briefstufen aus dem konfigurierten L2-Feed. Werte werden
-                    unverändert aus der Feed-Antwort übernommen (vertraglich
-                    geprüft: sortierte Stufen, keine überkreuzten Kurse).
+                    Briefstufen aus dem L2-Feed, unverändert übernommen.
                   </small>
                 </>
               ) : (
@@ -281,13 +422,10 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                         : "Kein L2-Feed konfiguriert"}
                     </strong>
                     <p>
-                      {depth.error ??
+                      {(depth.configured && depth.error) ||
                         "Der optionale L2-Feed ist nicht eingerichtet."}{" "}
-                      Mehrere Preisstufen werden weder aus Top-of-Book geschätzt
-                      noch erfunden.
-                    </p>
-                    <p>
-                      Für echte Tiefe sind außerdem Datenrechte und Freigabe der Datenquelle
+                      Preisstufen werden weder geschätzt noch erfunden. Für
+                      echte Tiefe sind Datenrechte und Freigabe der Quelle
                       nötig.
                     </p>
                     <div className="fin-row">
@@ -312,21 +450,35 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
             <Panel
               title="Time & Sales"
               action={
-                trades.available ? (
-                  <FinBadge tone={trades.delayed ? "warn" : "ok"}>
-                    {trades.feed ?? "alpaca"}
-                    {trades.delayed ? " · verzögert" : " · unverzögert"}
-                  </FinBadge>
-                ) : (
-                  <FinBadge tone={trades.configured ? "danger" : "muted"}>
-                    {trades.configured
-                      ? "Nicht verfügbar"
-                      : "Nicht konfiguriert"}
-                  </FinBadge>
-                )
+                data?.trades ? (
+                  data.trades.available ? (
+                    <FinBadge tone={data.trades.delayed ? "warn" : "ok"}>
+                      {data.trades.feed ?? "alpaca"}
+                      {data.trades.delayed ? " · verzögert" : " · unverzögert"}
+                    </FinBadge>
+                  ) : (
+                    <FinBadge
+                      tone={data.trades.configured ? "danger" : "muted"}
+                    >
+                      {data.trades.configured
+                        ? "Nicht verfügbar"
+                        : "Nicht konfiguriert"}
+                    </FinBadge>
+                  )
+                ) : undefined
               }
             >
-              {trades.available ? (
+              {!data ? (
+                <p className="fin-note">Wird mit dem Orderbuch geladen.</p>
+              ) : !trades ? (
+                <div className="fin-missing fin-missing-compact">
+                  <CircleAlert />
+                  <div>
+                    <strong>Time & Sales nicht verfügbar</strong>
+                    <p>Der Marktdienst lieferte keine Trade-Daten.</p>
+                  </div>
+                </div>
+              ) : trades.available ? (
                 trades.trades.length > 0 ? (
                   <>
                     <div className="fin-table-wrap fin-trades-table">
@@ -360,16 +512,14 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                       </table>
                     </div>
                     <small className="fin-hint">
-                      Bis zu 50 tatsächliche Trades, neueste zuerst
-                      (Quelle {trades.feed}). Keine simulierten oder
-                      aggregierten Trades. Paper-Ausführungen sind keine
-                      Markttrades und stehen getrennt im Journal.
+                      Bis zu 50 tatsächliche Trades, neueste zuerst (Quelle{" "}
+                      {trades.feed}). Keine simulierten Trades.
                     </small>
                   </>
                 ) : (
                   <FinEmpty>
-                    Für {data.symbol} wurden im abgefragten Bereich keine Trades
-                    geliefert. Es werden keine Trades erfunden.
+                    Für {data.symbol} wurden keine Trades geliefert. Es werden
+                    keine Trades erfunden.
                   </FinEmpty>
                 )
               ) : (
@@ -382,13 +532,8 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                         : "Marktdaten nicht konfiguriert"}
                     </strong>
                     <p>
-                      {trades.error ??
-                        "Keine Trade-Daten verfügbar. Die Liste bleibt leer; es werden keine Trades simuliert."}
-                    </p>
-                    <p>
-                      Die Datenquelle ist nicht konfiguriert. Es werden
-                      ausschließlich Marktdaten abgerufen, keine Handels- oder
-                      Paper-Endpunkte.
+                      {(trades.configured && trades.error) ||
+                        "Keine Trade-Daten verfügbar; es werden keine Trades simuliert."}
                     </p>
                     <div className="fin-row">
                       <Button
@@ -409,14 +554,15 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
               )}
             </Panel>
           </div>
-
-          <small className="fin-hint">
-            Datenstand der Antwort:{" "}
-            {fmtDateTime(data.generatedAt, p.locale, p.zone)}.{" "}
-            {fmtDecimal(depth.bids.length, p.locale, 0, 0)} Geldstufen,{" "}
-            {fmtDecimal(trades.trades.length, p.locale, 0, 0)} Trades geladen.
-          </small>
         </div>
+      )}
+
+      {valid && data && depth && trades && (
+        <small className="fin-hint">
+          Datenstand: {fmtDateTime(data.generatedAt, p.locale, p.zone)} ·{" "}
+          {fmtDecimal(depth.bids.length, p.locale, 0, 0)} Geldstufen ·{" "}
+          {fmtDecimal(trades.trades.length, p.locale, 0, 0)} Trades geladen.
+        </small>
       )}
     </div>
   );

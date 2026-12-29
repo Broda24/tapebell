@@ -1,7 +1,7 @@
 {
   "name": "@tapebell/alerts",
   "private": true,
-  "version": "0.9.5",
+  "version": "0.9.6",
   "type": "module",
   "description": "TAPEBELL Companion: prüft dauerhafte PineTS- und Preisalarme außerhalb des Browsers.",
   "engines": {

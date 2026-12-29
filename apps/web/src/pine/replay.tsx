@@ -453,180 +453,304 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
     }
   }
 
+  const cursorIndex =
+    currentCursor !== null
+      ? bars.findIndex((bar) => bar.time === currentCursor)
+      : -1;
+  const startIndexNumber = Number(startIndex);
+  const timelineProgress =
+    bars.length > 0
+      ? replay.active
+        ? ((cursorIndex >= 0 ? cursorIndex + 1 : 0) / bars.length) * 100
+        : 100
+      : 0;
+  const timelineStart =
+    bars.length > 0 &&
+    Number.isInteger(startIndexNumber) &&
+    startIndexNumber >= 0 &&
+    startIndexNumber < bars.length
+      ? (startIndexNumber / bars.length) * 100
+      : 0;
+
   return (
     <div className="pine-module pine-replay">
-      <header className="pine-head">
+      <header className="pine-head pine-head-compact">
         <div>
           <h1>Bar Replay</h1>
-          <p>
-            Vela-Replay über geladene Bars: pausieren, vorspulen und eine
-            getrennte Replay-Simulation ordern.
-          </p>
+          <p>Vela-Replay über geladene Bars mit getrennter Simulation.</p>
         </div>
         <div className="pine-head-tags">
           <span className="pine-tag">Vela Replay</span>
-          <span className="pine-tag">Vela</span>
           <span className="pine-tag">Replay-Simulation</span>
         </div>
       </header>
 
+      <div className="pine-panel pine-replay-transport">
+        <div className="pine-replay-fields">
+          <label className="pine-field pine-replay-symbol">
+            <span>Symbol</span>
+            <input
+              list="pine-replay-symbols"
+              value={symbol}
+              onChange={(event) =>
+                setSymbol(event.target.value.trim().toUpperCase())
+              }
+              aria-label="Symbol"
+            />
+            <datalist id="pine-replay-symbols">
+              {[...new Set([activeSymbol, ...p.watchlist].filter(Boolean))].map(
+                (entry) => (
+                  <option key={entry} value={entry} />
+                ),
+              )}
+            </datalist>
+          </label>
+          <label className="pine-field pine-replay-interval">
+            <span>Intervall</span>
+            <select
+              value={interval}
+              onChange={(event) => setInterval(event.target.value)}
+              aria-label="Intervall"
+            >
+              {INTERVAL_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {intervalLabel(option)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pine-field pine-replay-start-index">
+            <span>Start-Bar</span>
+            <input
+              type="number"
+              min={0}
+              max={Math.max(0, bars.length - 2)}
+              value={startIndex}
+              onChange={(event) => setStartIndex(event.target.value)}
+              disabled={replay.active || loading || !bars.length}
+              aria-label="Start-Bar Index"
+            />
+          </label>
+          <label className="pine-field pine-replay-speed">
+            <span>Tempo</span>
+            <select
+              value={speedMs}
+              onChange={(event) => setSpeedMs(event.target.value)}
+              aria-label="Replay-Tempo"
+            >
+              <option value="250">4 Bars/s</option>
+              <option value="1000">1 Bar/s</option>
+              <option value="2000">0,5 Bars/s</option>
+            </select>
+          </label>
+        </div>
+        <div className="pine-actions pine-replay-controls">
+          <Button
+            onClick={() => void startReplay()}
+            disabled={!barsData || !bars.length || loading || replay.active}
+            className="primary"
+          >
+            <Play />
+            Replay starten
+          </Button>
+          <Button
+            onClick={togglePlay}
+            disabled={
+              !replay.active || (replay.remaining === 0 && !replay.playing)
+            }
+          >
+            {replay.playing ? <Pause /> : <Play />}
+            {replay.playing ? "Pause" : "Abspielen"}
+          </Button>
+          <Button
+            onClick={stepOnce}
+            disabled={!replay.active || replay.remaining === 0}
+          >
+            <StepForward />
+            Schritt
+          </Button>
+          <Button
+            onClick={() => stepMany(5)}
+            disabled={!replay.active || replay.remaining === 0}
+          >
+            <FastForward />5 Bars
+          </Button>
+          <Button onClick={stopReplay} disabled={!replay.active}>
+            <Square />
+            Beenden
+          </Button>
+        </div>
+        <div
+          className="pine-replay-state pine-replay-state-inline"
+          role="status"
+        >
+          <strong>
+            {replay.active
+              ? replay.playing
+                ? "Replay läuft"
+                : "Replay pausiert"
+              : "Replay inaktiv"}
+          </strong>
+          <span>
+            {currentCursor !== null
+              ? formatDateTime(currentCursor, p.locale, p.zone)
+              : "—"}{" "}
+            · verbleibend: {replay.active ? replay.remaining : "—"} Bars
+          </span>
+        </div>
+        <div className="pine-replay-subline">
+          <span>
+            {loading
+              ? "Marktdaten werden geladen …"
+              : dataError
+                ? dataError
+                : barsData
+                  ? `${bars.length} Bars · ${barsData.feed} · ${barsData.currency} · ${barsData.delayed ? "verzögert" : "nicht als verzögert markiert"} · ${formatDateTime(barsData.fetchedAt, p.locale, p.zone)}`
+                  : !validSymbol
+                    ? "Symbol ungültig. Keine Kursdaten."
+                    : "Keine Marktdaten."}
+          </span>
+          {bars.length > 0 &&
+            Number.isInteger(startIndexNumber) &&
+            startIndexNumber >= 0 &&
+            startIndexNumber < bars.length && (
+              <span>
+                Start bei{" "}
+                {formatDateTime(bars[startIndexNumber]?.time, p.locale, p.zone)}{" "}
+                · {Math.max(0, bars.length - 1 - startIndexNumber)} Bars
+                verborgen
+              </span>
+            )}
+        </div>
+      </div>
+      {actionMessage && (
+        <div className="pine-error-box" role="alert">
+          <span>{actionMessage}</span>
+        </div>
+      )}
+
       <div className="pine-replay-body">
-        <aside className="pine-panel pine-replay-side">
-          <section className="pine-result-section">
-            <h2>Markt &amp; Replay</h2>
-            <div className="pine-field-row">
-              <label className="pine-field pine-grow">
-                <span>Symbol</span>
-                <input
-                  list="pine-replay-symbols"
-                  value={symbol}
-                  onChange={(event) =>
-                    setSymbol(event.target.value.trim().toUpperCase())
-                  }
-                  aria-label="Symbol"
-                />
-                <datalist id="pine-replay-symbols">
-                  {[
-                    ...new Set([activeSymbol, ...p.watchlist].filter(Boolean)),
-                  ].map((entry) => (
-                    <option key={entry} value={entry} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="pine-field">
-                <span>Intervall</span>
-                <select
-                  value={interval}
-                  onChange={(event) => setInterval(event.target.value)}
-                  aria-label="Intervall"
-                >
-                  {INTERVAL_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {intervalLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+        <section className="pine-panel pine-replay-chart">
+          {validSymbol && barsData && barsData.bars.length > 0 ? (
+            <div className="pine-replay-chart-wrap">
+              <div ref={canvasRef} className="pine-replay-canvas" />
+              <div className="pine-chart-foot">
+                <span>
+                  Chart: Vela {VELA_VERSION} · {intervalLabel(interval)}
+                </span>
+                <span>{barsData.feed}</span>
+                <span>{barsData.currency}</span>
+                <span>
+                  {barsData.delayed
+                    ? "verzögert"
+                    : "nicht als verzögert markiert"}
+                </span>
+                <span>EMA 20 · Vela</span>
+              </div>
             </div>
-            <p className="pine-muted pine-small">
-              {loading
-                ? "Marktdaten werden geladen …"
-                : dataError
-                  ? dataError
-                  : barsData
-                    ? `${bars.length} Bars · ${barsData.feed} · ${barsData.currency} · ${barsData.delayed ? "verzögert" : "nicht als verzögert markiert"} · geladen ${formatDateTime(barsData.fetchedAt, p.locale, p.zone)}`
+          ) : (
+            <div className="pine-empty">
+              <p>
+                {loading
+                  ? "Marktdaten werden geladen …"
+                  : dataError
+                    ? `${dataError} Es werden keine Kurse erfunden.`
                     : !validSymbol
                       ? "Symbol ungültig. Keine Kursdaten."
-                      : "Keine Marktdaten."}
-            </p>
-            <div className="pine-field-row">
-              <label className="pine-field pine-grow">
-                <span>Start-Bar (Index)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={Math.max(0, bars.length - 2)}
-                  value={startIndex}
-                  onChange={(event) => setStartIndex(event.target.value)}
-                  disabled={replay.active || loading || !bars.length}
-                  aria-label="Start-Bar Index"
-                />
-              </label>
-              <label className="pine-field">
-                <span>Tempo</span>
-                <select
-                  value={speedMs}
-                  onChange={(event) => setSpeedMs(event.target.value)}
-                  aria-label="Replay-Tempo"
-                >
-                  <option value="250">4 Bars/s</option>
-                  <option value="1000">1 Bar/s</option>
-                  <option value="2000">0,5 Bars/s</option>
-                </select>
-              </label>
+                      : "Keine Bars für Replay verfügbar."}
+              </p>
             </div>
-            {bars.length > 0 &&
-              Number.isInteger(Number(startIndex)) &&
-              Number(startIndex) >= 0 &&
-              Number(startIndex) < bars.length && (
-                <p className="pine-muted pine-small">
-                  Start bei{" "}
-                  {formatDateTime(
-                    bars[Number(startIndex)]?.time,
-                    p.locale,
-                    p.zone,
-                  )}{" "}
-                  · verborgen bleiben{" "}
-                  {Math.max(0, bars.length - 1 - Number(startIndex))} Bars.
-                </p>
-              )}
-            <div className="pine-actions pine-actions-wrap">
-              <Button
-                onClick={() => void startReplay()}
-                disabled={!barsData || !bars.length || loading || replay.active}
-                className="primary"
-              >
-                <Play />
-                Replay starten
-              </Button>
-              <Button
-                onClick={togglePlay}
-                disabled={
-                  !replay.active || (replay.remaining === 0 && !replay.playing)
-                }
-              >
-                {replay.playing ? <Pause /> : <Play />}
-                {replay.playing ? "Pause" : "Abspielen"}
-              </Button>
-              <Button
-                onClick={stepOnce}
-                disabled={!replay.active || replay.remaining === 0}
-              >
-                <StepForward />
-                Schritt
-              </Button>
-              <Button
-                onClick={() => stepMany(5)}
-                disabled={!replay.active || replay.remaining === 0}
-              >
-                <FastForward />5 Bars vor
-              </Button>
-              <Button onClick={stopReplay} disabled={!replay.active}>
-                <Square />
-                Replay beenden
-              </Button>
+          )}
+          {chartError && (
+            <div
+              className="pine-chart-note pine-chart-note-bottom"
+              role="alert"
+            >
+              <span>{chartError}</span>
             </div>
-            <div className="pine-replay-state" role="status">
-              <strong>
-                {replay.active
-                  ? replay.playing
-                    ? "Replay läuft"
-                    : "Replay pausiert"
-                  : "Replay inaktiv"}
-              </strong>
+          )}
+          {barsData && replay.active && replay.remaining === 0 && (
+            <div
+              className="pine-chart-note pine-chart-note-bottom"
+              role="status"
+            >
               <span>
-                Cursor:{" "}
-                {currentCursor !== null
-                  ? formatDateTime(currentCursor, p.locale, p.zone)
-                  : "—"}{" "}
-                · verbleibend: {replay.active ? replay.remaining : "—"} Bars
+                Letzte Bar erreicht. Replay beenden, um wieder die volle
+                Historie zu sehen.
               </span>
             </div>
-            {actionMessage && (
-              <div className="pine-error-box" role="alert">
-                <span>{actionMessage}</span>
-              </div>
-            )}
-            <p className="pine-muted pine-small">
-              Die Oberfläche zeigt ausschließlich Bars bis zum Replay-Cursor.
-              Verdeckte Bars stehen weder für Orders noch für die Anzeige zur
-              Verfügung. Indikatoren im Replay verwenden ausschließlich die
-              zurückgespulten Bars.
-            </p>
-          </section>
+          )}
+          <div className="pine-replay-timeline">
+            <div className="pine-replay-timeline-head">
+              <strong>Timeline</strong>
+              <span>
+                {bars.length
+                  ? replay.active && cursorIndex >= 0
+                    ? `Bar ${cursorIndex + 1} / ${bars.length}`
+                    : replay.active
+                      ? `Bar — / ${bars.length}`
+                      : `${bars.length} Bars geladen · Replay nicht gestartet`
+                  : "Keine Bars"}
+              </span>
+            </div>
+            <div
+              className="pine-replay-track"
+              role="img"
+              aria-label={
+                bars.length
+                  ? `Replay-Timeline: ${replay.active && cursorIndex >= 0 ? `Bar ${cursorIndex + 1} von ${bars.length}` : `${bars.length} Bars geladen`}`
+                  : "Replay-Timeline: keine Bars"
+              }
+            >
+              <div
+                className="pine-replay-track-start"
+                style={{ left: `${timelineStart}%` }}
+                title="Start-Bar"
+              />
+              <div
+                className="pine-replay-track-fill"
+                style={{ width: `${timelineProgress}%` }}
+              />
+              {replay.active && cursorIndex >= 0 && (
+                <div
+                  className="pine-replay-track-cursor"
+                  style={{
+                    left: `${((cursorIndex + 0.5) / bars.length) * 100}%`,
+                  }}
+                  title={`Cursor: ${formatDateTime(currentCursor!, p.locale, p.zone)}`}
+                />
+              )}
+            </div>
+            <div className="pine-replay-timeline-axis">
+              <span>
+                {bars.length
+                  ? formatDateTime(bars[0]!.time, p.locale, p.zone)
+                  : "—"}
+              </span>
+              <span className="pine-replay-timeline-bar">
+                {currentBar
+                  ? `O ${formatPrice(currentBar.open, p.locale)} · H ${formatPrice(currentBar.high, p.locale)} · L ${formatPrice(currentBar.low, p.locale)} · C ${formatPrice(currentBar.close, p.locale)}`
+                  : "Cursor: —"}
+              </span>
+              <span>
+                {bars.length
+                  ? formatDateTime(
+                      bars[bars.length - 1]!.time,
+                      p.locale,
+                      p.zone,
+                    )
+                  : "—"}
+              </span>
+            </div>
+          </div>
+        </section>
 
+        <aside className="pine-panel pine-replay-side">
           <section className="pine-result-section">
-            <h2>Replay-Simulation</h2>
+            <header className="pine-panel-head">
+              <h2>Replay-Simulation</h2>
+              <span className="pine-tag">lokal · keine Speicherung</span>
+            </header>
             <Button
               disabled={!currentBar || replay.playing}
               onClick={() => {
@@ -648,14 +772,12 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
               Replay-Konto ab Kerzenschluss vorbereiten
             </Button>
             <p className="pine-muted pine-small">
-              Pausiere das Replay. Paper Trading übernimmt Symbol, Intervall und Startzeit
-              für ein neues Konto. Lokale Trades und Bestände werden beim
-              Wechsel verworfen. Das Konto entsteht erst nach Bestätigung.
+              Pausiere das Replay. Paper Trading übernimmt Symbol, Intervall und
+              Startzeit; das Konto entsteht erst nach Bestätigung.
             </p>
             <p className="pine-muted pine-small">
-              Lokale Sitzung, getrennt vom normalen Paper-Konto.
-              Ausführung zum Schlusskurs der aktuellen Replay-Bar, ohne
-              Gebühren, Slippage, Leerverkäufe oder Hebel. Nichts wird
+              Lokale Sitzung ohne Gebühren, Slippage, Leerverkäufe oder Hebel.
+              Ausführung zum Schlusskurs der aktuellen Replay-Bar. Nichts wird
               gespeichert oder an einen Broker gesendet.
             </p>
             <div className="pine-field-row">
@@ -791,60 +913,6 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
             </div>
           </section>
         </aside>
-
-        <section className="pine-panel pine-replay-chart">
-          {validSymbol && barsData && barsData.bars.length > 0 ? (
-            <div className="pine-replay-chart-wrap">
-              <div ref={canvasRef} className="pine-replay-canvas" />
-              <div className="pine-chart-foot">
-                <span>
-                  Chart: Vela {VELA_VERSION} · {intervalLabel(interval)} ·{" "}
-                  {barsData.feed}
-                </span>
-                <span>{barsData.currency}</span>
-                <span>
-                  {barsData.delayed
-                    ? "Feed als verzögert markiert"
-                    : "Feed nicht als verzögert markiert"}
-                </span>
-                <span>
-                  EMA 20 · Vela
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="pine-empty">
-              <p>
-                {loading
-                  ? "Marktdaten werden geladen …"
-                  : dataError
-                    ? `${dataError} Es werden keine Kurse erfunden.`
-                    : !validSymbol
-                      ? "Symbol ungültig. Keine Kursdaten."
-                      : "Keine Bars für Replay verfügbar."}
-              </p>
-            </div>
-          )}
-          {chartError && (
-            <div
-              className="pine-chart-note pine-chart-note-bottom"
-              role="alert"
-            >
-              <span>{chartError}</span>
-            </div>
-          )}
-          {barsData && replay.active && replay.remaining === 0 && (
-            <div
-              className="pine-chart-note pine-chart-note-bottom"
-              role="status"
-            >
-              <span>
-                Letzte Bar erreicht. Replay beenden, um wieder die volle
-                Historie zu sehen.
-              </span>
-            </div>
-          )}
-        </section>
       </div>
     </div>
   );

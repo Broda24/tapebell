@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, Building2, Search } from "lucide-react";
 import { Button } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
+import { EChart, CHART_COLORS } from "./charts";
 import {
   EARNINGS_SESSION_LABELS,
   EARNINGS_STATUS_LABELS,
   fmtAge,
+  fmtCompact,
   fmtDate,
   fmtDateOnly,
   fmtNumber,
@@ -18,6 +20,7 @@ import {
   EmptyState,
   ErrorNote,
   GapList,
+  InsightsTabs,
   Loading,
   PanelHeader,
   useResource,
@@ -65,7 +68,25 @@ function periodKey(period: FinancialPeriod): string {
 
 function periodTitle(period: FinancialPeriod, locale: string): string {
   const type = period.periodType === "quarter" ? "Quartal" : "Geschäftsjahr";
-  return `${period.fiscalPeriod ?? type} · ${fmtDateOnly(period.periodEnd, locale)}`;
+  const date = fmtDateOnly(period.periodEnd, locale);
+  const label = period.fiscalPeriod ?? type;
+  return label === date ? label : `${label} · ${date}`;
+}
+
+function periodOptionLabel(period: FinancialPeriod, locale: string): string {
+  const unit = periodUnit(period);
+  const date = fmtDateOnly(period.periodEnd, locale);
+  const head =
+    period.fiscalPeriod && period.fiscalPeriod !== date
+      ? `${period.fiscalPeriod} · ${date}`
+      : date;
+  return `${head} · ${unit}`;
+}
+
+function marginPercent(value: number | null, revenue: number | null): number | null {
+  return revenue !== null && revenue !== 0 && value !== null
+    ? Number(((value / revenue) * 100).toFixed(2))
+    : null;
 }
 
 function periodUnit(period: FinancialPeriod | null): string {
@@ -389,6 +410,168 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
   );
   const canCompare = comparable(leftPeriod, rightPeriod) && !samePeriod;
 
+  const chartPeriods = useMemo(() => {
+    const sorted = [...periodsOfType].sort((a, b) =>
+      a.periodEnd.localeCompare(b.periodEnd),
+    );
+    const latest = sorted[sorted.length - 1] ?? null;
+    if (!latest) return [];
+    const latestUnit = periodUnit(latest).toUpperCase();
+    if (latestUnit === "UNBEKANNT") return sorted;
+    return sorted.filter((period) => comparable(period, latest));
+  }, [periodsOfType]);
+  const chartUnit = chartPeriods.length
+    ? periodUnit(chartPeriods[chartPeriods.length - 1])
+    : "unbekannt";
+  const excludedChartPeriods = periodsOfType.length - chartPeriods.length;
+
+  const revenueOption = useMemo(() => {
+    if (!chartPeriods.length) return null;
+    const labels = chartPeriods.map((period) =>
+      period.fiscalPeriod ??
+      fmtDateOnly(period.periodEnd, profile.locale),
+    );
+    const hasValue = chartPeriods.some(
+      (period) =>
+        period.values.revenue !== null || period.values.netIncome !== null,
+    );
+    if (!hasValue) return null;
+    return {
+      backgroundColor: "transparent",
+      tooltip: { trigger: "axis" as const },
+      legend: {
+        top: 0,
+        textStyle: { color: CHART_COLORS.muted, fontSize: 10 },
+        data: ["Umsatz", "Nettogewinn"],
+      },
+      grid: { left: 54, right: 12, top: 30, bottom: 24 },
+      xAxis: {
+        type: "category" as const,
+        data: labels,
+        axisLabel: {
+          color: CHART_COLORS.muted,
+          fontSize: 10,
+          interval: 0,
+          hideOverlap: true,
+        },
+        axisLine: { lineStyle: { color: CHART_COLORS.line } },
+      },
+      yAxis: {
+        type: "value" as const,
+        axisLabel: {
+          color: CHART_COLORS.muted,
+          fontSize: 10,
+          formatter: (value: number) => fmtCompact(value, profile.locale),
+        },
+        splitLine: { lineStyle: { color: CHART_COLORS.line } },
+      },
+      series: [
+        {
+          name: "Umsatz",
+          type: "bar" as const,
+          barMaxWidth: 18,
+          itemStyle: { color: CHART_COLORS.accent },
+          data: chartPeriods.map((period) => period.values.revenue),
+        },
+        {
+          name: "Nettogewinn",
+          type: "bar" as const,
+          barMaxWidth: 18,
+          itemStyle: { color: CHART_COLORS.up },
+          data: chartPeriods.map((period) => period.values.netIncome),
+        },
+      ],
+    };
+  }, [chartPeriods, profile.locale]);
+
+  const profitabilityOption = useMemo(() => {
+    if (!chartPeriods.length) return null;
+    const series = [
+      {
+        name: "Bruttomarge",
+        color: CHART_COLORS.accent,
+        values: chartPeriods.map((period) =>
+          marginPercent(period.values.grossProfit, period.values.revenue),
+        ),
+      },
+      {
+        name: "Operative Marge",
+        color: CHART_COLORS.warn,
+        values: chartPeriods.map((period) =>
+          marginPercent(period.values.operatingIncome, period.values.revenue),
+        ),
+      },
+      {
+        name: "Nettomarge",
+        color: CHART_COLORS.up,
+        values: chartPeriods.map((period) =>
+          marginPercent(period.values.netIncome, period.values.revenue),
+        ),
+      },
+      {
+        name: "FCF-Marge",
+        color: CHART_COLORS.down,
+        values: chartPeriods.map((period) =>
+          marginPercent(period.values.freeCashFlow, period.values.revenue),
+        ),
+      },
+    ];
+    if (series.every((item) => item.values.every((value) => value === null)))
+      return null;
+    const labels = chartPeriods.map((period) =>
+      period.fiscalPeriod ??
+      fmtDateOnly(period.periodEnd, profile.locale),
+    );
+    return {
+      backgroundColor: "transparent",
+      tooltip: { trigger: "axis" as const },
+      legend: {
+        top: 0,
+        textStyle: { color: CHART_COLORS.muted, fontSize: 10 },
+        data: series.map((item) => item.name),
+      },
+      grid: { left: 48, right: 12, top: 30, bottom: 24 },
+      xAxis: {
+        type: "category" as const,
+        data: labels,
+        axisLabel: {
+          color: CHART_COLORS.muted,
+          fontSize: 10,
+          interval: 0,
+          hideOverlap: true,
+        },
+        axisLine: { lineStyle: { color: CHART_COLORS.line } },
+      },
+      yAxis: {
+        type: "value" as const,
+        axisLabel: {
+          color: CHART_COLORS.muted,
+          fontSize: 10,
+          formatter: "{value} %",
+        },
+        splitLine: { lineStyle: { color: CHART_COLORS.line } },
+      },
+      series: series.map((item) => ({
+        name: item.name,
+        type: "line" as const,
+        smooth: false,
+        symbolSize: 5,
+        connectNulls: false,
+        itemStyle: { color: item.color },
+        lineStyle: { color: item.color, width: 2 },
+        data: item.values,
+      })),
+    };
+  }, [chartPeriods, profile.locale]);
+
+  const leftMargin =
+    leftPeriod !== null
+      ? marginPercent(leftPeriod.values.netIncome, leftPeriod.values.revenue)
+      : null;
+  const leftRevenue = leftPeriod?.values.revenue ?? null;
+  const leftNetIncome = leftPeriod?.values.netIncome ?? null;
+  const leftEps = leftPeriod?.values.epsDiluted ?? null;
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const next = input.trim().toUpperCase();
@@ -403,22 +586,17 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
 
   return (
     <div className="insights-root insights-page insights-fundamentals">
-      <header className="insights-page-head">
-        <div>
+      <InsightsTabs page="D26" go={go} />
+      <header className="insights-page-head insights-compact-head">
+        <div className="insights-headline">
           <h1>Fundamentaldaten</h1>
-          <p>
-            Berichtsperioden vergleichen, Einheiten und fehlende Werte
-            unterscheiden und Earnings-Termine mit Status „bestätigt“,
-            „geschätzt“ oder „unbekannt“ einordnen. Quelle ist der yfinance
-            Berichtsperioden und Termine werden getrennt ausgewiesen.
-          </p>
+          <span className="insights-head-meta">
+            Berichtsperioden, Margen und Earnings-Termine
+          </span>
         </div>
         <div className="insights-page-actions">
           <Button type="button" onClick={() => go("D25")}>
             Kalender <ArrowUpRight aria-hidden="true" />
-          </Button>
-          <Button type="button" onClick={() => go("D00")}>
-            Dashboard <ArrowUpRight aria-hidden="true" />
           </Button>
         </div>
       </header>
@@ -473,8 +651,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
         )}
         {!active && (
           <p className="insights-fineprint">
-            Wähle ein Watchlist-Symbol oder gib ein Symbol ein. Ohne Symbol
-            werden keine Fundamentaldaten geladen.
+            Wähle ein Watchlist-Symbol oder gib ein Symbol ein.
           </p>
         )}
       </section>
@@ -482,47 +659,68 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
       {active && (
         <>
           <section
-            className="insights-meta-strip insights-fundamentals-meta"
-            aria-label="Quelle und Berichtsperiode"
+            className="insights-card insights-company-strip"
+            aria-label="Unternehmen und Kennzahlen"
           >
-            <div>
-              <span className="insights-meta-label">Unternehmen</span>
+            <div className="insights-company-id">
               <strong>{data?.name ?? active}</strong>
-              <small>
-                Symbol {active} · Berichtswährung{" "}
-                {data?.currency ?? "unbekannt"}
-              </small>
-            </div>
-            <div>
-              <span className="insights-meta-label">Quelle</span>
-              <strong>{data?.source ?? "Datenquelle"}</strong>
-              <small>
-                Abruf{" "}
+              <span>
+                {active}
+                {data?.currency ? ` · ${data.currency}` : ""}
+                {data?.source ? ` · ${data.source}` : ""}
                 {data?.asOf
-                  ? `${fmtDate(data.asOf, profile)} (${fmtAge(data.asOf)})`
-                  : "noch nicht geladen"}
-              </small>
-            </div>
-            <div>
-              <span className="insights-meta-label">Perioden</span>
-              <strong>
+                  ? ` · Stand ${fmtDate(data.asOf, profile)} (${fmtAge(data.asOf)})`
+                  : ""}
                 {data
-                  ? `${quarterCount} Quartale · ${annualCount} Geschäftsjahre`
-                  : "wird geladen"}
-              </strong>
-              <small>
-                Neueste zuerst; Vergleich nur bei gleicher Währung und Einheit.
-              </small>
+                  ? ` · ${quarterCount} Q / ${annualCount} GJ · ${data.earnings.length} Termine`
+                  : ""}
+              </span>
             </div>
-            <div>
-              <span className="insights-meta-label">Earnings-Termine</span>
-              <strong>
-                {data ? `${data.earnings.length} geladen` : "wird geladen"}
-              </strong>
-              <small>
-                Terminstatus und Schätzungen bleiben getrennt von
-                Berichtsperioden.
-              </small>
+            <div className="insights-company-metrics">
+              <div>
+                <span>Umsatz</span>
+                <strong>
+                  {leftRevenue === null ? (
+                    <Dash />
+                  ) : (
+                    fmtCompact(leftRevenue, profile.locale)
+                  )}
+                </strong>
+                <small>{leftPeriod ? periodTitle(leftPeriod, profile.locale) : "—"}</small>
+              </div>
+              <div>
+                <span>Nettogewinn</span>
+                <strong>
+                  {leftNetIncome === null ? (
+                    <Dash />
+                  ) : (
+                    fmtCompact(leftNetIncome, profile.locale)
+                  )}
+                </strong>
+                <small>{periodUnit(leftPeriod)}</small>
+              </div>
+              <div>
+                <span>Nettomarge</span>
+                <strong>
+                  {leftMargin === null ? (
+                    <Dash />
+                  ) : (
+                    `${fmtNumber(leftMargin, profile.locale, 2)} %`
+                  )}
+                </strong>
+                <small>Nettogewinn / Umsatz</small>
+              </div>
+              <div>
+                <span>EPS verwässert</span>
+                <strong>
+                  {leftEps === null ? (
+                    <Dash />
+                  ) : (
+                    fmtNumber(leftEps, profile.locale, Math.abs(leftEps) < 100 ? 4 : 2)
+                  )}
+                </strong>
+                <small>je Aktie</small>
+              </div>
             </div>
           </section>
 
@@ -541,6 +739,57 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
 
           {data && (
             <>
+              {data.periods.length > 0 && (
+                <div className="insights-fundamentals-charts">
+                  <section
+                    className="insights-card insights-fundamental-chart"
+                    aria-label="Umsatz und Nettogewinn"
+                  >
+                    <PanelHeader
+                      title="Umsatz & Gewinn"
+                      subtitle={`${activeType === "quarter" ? "Quartale" : "Geschäftsjahre"} in ${chartUnit}${excludedChartPeriods > 0 ? ` · ${excludedChartPeriods} Periode(n) mit abweichender Einheit ausgeblendet` : ""}`}
+                    />
+                    <div className="insights-card-body">
+                      {revenueOption ? (
+                        <EChart
+                          option={revenueOption}
+                          height={186}
+                          ariaLabel={`Umsatz und Nettogewinn je Berichtsperiode in ${chartUnit}`}
+                        />
+                      ) : (
+                        <EmptyState title="Keine Umsatz- oder Gewinnwerte gemeldet.">
+                          Für die gewählten Perioden liegen keine gemeldeten
+                          Werte vor.
+                        </EmptyState>
+                      )}
+                    </div>
+                  </section>
+                  <section
+                    className="insights-card insights-fundamental-chart"
+                    aria-label="Profitabilität"
+                  >
+                    <PanelHeader
+                      title="Profitabilität"
+                      subtitle="Brutto-, operative, Netto- und FCF-Marge in %"
+                    />
+                    <div className="insights-card-body">
+                      {profitabilityOption ? (
+                        <EChart
+                          option={profitabilityOption}
+                          height={186}
+                          ariaLabel="Margen je Berichtsperiode in Prozent"
+                        />
+                      ) : (
+                        <EmptyState title="Keine Margen berechenbar.">
+                          Dafür werden gemeldeter Umsatz und Ergebniswerte
+                          benötigt.
+                        </EmptyState>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              )}
+
               <section
                 className="insights-card insights-statements"
                 aria-label="Quartalsvergleich"
@@ -604,8 +853,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                 key={periodKey(period)}
                                 value={periodKey(period)}
                               >
-                                {period.fiscalPeriod ?? period.periodEnd} ·{" "}
-                                {period.periodEnd} · {periodUnit(period)}
+                                {periodOptionLabel(period, profile.locale)}
                               </option>
                             ))}
                           </select>
@@ -627,8 +875,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                 key={periodKey(period)}
                                 value={periodKey(period)}
                               >
-                                {period.fiscalPeriod ?? period.periodEnd} ·{" "}
-                                {period.periodEnd} · {periodUnit(period)}
+                                {periodOptionLabel(period, profile.locale)}
                               </option>
                             ))}
                           </select>
@@ -667,10 +914,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                   ? periodTitle(leftPeriod, profile.locale)
                                   : "Periode A"}
                                 <small className="insights-cell-sub">
-                                  Einheit: {periodUnit(leftPeriod)} ·{" "}
-                                  {leftPeriod?.fiscalPeriod
-                                    ? `Berichtsperiode ${fmtDateOnly(leftPeriod.periodEnd, profile.locale)}`
-                                    : `Berichtsende ${leftPeriod ? fmtDateOnly(leftPeriod.periodEnd, profile.locale) : "—"}`}
+                                  Einheit: {periodUnit(leftPeriod)}
                                 </small>
                               </th>
                               <th scope="col">
@@ -678,10 +922,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                                   ? periodTitle(rightPeriod, profile.locale)
                                   : "Periode B"}
                                 <small className="insights-cell-sub">
-                                  Einheit: {periodUnit(rightPeriod)} ·{" "}
-                                  {rightPeriod?.fiscalPeriod
-                                    ? `Berichtsperiode ${fmtDateOnly(rightPeriod.periodEnd, profile.locale)}`
-                                    : `Berichtsende ${rightPeriod ? fmtDateOnly(rightPeriod.periodEnd, profile.locale) : "—"}`}
+                                  Einheit: {periodUnit(rightPeriod)}
                                 </small>
                               </th>
                               <th scope="col">Differenz A − B</th>

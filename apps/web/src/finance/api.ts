@@ -312,6 +312,18 @@ export interface AccountSnapshot {
   fills: FillView[];
 }
 
+export const TICKET_DRAFT_KEY = "tapebell.finance.ticketDraft.v1";
+
+export interface TicketDraft {
+  symbol: string;
+  side: OrderSide;
+  type: OrderType;
+  quantity: string;
+  limitPrice?: string;
+  stopPrice?: string;
+  timeInForce: TimeInForce;
+}
+
 export interface DraftInput {
   symbol: string;
   side: OrderSide;

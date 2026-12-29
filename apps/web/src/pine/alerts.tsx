@@ -752,8 +752,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
       if (!server?.webhookConfigured) {
         return {
           ok: false,
-          error:
-            "Webhook-Kanal ist serverseitig nicht konfiguriert.",
+          error: "Webhook-Kanal ist serverseitig nicht konfiguriert.",
         };
       }
       channel = { type: "webhook", url: url.toString() };
@@ -852,9 +851,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
       setSaveMessage(
         `Serverregel gespeichert (Stand ${response.alert.revision}).`,
       );
-      resetForm(
-        `Serverregel gespeichert (Stand ${response.alert.revision}).`,
-      );
+      resetForm(`Serverregel gespeichert (Stand ${response.alert.revision}).`);
     } catch (error) {
       if (mountedRef.current) {
         setSaveError(
@@ -990,12 +987,12 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
 
   return (
     <div className="pine-module pine-alerts">
-      <header className="pine-head">
+      <header className="pine-head pine-head-compact">
         <div>
           <h1>Alarme</h1>
           <p>
-            Regeln nur bei offenem Tab oder dauerhafte Serverregeln mit
-            Prüfstand, Ruhezeit, Deduplizierung und Webhook-Zustellung.
+            Serverregeln dauerhaft, Browserregeln nur bei offenem Tab.
+            Webhook-Zustellung mit Signatur.
           </p>
         </div>
         <div className="pine-head-tags">
@@ -1041,9 +1038,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   disabled={lockedChecker || saving}
                   aria-label="Prüfer"
                 >
-                  <option value="companion">
-                    Serverregel (aktiv)
-                  </option>
+                  <option value="companion">Serverregel (aktiv)</option>
                   <option value="browser">Browser (nur offener Tab)</option>
                 </select>
               </label>
@@ -1066,8 +1061,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             <p className="pine-muted pine-small">
               {effectiveChecker === "companion"
-                ? "Serverregeln werden gespeichert und auch bei geschlossenem Browser geprüft. Anzeige „aktiv“ nur nach Speichern und Kontakt zum Serverdienst."
-                : "Browserregeln gelten nur in diesem Browserprofil und enden mit dem Tab. Keine Serverregeln, keine Webhooks, kein Sessionfilter."}
+                ? "Wird auf dem Server geprüft, auch bei geschlossenem Browser."
+                : "Nur in diesem Tab und Browserprofil aktiv; kein Webhook."}
             </p>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -1107,7 +1102,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             {effectiveKind === "price" ? (
               <>
                 <div className="pine-field-row">
-                  <label className="pine-field">
+                  <label className="pine-field pine-grow">
                     <span>Bedingung</span>
                     <select
                       value={form.mode}
@@ -1120,7 +1115,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                       <option value="level">Schwelle</option>
                     </select>
                   </label>
-                  <label className="pine-field">
+                  <label className="pine-field pine-grow">
                     <span>Richtung</span>
                     <select
                       value={form.crossing}
@@ -1135,24 +1130,22 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                       <option value="below">unter / nach unten</option>
                     </select>
                   </label>
-                  <label className="pine-field pine-grow">
-                    <span>Schwelle</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={form.threshold}
-                      onChange={(event) =>
-                        patch({ threshold: event.target.value })
-                      }
-                      aria-label="Schwelle"
-                      placeholder="z. B. 150"
-                    />
-                  </label>
                 </div>
+                <label className="pine-field">
+                  <span>Schwelle</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={form.threshold}
+                    onChange={(event) =>
+                      patch({ threshold: event.target.value })
+                    }
+                    aria-label="Schwelle"
+                    placeholder="z. B. 150"
+                  />
+                </label>
                 <p className="pine-muted pine-small">
-                  „Kreuzung“ vergleicht die vorherige Beobachtung mit der
-                  aktuellen. „Schwelle“ prüft den aktuellen Wert direkt.
                   Bewertet wird der Schlusskurs der letzten gelieferten Bar.
                 </p>
               </>
@@ -1225,11 +1218,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   />
                 </label>
                 <p className="pine-muted pine-small">
-                  Pine-Alarme nutzen ausschließlich <code>alert()</code>/
-                  <code>alertcondition()</code> und werden bei Kerzenschluss
-                  ausgewertet (kein Tickfeed). Die Regel bindet Skriptversion
-                  und Prüfsumme; spätere Skriptversionen ändern die Regel
-                  nicht still.
+                  Nutzt <code>alert()</code>/<code>alertcondition()</code> bei
+                  Kerzenschluss; Version und Prüfsumme sind gebunden.
                 </p>
               </>
             )}
@@ -1270,9 +1260,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             {effectiveChecker === "companion" && form.session !== "any" && (
               <p className="pine-muted pine-small">
-                Sessionfilter benötigt Serverregeln{" "}
-                <code>ALERT_SESSION_TIMEZONE</code>; ohne Konfiguration meldet
-                die Prüfung einen Fehler statt still ungefiltert zu laufen.
+                Sessionfilter gilt nur für Serverregeln und benötigt{" "}
+                <code>ALERT_SESSION_TIMEZONE</code>.
               </p>
             )}
             <div className="pine-field-row">
@@ -1402,8 +1391,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             <p className="pine-muted pine-small">
               {effectiveChecker === "companion"
-                ? "Die Regel wird nach dem Speichern auf dem Server aktiv und beim nächsten Abruf geprüft."
-                : "Browserregeln nutzen die Markt-API im 15-Sekunden-Takt, solange dieser Tab sichtbar ist. Sie sind kein serverseitiger Schutz."}
+                ? "Wird nach dem Speichern auf dem Server aktiv."
+                : "Prüft alle 15 Sekunden, solange der Tab sichtbar ist."}
             </p>
           </div>
         </aside>
@@ -1435,9 +1424,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
               </header>
               {!serverAlerts.length && !serverLoading && (
                 <p className="pine-muted">
-                  Noch keine Serverregeln auf dem Server. Lege links eine
-                  Regel an; sie zählt erst nach bestätigtem Speichern als
-                  serverseitig aktiv.
+                  Noch keine Serverregeln. Neue Regeln werden rechts angelegt
+                  und erst nach bestätigtem Speichern aktiv.
                 </p>
               )}
               <div className="pine-alert-cards">
@@ -1588,16 +1576,13 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                 </div>
               </header>
               <p className="pine-muted pine-small">
-                Browserregeln prüfen ausschließlich in diesem Tab und enden mit
-                dem Tab. Bei verweigerter Benachrichtigung bleiben Auslösungen
-                im lokalen Verlauf sichtbar. Regeln werden lokal in diesem
-                Browserprofil gespeichert.
+                Nur lokaler Tab; Auslösungen bleiben im Verlauf sichtbar.
               </p>
               {browserNote && <p className="pine-status">{browserNote}</p>}
               {!localAlerts.length && (
                 <p className="pine-muted">
-                  Noch keine Browserregeln. Wähle links „Browser (nur offener
-                  Tab)“ und speichere eine Preisregel.
+                  Noch keine Browserregeln. Rechts „Browser (nur offener Tab)“
+                  wählen und eine Preisregel speichern.
                 </p>
               )}
               <div className="pine-alert-cards">
@@ -1698,88 +1683,76 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
         </section>
 
         <aside className="pine-panel pine-alert-history">
-          <section className="pine-result-section">
-            <h2>Serverdienst &amp; Kanäle</h2>
-            <div
-              className={`pine-status-card ${companionHealthy ? "pine-status-card-ok" : ""}`}
+          <header className="pine-panel-head">
+            <h2>Webhook- &amp; Alarmereignisse ({events.length})</h2>
+            <span
+              className={`pine-tag ${companionHealthy ? "pine-tag-ok" : companion?.configured ? "pine-tag-warn" : ""}`}
             >
-              <strong>
-                {!server
-                  ? "Alarm-API wird geladen …"
-                  : !companion?.configured
-                    ? "Serverdienst nicht konfiguriert"
-                    : companion.lastSeenAt === null
-                      ? "Noch kein Serverkontakt"
-                      : companionHealthy
-                        ? "Serverdienst verbunden"
-                        : "Serverdienst nicht erreichbar"}
-              </strong>
-              <span>
-                {!server
-                  ? "Status unbekannt."
-                  : !companion?.configured
-                    ? "Der interne Alarmdienst ist nicht konfiguriert. Gespeicherte Regeln werden nicht geprüft."
-                    : companion.lastSeenAt === null
-                      ? "Regeln sind gespeichert, aber noch nicht geprüft. Serverdienst starten und Konfiguration prüfen."
-                      : `Letzter Kontakt ${formatDateTime(companion.lastSeenAt * 1000, p.locale, p.zone)}${companionAge !== null ? ` (vor ${companionAge}s)` : ""}${companion.workerId ? ` · ${companion.workerId}` : ""}${companion.version ? ` · v${companion.version}` : ""}`}
-              </span>
-            </div>
-            <p className="pine-muted pine-small">
+              {!server
+                ? "lädt …"
+                : !companion?.configured
+                  ? "Dienst nicht konfiguriert"
+                  : companion.lastSeenAt === null
+                    ? "kein Kontakt"
+                    : companionHealthy
+                      ? "Dienst verbunden"
+                      : "Dienst nicht erreichbar"}
+            </span>
+          </header>
+          <div className="pine-alert-history-meta">
+            <span>
               Webhooks:{" "}
               {server?.webhookConfigured
-                ? "Ziel-Hostliste und Dienst-Token konfiguriert; Signaturgeheimnis und Hostfreigabe prüft der Serverdienst."
-                : "nicht konfiguriert."}
-            </p>
-            <p className="pine-muted pine-small">
-              Zeitüberschreitungen, Fehlversuche und fehlende Prüfungen bleiben
-              an Regel und Ereignis sichtbar. Ein Ausfall ersetzt keine Daten
-              und löst keine Alarme rückwirkend aus.
-            </p>
-          </section>
-
-          <section className="pine-result-section pine-history-section">
-            <header className="pine-panel-head">
-              <h2>Verlauf ({events.length})</h2>
-            </header>
-            <div className="pine-history-list">
-              {!events.length && (
-                <p className="pine-muted">
-                  Noch keine Auslösungen. Es werden keine Beispielereignisse
-                  angezeigt.
-                </p>
-              )}
-              {events.map((event) => (
-                <article key={event.key} className="pine-event-card">
-                  <header>
-                    <strong>{event.name}</strong>
+                ? "konfiguriert (Hostfreigabe + Signatur)"
+                : "nicht konfiguriert"}
+            </span>
+            {companion?.configured && companion.lastSeenAt !== null && (
+              <span>
+                Letzter Kontakt{" "}
+                {formatDateTime(companion.lastSeenAt * 1000, p.locale, p.zone)}
+                {companionAge !== null ? ` (vor ${companionAge}s)` : ""}
+                {companion.workerId ? ` · ${companion.workerId}` : ""}
+              </span>
+            )}
+          </div>
+          <div className="pine-history-list">
+            {!events.length && (
+              <p className="pine-muted">
+                Noch keine Auslösungen. Es werden keine Beispielereignisse
+                angezeigt.
+              </p>
+            )}
+            {events.map((event) => (
+              <article key={event.key} className="pine-event-card">
+                <header>
+                  <strong>{event.name}</strong>
+                  <span
+                    className={`pine-tag ${event.source === "Server" ? "pine-tag-server" : "pine-tag-browser"}`}
+                  >
+                    {event.source === "Server" ? "serverseitig" : "nur Tab"}
+                  </span>
+                </header>
+                <time>
+                  {formatDateTime(event.occurredAt, p.locale, p.zone)}
+                </time>
+                <p>{event.message}</p>
+                <footer>
+                  <span>
+                    {event.value !== null
+                      ? `Wert ${formatPriceOrNumber(event.value, p.locale)}`
+                      : "ohne Wert"}
+                  </span>
+                  {event.detail && (
                     <span
-                      className={`pine-tag ${event.source === "Server" ? "pine-tag-server" : "pine-tag-browser"}`}
+                      className={event.detailError ? "pine-error-inline" : ""}
                     >
-                      {event.source === "Server" ? "serverseitig" : "nur Tab"}
+                      {event.detail}
                     </span>
-                  </header>
-                  <time>
-                    {formatDateTime(event.occurredAt, p.locale, p.zone)}
-                  </time>
-                  <p>{event.message}</p>
-                  <footer>
-                    <span>
-                      {event.value !== null
-                        ? `Wert ${formatPriceOrNumber(event.value, p.locale)}`
-                        : "ohne Wert"}
-                    </span>
-                    {event.detail && (
-                      <span
-                        className={event.detailError ? "pine-error-inline" : ""}
-                      >
-                        {event.detail}
-                      </span>
-                    )}
-                  </footer>
-                </article>
-              ))}
-            </div>
-          </section>
+                  )}
+                </footer>
+              </article>
+            ))}
+          </div>
         </aside>
       </div>
     </div>

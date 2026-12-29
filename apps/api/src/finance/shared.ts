@@ -656,7 +656,7 @@ export async function requireProfile(ctx: Context): Promise<void> {
     fail(
       409,
       "profile_required",
-      "Bitte zuerst das Profil über die Profil-API auf dem Server speichern.",
+      "Öffne die Einstellungen und wähle „Profil hochladen“. Danach kannst du hier fortfahren.",
     );
 }
 

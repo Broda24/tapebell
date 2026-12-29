@@ -399,12 +399,11 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
 
   return (
     <div className="pine-module pine-debugger">
-      <header className="pine-head">
+      <header className="pine-head pine-head-compact">
         <div>
           <h1>Pine Debugger</h1>
           <p>
-            Bar-Haltepunkte, Variablen je Bar, Profil ehrlicher Laufzeiten und
-            harter Abbruch im Berechnung.
+            Bar-Haltepunkte, Variablen je Bar, Profilierung und harter Abbruch.
           </p>
         </div>
         <div className="pine-head-tags">
@@ -488,9 +487,9 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
           <section className="pine-result-section">
             <h2>Haltepunkte (Bar-Index)</h2>
             <p className="pine-muted pine-small">
-              Pine führt Skripte barschrittweise aus. Ein Haltepunkt hält bei der
-              gewählten Bar an; gerechnet wird ausschließlich mit Bars bis zu
-              diesem Index.
+              Pine führt Skripte barschrittweise aus. Ein Haltepunkt hält bei
+              der gewählten Bar an; gerechnet wird ausschließlich mit Bars bis
+              zu diesem Index.
             </p>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -592,132 +591,59 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
               </Button>
             </div>
           </section>
-
-          <section className="pine-result-section">
-            <h2>Profiler &amp; Abbruch</h2>
-            <div className="pine-actions pine-actions-wrap">
-              <Button
-                onClick={() => void runProfile()}
-                disabled={!canStart || !bars || bars.length < 2}
-              >
-                <Activity />
-                Profil erstellen
-              </Button>
-              <Button className="danger" onClick={cancelJob} disabled={!busy}>
-                <CircleStop />
-                Berechnung abbrechen
-              </Button>
-            </div>
-            <p className="pine-status" role="status">
-              {job === "debug"
-                ? "Debugger rechnet in der Berechnung …"
-                : job === "profile"
-                  ? "Profilierung rechnet in der Berechnung …"
-                  : jobMessage || "Bereit."}
-            </p>
-            {profileError && (
-              <div className="pine-error-box" role="alert">
-                <strong>Profiler-Fehler</strong>
-                <span>{profileError.message}</span>
-              </div>
-            )}
-            {profile && (
-              <div className="pine-profile-box">
-                <div>
-                  <span>Bars</span>
-                  <strong>{profile.bars}</strong>
-                </div>
-                <div>
-                  <span>Durchläufe</span>
-                  <strong>{profile.repeats}</strong>
-                </div>
-                <div>
-                  <span>Prepare</span>
-                  <strong>
-                    {formatNumber(profile.timings.prepareMs, 2, p.locale)} ms
-                  </strong>
-                </div>
-                <div>
-                  <span>Lauf min / Ø / max</span>
-                  <strong>
-                    {formatNumber(profile.timings.minRunMs, 2, p.locale)} /{" "}
-                    {formatNumber(profile.timings.avgRunMs, 2, p.locale)} /{" "}
-                    {formatNumber(profile.timings.maxRunMs, 2, p.locale)} ms
-                  </strong>
-                </div>
-                <div>
-                  <span>Extraktion</span>
-                  <strong>
-                    {formatNumber(profile.timings.extractMs, 2, p.locale)} ms
-                  </strong>
-                </div>
-                <div>
-                  <span>Gesamt</span>
-                  <strong>
-                    {formatNumber(profile.timings.totalMs, 2, p.locale)} ms
-                  </strong>
-                </div>
-                <small className="pine-muted">
-                  Gemessen mit performance.now() im Berechnung; drei Durchläufe
-                  ab dem zweiten mit warmem Datenprovider. Keine
-                  Quellzeilen-Instrumentierung. Alerts: {profile.alerts} ·{" "}
-                  {profile.declaration}
-                </small>
-              </div>
-            )}
-          </section>
         </aside>
 
-        <section className="pine-debug-main">
-          <div className="pine-panel pine-editor-panel">
-            <div className="pine-editor-head">
-              <div className="pine-field-row">
-                <div className="pine-grow">
-                  <strong>{scriptName || "Kein Skript geladen"}</strong>
-                  <span className="pine-muted pine-small">
-                    {" "}
-                    {dirty
-                      ? "· lokale Änderungen (nicht gespeichert)"
-                      : "· entspricht der gespeicherten aktiven Version"}
-                  </span>
-                </div>
-                <div className="pine-actions">
-                  <Button
-                    onClick={() => void applyChartPreview()}
-                    disabled={
-                      !validSymbol || !source.trim() || chartApplying || busy
-                    }
-                  >
-                    <Play />
-                    {chartApplying ? "Lädt …" : "Im Chart anwenden"}
-                  </Button>
-                </div>
+        <div className="pine-panel pine-editor-panel">
+          <div className="pine-editor-head">
+            <div className="pine-field-row">
+              <div className="pine-grow">
+                <strong>{scriptName || "Kein Skript geladen"}</strong>
+                <span className="pine-muted pine-small">
+                  {" "}
+                  {dirty
+                    ? "· lokale Änderungen (nicht gespeichert)"
+                    : "· entspricht der gespeicherten aktiven Version"}
+                </span>
+              </div>
+              <div className="pine-actions">
+                <Button
+                  onClick={() => void applyChartPreview()}
+                  disabled={
+                    !validSymbol || !source.trim() || chartApplying || busy
+                  }
+                >
+                  <Play />
+                  {chartApplying ? "Lädt …" : "Im Chart anwenden"}
+                </Button>
               </div>
             </div>
-            <PineEditor
-              value={source}
-              onChange={setSource}
-              onReady={(api) => {
-                editorRef.current = api;
-              }}
-              ariaLabel="Pine-Quelltext für Debugger"
-              className="pine-editor-debug"
-            />
-            <div className="pine-editor-foot">
-              {debugError?.line !== undefined && debugError && (
-                <span className="pine-error-inline" role="alert">
-                  Fehler in Zeile {debugError.line}
-                  {debugError.column ? `, Spalte ${debugError.column}` : ""}
-                </span>
-              )}
-              {chartMessage && <span>{chartMessage}</span>}
-              {!dirty && !chartMessage && (
-                <span className="pine-muted">
-                  Debugger ändert keine gespeicherten Versionen.
-                </span>
-              )}
-            </div>
           </div>
+          <PineEditor
+            value={source}
+            onChange={setSource}
+            onReady={(api) => {
+              editorRef.current = api;
+            }}
+            ariaLabel="Pine-Quelltext für Debugger"
+            className="pine-editor-debug"
+          />
+          <div className="pine-editor-foot">
+            {debugError?.line !== undefined && debugError && (
+              <span className="pine-error-inline" role="alert">
+                Fehler in Zeile {debugError.line}
+                {debugError.column ? `, Spalte ${debugError.column}` : ""}
+              </span>
+            )}
+            {chartMessage && <span>{chartMessage}</span>}
+            {!dirty && !chartMessage && (
+              <span className="pine-muted">
+                Debugger ändert keine gespeicherten Versionen.
+              </span>
+            )}
+          </div>
+        </div>
+
+        <aside className="pine-debug-right">
           <div className="pine-panel pine-chart-panel">
             {validSymbol ? (
               <PineChart
@@ -740,174 +666,275 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
               </div>
             )}
           </div>
-        </section>
 
-        <aside className="pine-panel pine-debug-result">
-          <section className="pine-result-section">
-            <header className="pine-panel-head">
-              <h2>Haltepunkt &amp; Variablen</h2>
-              {currentBar !== null && (
-                <span className="pine-tag">Bar #{currentBar}</span>
-              )}
-            </header>
-            {debugError && (
-              <div className="pine-error-box" role="alert">
-                <strong>Debugger-Fehler</strong>
-                <span>{debugError.message}</span>
-                {debugError.line !== undefined && (
-                  <small>
-                    Zeile {debugError.line}
-                    {debugError.column !== undefined
-                      ? `, Spalte ${debugError.column}`
-                      : ""}
-                  </small>
-                )}
-              </div>
-            )}
-            {!debugData && !debugError && (
-              <p className="pine-muted">
-                Haltepunkt setzen und „Debug starten“. Die letzte gültige
-                Ansicht bleibt bei Fehlern stehen.
-              </p>
-            )}
-            {debugData && (
-              <>
-                <div className="pine-bar-facts">
-                  <span>Index #{debugData.barIndex}</span>
-                  <span>
-                    {formatDateTime(debugData.barTime, p.locale, p.zone)}
-                  </span>
-                  <span>O {formatPrice(debugData.bar.open, p.locale)}</span>
-                  <span>H {formatPrice(debugData.bar.high, p.locale)}</span>
-                  <span>L {formatPrice(debugData.bar.low, p.locale)}</span>
-                  <span>C {formatPrice(debugData.bar.close, p.locale)}</span>
-                  <span>
-                    V {formatNumber(debugData.bar.volume, 0, p.locale)}
-                  </span>
-                </div>
-                <div className="pine-table-wrap pine-table-tall">
-                  <table className="pine-table">
-                    <thead>
-                      <tr>
-                        <th>Variable</th>
-                        <th>Wert bei Bar #{debugData.barIndex}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(debugData.variables).map(
-                        ([key, value]) => (
-                          <tr key={key}>
-                            <td>{key}</td>
-                            <td title={showValue(value)}>{showValue(value)}</td>
-                          </tr>
-                        ),
-                      )}
-                      {!Object.keys(debugData.variables).length && (
-                        <tr>
-                          <td colSpan={2}>Keine Variablen extrahiert.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <small className="pine-muted">
-                  Laufzeit {formatNumber(debugData.timings.runMs, 2, p.locale)}{" "}
-                  ms · Prepare{" "}
-                  {formatNumber(debugData.timings.prepareMs, 2, p.locale)} ms ·
-                  Bars 0…{debugData.barIndex} von {debugData.availableBars} ·
-                  Prüfsumme {debugData.scriptHash.slice(0, 12)}…
-                </small>
-              </>
-            )}
-          </section>
-
-          {debugData && (
-            <section className="pine-result-section">
-              <h2>Plots &amp; Strategie</h2>
-              <div className="pine-table-wrap">
-                <table className="pine-table">
-                  <thead>
-                    <tr>
-                      <th>Plot</th>
-                      <th>Wert</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {debugData.plots.map((plot) => (
-                      <tr key={plot.key}>
-                        <td>{plot.key}</td>
-                        <td>{showValue(plot.value)}</td>
-                      </tr>
-                    ))}
-                    {!debugData.plots.length && (
-                      <tr>
-                        <td colSpan={2}>Keine Plots.</td>
-                      </tr>
+          <section className="pine-panel pine-debug-result">
+            <div className="pine-debug-result-scroll">
+              <section className="pine-result-section">
+                <header className="pine-panel-head">
+                  <h2>Haltepunkt &amp; Variablen</h2>
+                  {currentBar !== null && (
+                    <span className="pine-tag">Bar #{currentBar}</span>
+                  )}
+                </header>
+                {debugError && (
+                  <div className="pine-error-box" role="alert">
+                    <strong>Debugger-Fehler</strong>
+                    <span>{debugError.message}</span>
+                    {debugError.line !== undefined && (
+                      <small>
+                        Zeile {debugError.line}
+                        {debugError.column !== undefined
+                          ? `, Spalte ${debugError.column}`
+                          : ""}
+                      </small>
                     )}
-                  </tbody>
-                </table>
-              </div>
-              {debugData.strategy && (
-                <div className="pine-metric-grid pine-metric-grid-compact">
-                  <div>
-                    <span>Equity</span>
-                    <strong>
-                      {formatNumber(debugData.strategy.equity, 2, p.locale)}
-                    </strong>
                   </div>
-                  <div>
-                    <span>Position</span>
-                    <strong>
-                      {formatNumber(debugData.strategy.position, 2, p.locale)}
-                    </strong>
+                )}
+                {!debugData && !debugError && (
+                  <p className="pine-muted">
+                    Haltepunkt setzen und „Debug starten“. Die letzte gültige
+                    Ansicht bleibt bei Fehlern stehen.
+                  </p>
+                )}
+                {debugData && (
+                  <>
+                    <div className="pine-bar-facts">
+                      <span>Index #{debugData.barIndex}</span>
+                      <span>
+                        {formatDateTime(debugData.barTime, p.locale, p.zone)}
+                      </span>
+                      <span>O {formatPrice(debugData.bar.open, p.locale)}</span>
+                      <span>H {formatPrice(debugData.bar.high, p.locale)}</span>
+                      <span>L {formatPrice(debugData.bar.low, p.locale)}</span>
+                      <span>
+                        C {formatPrice(debugData.bar.close, p.locale)}
+                      </span>
+                      <span>
+                        V {formatNumber(debugData.bar.volume, 0, p.locale)}
+                      </span>
+                    </div>
+                    <div className="pine-table-wrap pine-table-tall">
+                      <table className="pine-table">
+                        <thead>
+                          <tr>
+                            <th>Variable</th>
+                            <th>Wert bei Bar #{debugData.barIndex}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Object.entries(debugData.variables).map(
+                            ([key, value]) => (
+                              <tr key={key}>
+                                <td>{key}</td>
+                                <td title={showValue(value)}>
+                                  {showValue(value)}
+                                </td>
+                              </tr>
+                            ),
+                          )}
+                          {!Object.keys(debugData.variables).length && (
+                            <tr>
+                              <td colSpan={2}>Keine Variablen extrahiert.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    <small className="pine-muted">
+                      Laufzeit{" "}
+                      {formatNumber(debugData.timings.runMs, 2, p.locale)} ms ·
+                      Prepare{" "}
+                      {formatNumber(debugData.timings.prepareMs, 2, p.locale)}{" "}
+                      ms · Bars 0…{debugData.barIndex} von{" "}
+                      {debugData.availableBars} · Prüfsumme{" "}
+                      {debugData.scriptHash.slice(0, 12)}…
+                    </small>
+                  </>
+                )}
+              </section>
+
+              {debugData && (
+                <section className="pine-result-section">
+                  <h2>Plots &amp; Strategie</h2>
+                  <div className="pine-table-wrap">
+                    <table className="pine-table">
+                      <thead>
+                        <tr>
+                          <th>Plot</th>
+                          <th>Wert</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {debugData.plots.map((plot) => (
+                          <tr key={plot.key}>
+                            <td>{plot.key}</td>
+                            <td>{showValue(plot.value)}</td>
+                          </tr>
+                        ))}
+                        {!debugData.plots.length && (
+                          <tr>
+                            <td colSpan={2}>Keine Plots.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
-                  <div>
-                    <span>Netto</span>
-                    <strong>
-                      {formatNumber(debugData.strategy.netProfit, 2, p.locale)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Offen</span>
-                    <strong>
-                      {formatNumber(debugData.strategy.openProfit, 2, p.locale)}
-                    </strong>
-                  </div>
-                </div>
+                  {debugData.strategy && (
+                    <div className="pine-metric-grid pine-metric-grid-compact">
+                      <div>
+                        <span>Equity</span>
+                        <strong>
+                          {formatNumber(debugData.strategy.equity, 2, p.locale)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Position</span>
+                        <strong>
+                          {formatNumber(
+                            debugData.strategy.position,
+                            2,
+                            p.locale,
+                          )}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Netto</span>
+                        <strong>
+                          {formatNumber(
+                            debugData.strategy.netProfit,
+                            2,
+                            p.locale,
+                          )}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Offen</span>
+                        <strong>
+                          {formatNumber(
+                            debugData.strategy.openProfit,
+                            2,
+                            p.locale,
+                          )}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                  {debugData.warnings.length > 0 && (
+                    <div className="pine-warning-box">
+                      <strong>Warnungen ({debugData.warnings.length})</strong>
+                      <ul>
+                        {debugData.warnings
+                          .slice(0, 5)
+                          .map((warning, index) => (
+                            <li key={`${warning.bar}-${index}`}>
+                              Bar {warning.bar}: {warning.message}
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
               )}
-              {debugData.warnings.length > 0 && (
-                <div className="pine-warning-box">
-                  <strong>Warnungen ({debugData.warnings.length})</strong>
-                  <ul>
-                    {debugData.warnings.slice(0, 5).map((warning, index) => (
-                      <li key={`${warning.bar}-${index}`}>
-                        Bar {warning.bar}: {warning.message}
-                      </li>
-                    ))}
+              {currentBarInfo && (
+                <section className="pine-result-section">
+                  <h2>Grenzen dieser Ansicht</h2>
+                  <ul className="pine-notes">
+                    <li>
+                      Haltepunkte gelten je Bar, nicht je Quellzeile. Pine
+                      bietet keine Zeilen-Instrumentierung.
+                    </li>
+                    <li>
+                      request.security wird auf den Simulationszeitpunkt der
+                      jeweiligen Bar beschnitten.
+                    </li>
+                    <li>
+                      Börsenzeitzone und Handelskalender liefert die Markt-API
+                      nicht; Schlusszeiten sind Näherungen.
+                    </li>
                   </ul>
-                </div>
+                </section>
               )}
-            </section>
-          )}
-          {currentBarInfo && (
-            <section className="pine-result-section">
-              <h2>Grenzen dieser Ansicht</h2>
-              <ul className="pine-notes">
-                <li>
-                  Haltepunkte gelten je Bar, nicht je Quellzeile. Pine bietet
-                  keine Zeilen-Instrumentierung.
-                </li>
-                <li>
-                  request.security wird auf den Simulationszeitpunkt der
-                  jeweiligen Bar beschnitten.
-                </li>
-                <li>
-                  Börsenzeitzone und Handelskalender liefert die Markt-API
-                  nicht; Schlusszeiten sind Näherungen.
-                </li>
-              </ul>
-            </section>
-          )}
+              <section className="pine-result-section">
+                <h2>Profiler &amp; Abbruch</h2>
+                <div className="pine-actions pine-actions-wrap">
+                  <Button
+                    onClick={() => void runProfile()}
+                    disabled={!canStart || !bars || bars.length < 2}
+                  >
+                    <Activity />
+                    Profil erstellen
+                  </Button>
+                  <Button
+                    className="danger"
+                    onClick={cancelJob}
+                    disabled={!busy}
+                  >
+                    <CircleStop />
+                    Berechnung abbrechen
+                  </Button>
+                </div>
+                <p className="pine-status" role="status">
+                  {job === "debug"
+                    ? "Debugger rechnet …"
+                    : job === "profile"
+                      ? "Profilierung rechnet …"
+                      : jobMessage || "Bereit."}
+                </p>
+                {profileError && (
+                  <div className="pine-error-box" role="alert">
+                    <strong>Profiler-Fehler</strong>
+                    <span>{profileError.message}</span>
+                  </div>
+                )}
+                {profile && (
+                  <div className="pine-profile-box">
+                    <div>
+                      <span>Bars</span>
+                      <strong>{profile.bars}</strong>
+                    </div>
+                    <div>
+                      <span>Durchläufe</span>
+                      <strong>{profile.repeats}</strong>
+                    </div>
+                    <div>
+                      <span>Prepare</span>
+                      <strong>
+                        {formatNumber(profile.timings.prepareMs, 2, p.locale)}{" "}
+                        ms
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Lauf min / Ø / max</span>
+                      <strong>
+                        {formatNumber(profile.timings.minRunMs, 2, p.locale)} /{" "}
+                        {formatNumber(profile.timings.avgRunMs, 2, p.locale)} /{" "}
+                        {formatNumber(profile.timings.maxRunMs, 2, p.locale)} ms
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Extraktion</span>
+                      <strong>
+                        {formatNumber(profile.timings.extractMs, 2, p.locale)}{" "}
+                        ms
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Gesamt</span>
+                      <strong>
+                        {formatNumber(profile.timings.totalMs, 2, p.locale)} ms
+                      </strong>
+                    </div>
+                    <small className="pine-muted">
+                      Gemessen mit performance.now() im Berechnung; drei
+                      Durchläufe ab dem zweiten mit warmem Datenprovider. Keine
+                      Quellzeilen-Instrumentierung. Alerts: {profile.alerts} ·{" "}
+                      {profile.declaration}
+                    </small>
+                  </div>
+                )}
+              </section>
+            </div>
+          </section>
         </aside>
       </div>
     </div>

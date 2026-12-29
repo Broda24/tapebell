@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
-import { Button, Panel } from "@tapebell/ui";
+import { AlertTriangle, CheckCircle2, Database, RefreshCw } from "lucide-react";
+import { Button } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
   describeMarketError,
@@ -12,6 +12,7 @@ import {
   reasonLabel,
 } from "./client";
 import type { FeedEvent, FeedStatus } from "./types";
+import "./routing.css";
 
 const INTERVALS: Array<{ id: string; label: string }> = [
   { id: "1", label: "1 Minute" },
@@ -56,8 +57,19 @@ function eventLabel(kind: string): string {
   return EVENT_KIND_LABELS[kind] ?? kind;
 }
 
-/** D21 – Datenrouting und Feed-Status: Route, Verzögerung, Lücken, Duplikate, Ersatzhistorie. */
-export function RoutingPage({ p, symbol }: FeatureProps) {
+function providerStateLabel(
+  configured: boolean,
+  enabled: boolean,
+  active: boolean,
+): string {
+  if (active) return "Aktiv";
+  if (!configured) return "Nicht konfiguriert";
+  if (!enabled) return "Deaktiviert";
+  return "Bereit";
+}
+
+/** D21 – Datenrouting: geführte Verbindung, Routingliste, Feed-Status und Ereignisprotokoll. */
+export function RoutingPage({ p, symbol, go }: FeatureProps) {
   const [symbolInput, setSymbolInput] = useState(
     symbol.trim().toUpperCase() || p.watchlist[0] || "",
   );
@@ -113,8 +125,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
             kind: "reconnect",
             provider: result.provider ?? "route",
             feed: result.feed ?? "unknown",
-            detail:
-              "Verbindung wiederhergestellt; Kursdaten neu abgerufen.",
+            detail: "Verbindung wiederhergestellt; Kursdaten neu abgerufen.",
           }).catch(() => undefined);
         } else if (
           result.status === "ok" &&
@@ -161,334 +172,509 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
     status.providers.yfinance.enabled &&
     override === "auto";
 
+  const preferredLabel =
+    status?.preferred === "alpaca"
+      ? "Alpaca"
+      : status?.preferred === "yfinance"
+        ? "yfinance"
+        : "Automatisch";
+
   return (
-    <div className="market-root market-routing">
-      <div className="market-toolbar">
-        <div className="market-row market-grow">
+    <div className="market-root market-routing routing-page">
+      <div className="market-toolbar routing-toolbar">
+        <div>
           <h1>Datenrouting</h1>
-          <span className="market-muted">
-            Route, Feed-Status, Verzögerung, Duplikate und Ersatzhistorie
-          </span>
+          <p className="market-muted market-small">
+            Geführte Verbindung, Feed-Status und Routingliste
+          </p>
+        </div>
+        <div className="routing-toolbar-actions">
+          <Button onClick={() => go("D20")}>
+            <Database />
+            Datenquellen
+          </Button>
+          <Button
+            disabled={loading || !cleanSymbol}
+            onClick={() => void loadStatus(symbolInput, interval, override)}
+          >
+            <RefreshCw />
+            {loading ? "Prüfe …" : "Aktualisieren"}
+          </Button>
         </div>
       </div>
 
-      <Panel title="Abfrage">
-        <div className="market-panel-body">
-          <div className="market-row market-wrap">
-            <label className="market-inline-field">
-              <span>Symbol</span>
-              <input
-                aria-label="Symbol"
-                list="market-routing-symbols"
-                value={symbolInput}
-                maxLength={31}
-                placeholder="z. B. AAPL"
-                onChange={(event) =>
-                  setSymbolInput(event.target.value.toUpperCase())
-                }
-                onKeyDown={(event) => {
-                  if (event.key === "Enter")
-                    void loadStatus(symbolInput, interval, override);
-                }}
-              />
-              <datalist id="market-routing-symbols">
-                {p.watchlist.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            </label>
-            <label className="market-inline-field">
-              <span>Intervall</span>
-              <select
-                aria-label="Intervall"
-                value={interval}
-                onChange={(event) => setInterval(event.target.value)}
-              >
-                {INTERVALS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="market-inline-field">
-              <span>Datenquelle</span>
-              <select
-                aria-label="Datenquellen-Wahl"
-                value={override}
-                onChange={(event) =>
-                  setOverride(
-                    event.target.value as "auto" | "alpaca" | "yfinance",
-                  )
-                }
-              >
-                <option value="auto">
-                  Automatisch (gespeicherte Präferenz)
-                </option>
-                <option value="alpaca">Alpaca explizit</option>
-                <option value="yfinance">
-                  yfinance explizit (Ersatzhistorie)
-                </option>
-              </select>
-            </label>
-            <Button
-              className="primary"
-              disabled={loading || !cleanSymbol}
-              onClick={() => void loadStatus(symbolInput, interval, override)}
-            >
-              <RefreshCw />
-              {loading ? "Prüfe …" : "Status prüfen"}
-            </Button>
-            <Button
-              disabled={loading || !cleanSymbol}
-              title="Löst einen erneuten Abruf aus; vorhandene Kursdaten werden sortiert und Lücken nachgeladen."
-              onClick={() => {
-                setNotice(
-                  "Erneuter Abruf ausgelöst: Kursdaten werden sortiert und Lücken ergänzt.",
-                );
-                void loadStatus(symbolInput, interval, override);
-              }}
-            >
-              Neu verbinden / Lücken ergänzen
-            </Button>
+      <div className="routing-guide" aria-hidden="true">
+        <span className="is-active">
+          <b>1</b> Verbindung
+        </span>
+        <i />
+        <span className={status ? "is-active" : undefined}>
+          <b>2</b> Route &amp; Feed
+        </span>
+        <i />
+        <span
+          className={
+            status?.status === "ok"
+              ? "is-done"
+              : status
+                ? "is-active"
+                : undefined
+          }
+        >
+          <b>3</b> Status
+        </span>
+      </div>
+
+      <section
+        className="routing-card routing-connection"
+        aria-label="Verbindung und Abfrage"
+      >
+        <header className="routing-card-head">
+          <span className="routing-step">1</span>
+          <div>
+            <h2>Verbindung herstellen</h2>
+            <p>
+              Symbol, Intervall und Datenquelle wählen und den Feed-Status
+              ausdrücklich prüfen.
+            </p>
           </div>
-          {notice && (
-            <p className="market-muted market-small" role="status">
-              {notice}
-            </p>
-          )}
-          {error && (
-            <p className="market-error" role="alert">
-              {error}
-            </p>
+        </header>
+        <div className="routing-fields">
+          <label className="market-inline-field">
+            <span>Symbol</span>
+            <input
+              aria-label="Symbol"
+              list="market-routing-symbols"
+              value={symbolInput}
+              maxLength={31}
+              placeholder="z. B. AAPL"
+              onChange={(event) =>
+                setSymbolInput(event.target.value.toUpperCase())
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter")
+                  void loadStatus(symbolInput, interval, override);
+              }}
+            />
+            <datalist id="market-routing-symbols">
+              {p.watchlist.map((item) => (
+                <option key={item} value={item} />
+              ))}
+            </datalist>
+          </label>
+          <label className="market-inline-field">
+            <span>Intervall</span>
+            <select
+              aria-label="Intervall"
+              value={interval}
+              onChange={(event) => setInterval(event.target.value)}
+            >
+              {INTERVALS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="market-inline-field">
+            <span>Datenquelle</span>
+            <select
+              aria-label="Datenquellen-Wahl"
+              value={override}
+              onChange={(event) =>
+                setOverride(
+                  event.target.value as "auto" | "alpaca" | "yfinance",
+                )
+              }
+            >
+              <option value="auto">Automatisch (gespeicherte Präferenz)</option>
+              <option value="alpaca">Alpaca explizit</option>
+              <option value="yfinance">
+                yfinance explizit (Ersatzhistorie)
+              </option>
+            </select>
+          </label>
+        </div>
+        <div className="routing-actions">
+          <Button
+            className="primary"
+            disabled={loading || !cleanSymbol}
+            onClick={() => void loadStatus(symbolInput, interval, override)}
+          >
+            <RefreshCw />
+            {loading ? "Prüfe …" : "Status prüfen"}
+          </Button>
+          <Button
+            disabled={loading || !cleanSymbol}
+            title="Löst einen erneuten Abruf aus; vorhandene Kursdaten werden sortiert und Lücken nachgeladen."
+            onClick={() => {
+              setNotice(
+                "Erneuter Abruf ausgelöst: Kursdaten werden sortiert und Lücken ergänzt.",
+              );
+              void loadStatus(symbolInput, interval, override);
+            }}
+          >
+            Neu verbinden / Lücken ergänzen
+          </Button>
+        </div>
+        {notice && (
+          <p className="market-muted market-small" role="status">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p className="market-error" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+
+      {errorStatus && (
+        <div className="market-banner market-banner-warn" role="alert">
+          <AlertTriangle />
+          <span>
+            Datenabruf fehlgeschlagen:{" "}
+            {reasonLabel(status.reason) || status.reason} · Route{" "}
+            {status.provider ?? "unbekannt"} ({status.feed ?? "kein Feed"}).
+            Kein stiller Wechsel; der letzte Stand bleibt als Zeitstempel
+            sichtbar.
+          </span>
+          {canOfferReplacement && (
+            <Button onClick={() => setOverride("yfinance")}>
+              yfinance als Ersatzhistorie verwenden
+            </Button>
           )}
         </div>
-      </Panel>
-
-      {status && (
-        <>
-          {errorStatus && (
-            <div className="market-banner market-banner-warn" role="alert">
-              <AlertTriangle />
-              <span>
-                Datenabruf fehlgeschlagen:{" "}
-                {reasonLabel(status.reason) || status.reason} · Route{" "}
-                {status.provider ?? "unbekannt"} ({status.feed ?? "kein Feed"}).
-                Kein stiller Wechsel; der letzte Stand bleibt als Zeitstempel
-                sichtbar.
-              </span>
-              {canOfferReplacement && (
-                <Button onClick={() => setOverride("yfinance")}>
-                  yfinance als Ersatzhistorie verwenden
-                </Button>
-              )}
-            </div>
-          )}
-          {status.status === "ok" && status.replacement && (
-            <div className="market-banner market-banner-warn" role="status">
-              <AlertTriangle />
-              <span>
-                Ersatzhistorie aktiv: {status.feed}. Die Daten stammen nicht aus
-                der Primärroute und dürfen nicht als Echtzeit- oder
-                Ausführungskurs gelten.
-              </span>
-            </div>
-          )}
-
-          <div className="market-two-column">
-            <Panel title="Routing-Entscheidung">
-              <div className="market-panel-body">
-                <dl className="market-facts">
-                  <div>
-                    <dt>Symbol</dt>
-                    <dd className="market-mono">{status.symbol}</dd>
-                  </div>
-                  <div>
-                    <dt>Intervall</dt>
-                    <dd className="market-mono">{status.interval}</dd>
-                  </div>
-                  <div>
-                    <dt>Datenquelle</dt>
-                    <dd>{status.provider ?? "keine Datenquelle nutzbar"}</dd>
-                  </div>
-                  <div>
-                    <dt>Quelle</dt>
-                    <dd className="market-mono">{status.feed ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Ersatzhistorie</dt>
-                    <dd>
-                      {status.replacement ? "ja, sichtbar markiert" : "nein"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Begründung</dt>
-                    <dd>
-                      {ROUTE_REASON_LABELS[status.routeReason] ??
-                        status.routeReason}{" "}
-                      (<span className="market-mono">{status.routeReason}</span>
-                      )
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Präferenz</dt>
-                    <dd>{status.preferred}</dd>
-                  </div>
-                  <div>
-                    <dt>Verzögerung</dt>
-                    <dd>
-                      {status.delayed === null
-                        ? "—"
-                        : status.delayed
-                          ? "verzögert / nicht echtzeitfähig"
-                          : "nicht verzögert"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Kursanpassung</dt>
-                    <dd>
-                      {status.adjustment === "split"
-                        ? "split-bereinigt (Alpaca)"
-                        : status.adjustment === "raw"
-                          ? "Rohkurse, nicht bereinigt (yfinance)"
-                          : "—"}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="market-muted market-small">
-                  US-Ticker nutzen bevorzugt die konfigurierte Aktienquelle; Ticker mit
-                  Börsenzusatz oder Sonderzeichen nutzen die Research-Quelle.
-                  Eine ausdrückliche Auswahl überstimmt die Regel und markiert
-                  eine abweichende Quelle als Ersatzhistorie.
-                </p>
-              </div>
-            </Panel>
-
-            <Panel title="Feed-Status">
-              <div className="market-panel-body">
-                <dl className="market-facts">
-                  <div>
-                    <dt>Status</dt>
-                    <dd>
-                      <span
-                        className={
-                          status.status === "ok"
-                            ? "market-pill market-pill-ok"
-                            : "market-pill market-pill-error"
-                        }
-                      >
-                        {status.status === "ok" ? "Daten verfügbar" : "Fehler"}
-                      </span>
-                    </dd>
-                  </div>
-                  {status.reason && (
-                    <div>
-                      <dt>Grund</dt>
-                      <dd>{reasonLabel(status.reason) || status.reason}</dd>
-                    </div>
-                  )}
-                  <div>
-                    <dt>Währung / Handelsplatz</dt>
-                    <dd>
-                      {status.currency ?? "unbekannt"} ·{" "}
-                      {status.exchange ?? "unbekannt"}
-                      {status.name ? ` · ${status.name}` : ""}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Zeitzone / Sitzung</dt>
-                    <dd>
-                      {status.timezone ?? "unbekannt"} ·{" "}
-                      {status.session?.regular
-                        ? `${status.session.regular}${status.session.extended ? ` (erweitert ${status.session.extended})` : ""}`
-                        : "Sitzung unbekannt"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Kursdaten</dt>
-                    <dd>
-                      {status.barsCount} · Duplikate verworfen:{" "}
-                      {status.duplicatesDropped} · ungültig verworfen:{" "}
-                      {status.invalidDropped}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Erste / letzte Bar</dt>
-                    <dd>
-                      {formatTime(status.firstBarTime, p.zone, p.locale)} →{" "}
-                      {formatTime(status.lastBarTime, p.zone, p.locale)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Datenalter</dt>
-                    <dd>
-                      {formatAge(status.ageMs)} (Abruf{" "}
-                      {formatTime(status.lastFetchAt, p.zone, p.locale)})
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Lücken (Kandidaten)</dt>
-                    <dd>
-                      {status.gaps.length === 0
-                        ? "keine erkannt"
-                        : status.gaps
-                            .map(
-                              (gap) =>
-                                `${formatTime(gap.from, p.zone, p.locale)} → ${formatTime(gap.to, p.zone, p.locale)}`,
-                            )
-                            .join("; ")}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="market-muted market-small">
-                  Lücken sind Kandidaten aus Abständen zwischen Bars; Feiertage,
-                  Sitzungspausen und verkürzte Handelstage können Ursache sein.
-                  Datenalter außerhalb der Handelszeiten ist normal. Beim
-                  Wiederverbinden werden fehlende Bars per neuem Abruf ergänzt,
-                  doppelte Zeitstempel behalten den letzten Stand.
-                </p>
-                <h2>Datenquellen</h2>
-                <ul className="market-list market-small">
-                  <li>
-                    Alpaca:{" "}
-                    {status.providers.alpaca.configured
-                      ? "konfiguriert"
-                      : "nicht konfiguriert"}{" "}
-                    ·{" "}
-                    {status.providers.alpaca.enabled ? "aktiv" : "deaktiviert"}{" "}
-                    · Feed {status.providers.alpaca.feed} ·{" "}
-                    {status.providers.alpaca.delayed
-                      ? "verzögert"
-                      : "nicht verzögert laut Konfiguration"}
-                  </li>
-                  <li>
-                    yfinance:{" "}
-                    {status.providers.yfinance.configured
-                      ? "konfiguriert"
-                      : "nicht konfiguriert"}{" "}
-                    ·{" "}
-                    {status.providers.yfinance.enabled
-                      ? "aktiv"
-                      : "deaktiviert"}{" "}
-                    · immer verzögert
-                  </li>
-                </ul>
-              </div>
-            </Panel>
-          </div>
-        </>
+      )}
+      {status?.status === "ok" && status.replacement && (
+        <div className="market-banner market-banner-warn" role="status">
+          <AlertTriangle />
+          <span>
+            Ersatzhistorie aktiv: {status.feed}. Die Daten stammen nicht aus der
+            Primärroute und dürfen nicht als Echtzeit- oder Ausführungskurs
+            gelten.
+          </span>
+        </div>
       )}
 
-      <Panel title="Feed-Ereignisprotokoll">
-        <div className="market-panel-body">
-          {events.length === 0 && (
-            <p className="market-muted">
-              Noch keine Ereignisse protokolliert. Unterbrechungen,
-              Wiederverbindungen, Offline-Stände und Ersatzhistorie werden beim
-              Auftreten erfasst.
+      {!status && (
+        <section className="routing-card routing-pending">
+          <header className="routing-card-head">
+            <span className="routing-step">2</span>
+            <div>
+              <h2>Route &amp; Feed</h2>
+              <p>
+                {loading
+                  ? "Routingstatus wird geladen …"
+                  : "Noch kein Status vorhanden. Symbol wählen und Status prüfen."}
+              </p>
+            </div>
+          </header>
+        </section>
+      )}
+
+      {status && (
+        <div className="routing-grid">
+          <div className="routing-col">
+            <section className="routing-card routing-list-card">
+              <header className="routing-card-head">
+                <span className="routing-step">2</span>
+                <div>
+                  <h2>Routingliste</h2>
+                  <p>Präferenz und konfigurierte Wege für dieses Symbol.</p>
+                </div>
+              </header>
+              <ul className="routing-list">
+                <li className="routing-list-row">
+                  <div>
+                    <strong>Präferenz</strong>
+                    <small>Gespeicherte Einstellung in den Datenquellen</small>
+                  </div>
+                  <span className="market-pill">{preferredLabel}</span>
+                </li>
+                <li
+                  className={`routing-list-row${
+                    status.provider === "alpaca" ? " is-active" : ""
+                  }`}
+                >
+                  <div>
+                    <strong>Alpaca</strong>
+                    <small>
+                      {status.providers.alpaca.configured
+                        ? "konfiguriert"
+                        : "nicht konfiguriert"}{" "}
+                      ·{" "}
+                      {status.providers.alpaca.enabled
+                        ? "aktiv"
+                        : "deaktiviert"}{" "}
+                      · Feed {status.providers.alpaca.feed} ·{" "}
+                      {status.providers.alpaca.delayed
+                        ? "verzögert"
+                        : "nicht verzögert laut Konfiguration"}
+                    </small>
+                  </div>
+                  <span
+                    className={
+                      status.provider === "alpaca"
+                        ? "market-pill market-pill-ok"
+                        : "market-pill"
+                    }
+                  >
+                    {providerStateLabel(
+                      status.providers.alpaca.configured,
+                      status.providers.alpaca.enabled,
+                      status.provider === "alpaca",
+                    )}
+                  </span>
+                </li>
+                <li
+                  className={`routing-list-row${
+                    status.provider === "yfinance" ? " is-active" : ""
+                  }`}
+                >
+                  <div>
+                    <strong>yfinance Companion</strong>
+                    <small>
+                      {status.providers.yfinance.configured
+                        ? "konfiguriert"
+                        : "nicht konfiguriert"}{" "}
+                      ·{" "}
+                      {status.providers.yfinance.enabled
+                        ? "aktiv"
+                        : "deaktiviert"}{" "}
+                      · immer verzögert
+                    </small>
+                  </div>
+                  <span
+                    className={
+                      status.provider === "yfinance"
+                        ? "market-pill market-pill-ok"
+                        : "market-pill"
+                    }
+                  >
+                    {providerStateLabel(
+                      status.providers.yfinance.configured,
+                      status.providers.yfinance.enabled,
+                      status.provider === "yfinance",
+                    )}
+                  </span>
+                </li>
+                <li
+                  className={`routing-list-row${
+                    status.replacement ? " is-warn" : ""
+                  }`}
+                >
+                  <div>
+                    <strong>Ersatzhistorie</strong>
+                    <small>
+                      Abweichende Quelle wird sichtbar markiert, nie still
+                      gewechselt.
+                    </small>
+                  </div>
+                  <span
+                    className={
+                      status.replacement
+                        ? "market-pill market-pill-warn"
+                        : "market-pill"
+                    }
+                  >
+                    {status.replacement ? "Aktiv" : "Nicht aktiv"}
+                  </span>
+                </li>
+              </ul>
+            </section>
+
+            <section className="routing-card">
+              <header className="routing-card-head">
+                <span className="routing-step">3</span>
+                <div>
+                  <h2>Routing-Entscheidung</h2>
+                  <p>Gewählte Route, Quelle und Begründung.</p>
+                </div>
+              </header>
+              <dl className="market-facts">
+                <div>
+                  <dt>Symbol</dt>
+                  <dd className="market-mono">{status.symbol}</dd>
+                </div>
+                <div>
+                  <dt>Intervall</dt>
+                  <dd className="market-mono">{status.interval}</dd>
+                </div>
+                <div>
+                  <dt>Datenquelle</dt>
+                  <dd>{status.provider ?? "keine Datenquelle nutzbar"}</dd>
+                </div>
+                <div>
+                  <dt>Quelle</dt>
+                  <dd className="market-mono">{status.feed ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt>Ersatzhistorie</dt>
+                  <dd>
+                    {status.replacement ? "ja, sichtbar markiert" : "nein"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Begründung</dt>
+                  <dd>
+                    {ROUTE_REASON_LABELS[status.routeReason] ??
+                      status.routeReason}{" "}
+                    (<span className="market-mono">{status.routeReason}</span>)
+                  </dd>
+                </div>
+                <div>
+                  <dt>Präferenz</dt>
+                  <dd>{status.preferred}</dd>
+                </div>
+                <div>
+                  <dt>Verzögerung</dt>
+                  <dd>
+                    {status.delayed === null
+                      ? "—"
+                      : status.delayed
+                        ? "verzögert / nicht echtzeitfähig"
+                        : "nicht verzögert"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Kursanpassung</dt>
+                  <dd>
+                    {status.adjustment === "split"
+                      ? "split-bereinigt (Alpaca)"
+                      : status.adjustment === "raw"
+                        ? "Rohkurse, nicht bereinigt (yfinance)"
+                        : "—"}
+                  </dd>
+                </div>
+              </dl>
+              <p className="market-muted market-small">
+                US-Ticker nutzen bevorzugt die konfigurierte Aktienquelle;
+                Ticker mit Börsenzusatz oder Sonderzeichen nutzen die
+                Research-Quelle. Eine ausdrückliche Auswahl überstimmt die Regel
+                und markiert eine abweichende Quelle als Ersatzhistorie.
+              </p>
+            </section>
+          </div>
+
+          <section className="routing-card routing-feed-card">
+            <header className="routing-card-head">
+              <span className="routing-step">
+                {status.status === "ok" ? <CheckCircle2 /> : <AlertTriangle />}
+              </span>
+              <div>
+                <h2>Feed-Status</h2>
+                <p>Verzögerung, Datenalter, Lücken und Qualitätszähler.</p>
+              </div>
+            </header>
+            <dl className="market-facts">
+              <div>
+                <dt>Status</dt>
+                <dd>
+                  <span
+                    className={
+                      status.status === "ok"
+                        ? "market-pill market-pill-ok"
+                        : "market-pill market-pill-error"
+                    }
+                  >
+                    {status.status === "ok" ? "Daten verfügbar" : "Fehler"}
+                  </span>
+                </dd>
+              </div>
+              {status.reason && (
+                <div>
+                  <dt>Grund</dt>
+                  <dd>{reasonLabel(status.reason) || status.reason}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Währung / Handelsplatz</dt>
+                <dd>
+                  {status.currency ?? "unbekannt"} ·{" "}
+                  {status.exchange ?? "unbekannt"}
+                  {status.name ? ` · ${status.name}` : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>Zeitzone / Sitzung</dt>
+                <dd>
+                  {status.timezone ?? "unbekannt"} ·{" "}
+                  {status.session?.regular
+                    ? `${status.session.regular}${status.session.extended ? ` (erweitert ${status.session.extended})` : ""}`
+                    : "Sitzung unbekannt"}
+                </dd>
+              </div>
+              <div>
+                <dt>Kursdaten</dt>
+                <dd>
+                  {status.barsCount} · Duplikate verworfen:{" "}
+                  {status.duplicatesDropped} · ungültig verworfen:{" "}
+                  {status.invalidDropped}
+                </dd>
+              </div>
+              <div>
+                <dt>Erste / letzte Bar</dt>
+                <dd>
+                  {formatTime(status.firstBarTime, p.zone, p.locale)} →{" "}
+                  {formatTime(status.lastBarTime, p.zone, p.locale)}
+                </dd>
+              </div>
+              <div>
+                <dt>Datenalter</dt>
+                <dd>
+                  {formatAge(status.ageMs)} (Abruf{" "}
+                  {formatTime(status.lastFetchAt, p.zone, p.locale)})
+                </dd>
+              </div>
+              <div>
+                <dt>Lücken (Kandidaten)</dt>
+                <dd>
+                  {status.gaps.length === 0
+                    ? "keine erkannt"
+                    : status.gaps
+                        .map(
+                          (gap) =>
+                            `${formatTime(gap.from, p.zone, p.locale)} → ${formatTime(gap.to, p.zone, p.locale)}`,
+                        )
+                        .join("; ")}
+                </dd>
+              </div>
+            </dl>
+            <p className="market-muted market-small">
+              Lücken sind Kandidaten aus Abständen zwischen Bars; Feiertage,
+              Sitzungspausen und verkürzte Handelstage können Ursache sein.
+              Datenalter außerhalb der Handelszeiten ist normal. Beim
+              Wiederverbinden werden fehlende Bars per neuem Abruf ergänzt,
+              doppelte Zeitstempel behalten den letzten Stand.
             </p>
-          )}
-          {events.length > 0 && (
+          </section>
+        </div>
+      )}
+
+      <section
+        className="routing-card routing-events"
+        aria-label="Feed-Ereignisprotokoll"
+      >
+        <header className="routing-card-head">
+          <span className="routing-step">4</span>
+          <div>
+            <h2>Feed-Ereignisprotokoll</h2>
+            <p>
+              Unterbrechungen, Wiederverbindungen, Offline-Stände und
+              Ersatzhistorie.
+            </p>
+          </div>
+        </header>
+        {events.length === 0 && (
+          <p className="market-muted">
+            Noch keine Ereignisse protokolliert. Unterbrechungen,
+            Wiederverbindungen, Offline-Stände und Ersatzhistorie werden beim
+            Auftreten erfasst.
+          </p>
+        )}
+        {events.length > 0 && (
+          <div className="routing-table-wrap">
             <table className="market-table">
               <thead>
                 <tr>
@@ -513,9 +699,9 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      </Panel>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

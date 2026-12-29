@@ -56,18 +56,23 @@ import type { InstrumentMeta, SearchResult } from "./types";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
 
 /** D01 – Charts: original Vela workspace with tools, drawings and persistence. */
-export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
+export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps) {
   // D00 handoff is read and removed once per mount; invalid fields never switch
   // anything silently and stay visible in the handoff banner.
-  const [handoffResult] = useState<ChartHandoffConsume>(() =>
+  const [arrival] = useState<ChartHandoffConsume>(() =>
     consumeChartHandoff(),
   );
+  const initialRequest = useRef(chartRequest);
+  const sameVisit = initialRequest.current === chartRequest;
+  const handoffResult = sameVisit ? arrival : null;
   const handoff = handoffResult?.handoff ?? null;
   const consumedNavigation = useNavigationSymbol(symbol, p);
   // An invalid handoff never falls back to the shell's navigation symbol for
   // this arrival; the banner explains why nothing was switched.
   const navigationSymbol =
-    handoffResult?.status === "invalid" ? "" : consumedNavigation;
+    handoffResult?.status === "invalid"
+      ? ""
+      : (chartRequest?.symbol ?? consumedNavigation);
   const explicitSymbol = handoff?.symbol ?? navigationSymbol;
   const seedSymbol = explicitSymbol || p.watchlist[0] || "";
   const seedTimeframe = handoff?.interval || "D";
@@ -77,6 +82,7 @@ export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
     seedSymbol: seedSymbol || undefined,
     symbol: explicitSymbol || undefined,
     followSymbol: explicitSymbol !== "",
+    chartRequest,
     followTimeframe: handoff?.interval || undefined,
     timeframe: seedTimeframe,
     p,
@@ -317,52 +323,74 @@ export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
   }
 
   const status = sideStatusLabel(selectedFeed, p);
-  const railTools: {
+  type RailTool = {
     label: string;
     icon: ReactNode;
     onClick: () => void;
     active?: boolean;
     disabled?: boolean;
-  }[] = [
+  };
+  const railToolGroups: { label: string; tools: RailTool[] }[] = [
     {
-      label: sidebarOpen ? "Watchlist ausblenden" : "Watchlist einblenden",
-      icon: sidebarOpen ? <PanelRightClose /> : <PanelRightOpen />,
-      active: sidebarOpen,
-      onClick: () => setSidebarOpen((value) => !value),
-    },
-    { label: "Symbolsuche", icon: <Search />, onClick: () => openSearch("open") },
-    { label: "Alarme", icon: <Bell />, onClick: () => go("D06") },
-    { label: "Indikatoren", icon: <Layers />, onClick: () => go("D04") },
-    { label: "Multi-Chart", icon: <LayoutGrid />, onClick: () => go("D02") },
-    { label: "Kalender", icon: <CalendarDays />, onClick: () => go("D25") },
-    { label: "Orders", icon: <NotebookText />, onClick: () => go("D10") },
-    { label: "KI-Copilot", icon: <MessageSquare />, onClick: () => go("D15") },
-    {
-      label: "Session-Statistiken",
-      icon: <BarChart3 />,
-      disabled: !selected,
-      onClick: () => setStatsOpen(true),
+      label: "Chart",
+      tools: [
+        {
+          label: sidebarOpen ? "Watchlist ausblenden" : "Watchlist einblenden",
+          icon: sidebarOpen ? <PanelRightClose /> : <PanelRightOpen />,
+          active: sidebarOpen,
+          onClick: () => setSidebarOpen((value) => !value),
+        },
+        { label: "Symbolsuche", icon: <Search />, onClick: () => openSearch("open") },
+        { label: "Alarme", icon: <Bell />, onClick: () => go("D06") },
+        { label: "Indikatoren", icon: <Layers />, onClick: () => go("D04") },
+        { label: "Multi-Chart", icon: <LayoutGrid />, onClick: () => go("D02") },
+      ],
     },
     {
-      label: "Screenshot Studio",
-      icon: <Camera />,
-      disabled: !ready,
-      onClick: () => setStudioOpen(true),
+      label: "Analyse und Handel",
+      tools: [
+        { label: "Kalender", icon: <CalendarDays />, onClick: () => go("D25") },
+        { label: "Orders", icon: <NotebookText />, onClick: () => go("D10") },
+        { label: "KI-Copilot", icon: <MessageSquare />, onClick: () => go("D15") },
+        {
+          label: "Session-Statistiken",
+          icon: <BarChart3 />,
+          disabled: !selected,
+          onClick: () => setStatsOpen(true),
+        },
+        {
+          label: "Screenshot Studio",
+          icon: <Camera />,
+          disabled: !ready,
+          onClick: () => setStudioOpen(true),
+        },
+      ],
     },
-    { label: "Datenrouting", icon: <Plug />, onClick: () => go("D21") },
-    { label: "Einstellungen", icon: <SettingsIcon />, onClick: () => go("D22") },
     {
-      label: "Arbeitsbereich & Vorlagen",
-      icon: <Save />,
-      active: railPanel === "workspace",
-      onClick: () =>
-        setRailPanel((value) => (value === "workspace" ? null : "workspace")),
+      label: "System",
+      tools: [
+        { label: "Datenrouting", icon: <Plug />, onClick: () => go("D21") },
+        { label: "Einstellungen", icon: <SettingsIcon />, onClick: () => go("D22") },
+      ],
     },
     {
-      label: "Hilfe & Shortcuts",
-      icon: <CircleHelp />,
-      active: railPanel === "help",
-      onClick: () => setRailPanel((value) => (value === "help" ? null : "help")),
+      label: "Arbeitsbereich",
+      tools: [
+        {
+          label: "Arbeitsbereich & Vorlagen",
+          icon: <Save />,
+          active: railPanel === "workspace",
+          onClick: () =>
+            setRailPanel((value) => (value === "workspace" ? null : "workspace")),
+        },
+        {
+          label: "Hilfe & Shortcuts",
+          icon: <CircleHelp />,
+          active: railPanel === "help",
+          onClick: () =>
+            setRailPanel((value) => (value === "help" ? null : "help")),
+        },
+      ],
     },
   ];
 
@@ -490,15 +518,23 @@ export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
 
         <aside className="market-desk-side" aria-label="Watchlist und Werkzeuge">
           <div className="market-side-status" title={status.title}>
-            <span className={`market-status-dot ${status.dot}`} aria-hidden="true" />
-            <span className="market-status-text">{status.text}</span>
-            <span className="market-status-sep" aria-hidden="true" />
-            <span className="market-status-paper">
-              <CheckCircle2 aria-hidden="true" /> Paper · Keine Live-Orders
-            </span>
-            <span className="market-status-market">
-              {p.market} / Desk 01
-            </span>
+            <div className="market-status-row">
+              <span className="market-status-heading">Arbeitsbereich</span>
+              <span className="market-status-local">Simulation · Lokal</span>
+              <span className="market-status-workspace">
+                {p.market} · Desk 01
+              </span>
+            </div>
+            <div className="market-status-row">
+              <span
+                className={`market-status-dot ${status.dot}`}
+                aria-hidden="true"
+              />
+              <span className="market-status-text">{status.text}</span>
+              <span className="market-status-paper">
+                <CheckCircle2 aria-hidden="true" /> Paper · Keine Live-Orders
+              </span>
+            </div>
           </div>
           <div className="market-side-body">
             {sidebarOpen && (
@@ -515,16 +551,25 @@ export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
               />
             )}
             <nav className="market-tool-rail" aria-label="Werkzeuge">
-              {railTools.map((tool) => (
-                <Tool
-                  key={tool.label}
-                  label={tool.label}
-                  aria-pressed={tool.active}
-                  disabled={tool.disabled}
-                  onClick={tool.onClick}
+              {railToolGroups.map((group) => (
+                <div
+                  key={group.label}
+                  className="market-tool-group"
+                  role="group"
+                  aria-label={group.label}
                 >
-                  {tool.icon}
-                </Tool>
+                  {group.tools.map((tool) => (
+                    <Tool
+                      key={tool.label}
+                      label={tool.label}
+                      aria-pressed={tool.active}
+                      disabled={tool.disabled}
+                      onClick={tool.onClick}
+                    >
+                      {tool.icon}
+                    </Tool>
+                  ))}
+                </div>
               ))}
             </nav>
           </div>

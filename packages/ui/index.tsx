@@ -1,14 +1,6 @@
-import {
-  useEffect,
-  useRef,
-  type ReactNode,
-  type ButtonHTMLAttributes,
-} from "react";
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
-export function Button({
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function Button({ children, ...props }: ComponentProps<"button">) {
   return (
     <button type="button" {...props}>
       {children}
@@ -19,11 +11,44 @@ export function Tool({
   label,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ComponentProps<"button"> & { label: string }) {
   return (
     <Button className="tool" aria-label={label} title={label} {...props}>
       {children}
     </Button>
+  );
+}
+/**
+ * TAPEBELL-Signet: eigenes blaues geometrisches T.
+ * Pfade und Farben entsprechen der Desktop-Pro-Marke.
+ */
+export function Signet({
+  size = 28,
+  className,
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className ? `signet ${className}` : "signet"}
+      width={size}
+      height={size}
+      viewBox="0 0 28 28"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        className="signet-stem"
+        d="M1 3L20.4 3L16.95 9L16.95 23L10.95 26.4L10.95 9L1 9L1 3Z"
+        fill="#5B8CFF"
+      />
+      <path
+        className="signet-accent"
+        d="M22.7 3L28 3L24.54 9L19.24 9L22.7 3Z"
+        fill="#8BCBFF"
+      />
+    </svg>
   );
 }
 export function Field({
@@ -72,7 +97,9 @@ export function Modal({
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    el.querySelector<HTMLInputElement>('input:enabled:not([type="hidden"])')?.focus();
+    el.querySelector<HTMLInputElement>(
+      'input:enabled:not([type="hidden"])',
+    )?.focus();
     return () => el.close();
   }, []);
   return (

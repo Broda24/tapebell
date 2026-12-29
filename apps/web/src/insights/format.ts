@@ -396,3 +396,36 @@ export function operatorLabel(operator: string): string {
       return operator;
   }
 }
+
+export function displayError(message: string): string {
+  const cleaned = message
+    .replace(/\s*\(HTTP \d{3}\)\s*/gi, " ")
+    .replace(/\s*\(\d{3}\)\s*/g, " ")
+    .replace(/HTTP \d{3}/gi, "Dienstfehler")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "Dienst nicht verfügbar.";
+}
+
+export function detailMessage(message: string): string {
+  return displayError(message)
+    .replace(
+      /\b(?:INSIGHTS|COMPANION|MARKET|ALPACA|APP)_[A-Z0-9_]+\b/g,
+      "Konfiguration",
+    )
+    .replace(/\bHTTP\s+\d{3}\b/g, "Dienstfehler");
+}
+
+export function sentimentToneClass(
+  label: string | null | undefined,
+  score: number | null | undefined,
+): string {
+  if (!label) return "insights-tone-flat";
+  const lowered = label.toLocaleLowerCase("de");
+  if (lowered.includes("neutral")) return "insights-tone-flat";
+  if (lowered.includes("nicht verfügbar") || lowered.includes("keine daten"))
+    return "insights-muted";
+  if (score === null || score === undefined || !Number.isFinite(score))
+    return "insights-muted";
+  return toneClass(score);
+}

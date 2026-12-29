@@ -336,9 +336,9 @@ function ReportMeta({
       <div>
         <dt>Engine</dt>
         <dd>
-          Pine {report.engine.pinets} · Vela {report.engine.vela} ·
-          Vela-Pine {report.engine.velaPinets} · {report.engine.runtime} ·
-          Lookahead aus · request.security auf eDate/Primärschluss beschnitten
+          Pine {report.engine.pinets} · Vela {report.engine.vela} · Vela-Pine{" "}
+          {report.engine.velaPinets} · {report.engine.runtime} · Lookahead aus ·
+          request.security auf eDate/Primärschluss beschnitten
         </dd>
       </div>
       {report.result.securityRequests.length > 0 && (
@@ -426,6 +426,174 @@ function CompareTable({
           </tr>
         </tbody>
       </table>
+    </div>
+  );
+}
+
+interface EquityPoint {
+  time: number;
+  equity: number;
+  drawdown: number;
+  drawdownPct: number;
+}
+
+function buildEquityPoints(
+  summary: StrategySummaryResult,
+  trades: BacktestTrade[],
+): { start: number; points: EquityPoint[] } | null {
+  const start = summary.initialCapital;
+  if (start === null || !Number.isFinite(start)) return null;
+  const closed = trades
+    .filter(
+      (trade) =>
+        !trade.open &&
+        trade.exitTime !== undefined &&
+        typeof trade.pnl === "number" &&
+        Number.isFinite(trade.pnl),
+    )
+    .slice()
+    .sort((a, b) => (a.exitTime ?? 0) - (b.exitTime ?? 0));
+  if (!closed.length) return null;
+  let equity = start;
+  let peak = start;
+  const points = closed.map((trade) => {
+    equity += typeof trade.pnl === "number" ? trade.pnl : 0;
+    if (equity > peak) peak = equity;
+    const drawdown = equity - peak;
+    return {
+      time: trade.exitTime ?? 0,
+      equity,
+      drawdown,
+      drawdownPct: peak > 0 ? (drawdown / peak) * 100 : 0,
+    };
+  });
+  return { start, points };
+}
+
+function pathFor(values: number[], min: number, max: number): string {
+  const width = 300;
+  const height = 62;
+  const span = max - min || 1;
+  return values
+    .map((value, index) => {
+      const x =
+        values.length <= 1 ? width / 2 : (index / (values.length - 1)) * width;
+      const y = height - ((value - min) / span) * (height - 4) - 2;
+      return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`;
+    })
+    .join(" ");
+}
+
+function EquityDrawdown({
+  summary,
+  trades,
+  locale,
+  zone,
+}: {
+  summary: StrategySummaryResult;
+  trades: BacktestTrade[];
+  locale: string;
+  zone: string;
+}) {
+  const built = buildEquityPoints(summary, trades);
+  if (!built) {
+    return (
+      <div className="pine-empty pine-empty-compact">
+        <p>
+          Keine geschlossenen Trades oder kein Startkapital im Bericht. Deshalb
+          liegt keine realisierte Equity-Reihe vor; es werden keine Kurven
+          erfunden.
+        </p>
+      </div>
+    );
+  }
+  const { start, points } = built;
+  const equities = [start, ...points.map((p) => p.equity)];
+  const eqMin = Math.min(...equities);
+  const eqMax = Math.max(...equities);
+  const ddMin = Math.min(0, ...points.map((p) => p.drawdown));
+  const ddMax = 0;
+  const last = points[points.length - 1]!;
+  const firstTime = points[0]!.time;
+  return (
+    <div className="pine-equity">
+      <div className="pine-equity-row">
+        <div className="pine-equity-label">
+          <span>Equity</span>
+          <strong>
+            {formatNumber(start, 2, locale)} →{" "}
+            {formatNumber(last.equity, 2, locale)}
+          </strong>
+        </div>
+        <div className="pine-equity-label pine-equity-right">
+          <span>Max. Drawdown</span>
+          <strong className={ddMin < 0 ? "pine-neg" : ""}>
+            {formatNumber(summary.maxDrawdown, 2, locale)}
+            {summary.maxDrawdownPercent !== null
+              ? ` · ${formatNumber(summary.maxDrawdownPercent, 2, locale)} %`
+              : ""}
+          </strong>
+        </div>
+      </div>
+      <div className="pine-equity-chart">
+        <svg
+          viewBox="0 0 300 62"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Equity-Kurve aus realisierten Trades"
+        >
+          <title>
+            Realisierte Equity je Trade-Ausstieg; letzter Wert{" "}
+            {formatNumber(last.equity, 2, locale)}
+          </title>
+          <path
+            d={pathFor(equities, eqMin, eqMax)}
+            fill="none"
+            stroke="#86acff"
+            strokeWidth="1.6"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      </div>
+      <div className="pine-equity-axis">
+        <span>{formatDateTime(firstTime, locale, zone)}</span>
+        <span>{formatDateTime(last.time, locale, zone)}</span>
+      </div>
+      <div className="pine-equity-label">
+        <span>Drawdown (realisiert)</span>
+        <strong>
+          {formatNumber(ddMin, 2, locale)} ·{" "}
+          {Math.min(0, ...points.map((p) => p.drawdownPct)) !== 0
+            ? `${formatNumber(Math.min(0, ...points.map((p) => p.drawdownPct)), 2, locale)} %`
+            : "0 %"}
+        </strong>
+      </div>
+      <div className="pine-equity-chart pine-equity-drawdown">
+        <svg
+          viewBox="0 0 300 62"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Drawdown-Kurve aus realisierten Trades"
+        >
+          <title>Drawdown vom bisherigen Höchststand (realisiert)</title>
+          <path
+            d={`${pathFor(
+              points.map((p) => p.drawdown),
+              ddMin,
+              ddMax,
+            )} L300 62 L0 62 Z`}
+            fill="#ff909c33"
+            stroke="#ff909c"
+            strokeWidth="1.4"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      </div>
+      <small className="pine-muted">
+        Realisiert je Trade-Ausstieg ab Startkapital; schwebende
+        Gewinne/Verluste offener Positionen sind nicht enthalten.{" "}
+        {points.length} Ausstiege.
+      </small>
     </div>
   );
 }
@@ -768,12 +936,12 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
 
   return (
     <div className="pine-module pine-backtest">
-      <header className="pine-head">
+      <header className="pine-head pine-head-compact">
         <div>
           <h1>Backtests</h1>
           <p>
-            Reproduzierbare Strategie-Läufe mit Datenstand, Skript-Prüfsumme,
-            Gebühren, Slippage und Ausführungsmodell.
+            Reproduzierbare Strategie-Läufe mit Datenstand, Prüfsumme, Gebühren
+            und Slippage.
           </p>
         </div>
         <div className="pine-head-tags">
@@ -784,183 +952,10 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
       </header>
 
       <div className="pine-bt-body">
-        <aside className="pine-panel pine-bt-config">
-          <header className="pine-panel-head">
-            <h2>Lauf konfigurieren</h2>
-          </header>
-          {scriptError && (
-            <div className="pine-error-box" role="alert">
-              {scriptError}
-            </div>
-          )}
-          <label className="pine-field">
-            <span>Strategieskript</span>
-            <select
-              value={selectedId}
-              onChange={(event) => void loadScript(event.target.value)}
-              disabled={busy || !scripts.length}
-              aria-label="Strategieskript"
-            >
-              {!scripts.length && <option value="">Keine Skripte</option>}
-              {scripts.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name} (
-                  {entry.kind === "strategy" ? "Strategie" : "Indikator"})
-                  {entry.archived ? " · archiviert" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          {scriptDetail && (
-            <label className="pine-field">
-              <span>Version</span>
-              <select
-                value={selectedVersion}
-                onChange={(event) =>
-                  setSelectedVersion(Number(event.target.value))
-                }
-                disabled={busy}
-                aria-label="Skriptversion"
-              >
-                {scriptDetail.versions.map((version) => (
-                  <option key={version.version} value={version.version}>
-                    V{version.version}
-                    {version.active ? " (aktiv)" : ""} ·{" "}
-                    {version.hash.slice(0, 10)}…
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="pine-field-row">
-            <label className="pine-field pine-grow">
-              <span>Symbol</span>
-              <input
-                list="pine-bt-symbols"
-                value={symbol}
-                onChange={(event) =>
-                  setSymbol(event.target.value.trim().toUpperCase())
-                }
-                disabled={busy}
-                aria-label="Symbol"
-              />
-              <datalist id="pine-bt-symbols">
-                {[
-                  ...new Set([activeSymbol, ...p.watchlist].filter(Boolean)),
-                ].map((entry) => (
-                  <option key={entry} value={entry} />
-                ))}
-              </datalist>
-            </label>
-            <label className="pine-field">
-              <span>Intervall</span>
-              <select
-                value={interval}
-                onChange={(event) => setInterval(event.target.value)}
-                disabled={busy}
-                aria-label="Intervall"
-              >
-                {INTERVAL_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {intervalLabel(option)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="pine-field-row">
-            <label className="pine-field pine-grow">
-              <span>Von (UTC, optional)</span>
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
-                disabled={busy}
-              />
-            </label>
-            <label className="pine-field pine-grow">
-              <span>Bis (UTC, optional)</span>
-              <input
-                type="date"
-                value={toDate}
-                onChange={(event) => setToDate(event.target.value)}
-                disabled={busy}
-              />
-            </label>
-          </div>
-          <p className="pine-muted pine-small">
-            {barsLoading
-              ? "Marktdaten werden geladen …"
-              : barsError
-                ? barsError
-                : barsData
-                  ? `${selectedBars} von ${barsData.bars.length} geladenen Bars im Zeitraum · ${barsData.feed} · ${barsData.currency} · geladen ${formatDateTime(barsData.fetchedAt, p.locale, p.zone)}`
-                  : "Keine Marktdaten geladen."}
-            {rangeInvalid ? " · Zeitraum ungültig: Von liegt nach Bis." : ""}
-          </p>
-
-          <h3 className="pine-subhead">Parameter Basis</h3>
-          <ParamFields
-            form={baseForm}
-            onChange={setBaseForm}
-            disabled={busy}
-            prefix="basis"
-          />
-          <label className="pine-check">
-            <input
-              type="checkbox"
-              checked={compare}
-              onChange={(event) => setCompare(event.target.checked)}
-              disabled={busy}
-            />
-            <span>Parametervergleich mit Variante rechnen</span>
-          </label>
-          {compare && (
-            <div className="pine-variant-box">
-              <h3 className="pine-subhead">Parameter Variante</h3>
-              <ParamFields
-                form={variantForm}
-                onChange={setVariantForm}
-                disabled={busy}
-                prefix="variante"
-              />
-            </div>
-          )}
-          <div className="pine-actions pine-actions-wrap pine-run-actions">
-            <Button
-              onClick={() => void run()}
-              disabled={busy || !scriptDetail || !barsData || !activeVersion}
-              className="primary"
-            >
-              <Play />
-              {running === "base"
-                ? "Basis rechnet …"
-                : running === "variant"
-                  ? "Variante rechnet …"
-                  : compare
-                    ? "Vergleich rechnen"
-                    : "Backtest starten"}
-            </Button>
-            <Button onClick={cancel} disabled={!busy} className="danger">
-              <CircleStop />
-              Abbrechen
-            </Button>
-          </div>
-          <p className="pine-muted pine-small">
-            Gleiche Bars, gleiches Skript und gleiche Parameter ergeben
-            denselben Berichtsprüfsumme. Der Datenabruf wird als Momentaufnahme mit
-            Daten-Prüfsumme festgehalten.
-          </p>
-        </aside>
-
         <section className="pine-panel pine-bt-result">
           <header className="pine-panel-head">
             <h2>
-              {openReport
-                ? "Gespeicherter Bericht"
-                : compare
-                  ? "Backtest & Parametervergleich"
-                  : "Backtest-Ergebnis"}
+              {openReport ? "Gespeicherter Bericht" : "Ergebnisdashboard"}
             </h2>
             {shownReport && (
               <div className="pine-actions">
@@ -1016,14 +1011,33 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               </p>
             )}
             {!shownReport && !error && (
-              <div className="pine-empty">
-                <FlaskConical />
-                <p>
-                  Noch kein Bericht. Wähle ein strategy()-Skript, prüfe Zeitraum
-                  und Parameter und starte den Backtest. Fehlende Daten oder
-                  Indikator-Skripte werden als Fehler gemeldet, nicht als
-                  Nullergebnis.
-                </p>
+              <div className="pine-bt-empty">
+                <div className="pine-empty">
+                  <FlaskConical />
+                  <p>
+                    Noch kein Bericht. Wähle rechts ein strategy()-Skript, prüfe
+                    Zeitraum und Parameter und starte den Backtest. Fehlende
+                    Daten werden als Fehler gemeldet.
+                  </p>
+                </div>
+                <div className="pine-bt-empty-grid" aria-hidden="true">
+                  <div>
+                    <span>KPIs</span>
+                    <strong>—</strong>
+                  </div>
+                  <div>
+                    <span>Equity / Drawdown</span>
+                    <strong>—</strong>
+                  </div>
+                  <div>
+                    <span>Parameter</span>
+                    <strong>—</strong>
+                  </div>
+                  <div>
+                    <span>Trades</span>
+                    <strong>—</strong>
+                  </div>
+                </div>
               </div>
             )}
             {shownReport && (
@@ -1044,17 +1058,33 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                     </span>
                   )}
                 </div>
-                <MetricGrid
-                  summary={shownReport.result.summary}
-                  locale={p.locale}
-                />
-                <ReportMeta
-                  report={shownReport}
-                  locale={p.locale}
-                  zone={p.zone}
-                />
+                <div className="pine-bt-kpis">
+                  <MetricGrid
+                    summary={shownReport.result.summary}
+                    locale={p.locale}
+                  />
+                </div>
+                <div className="pine-bt-mid">
+                  <section className="pine-bt-chart-block">
+                    <h3 className="pine-subhead">Equity &amp; Drawdown</h3>
+                    <EquityDrawdown
+                      summary={shownReport.result.summary}
+                      trades={shownReport.result.trades}
+                      locale={p.locale}
+                      zone={p.zone}
+                    />
+                  </section>
+                  <section className="pine-bt-param-block">
+                    <h3 className="pine-subhead">Parameter &amp; Datenstand</h3>
+                    <ReportMeta
+                      report={shownReport}
+                      locale={p.locale}
+                      zone={p.zone}
+                    />
+                  </section>
+                </div>
                 {variantReport && (
-                  <>
+                  <section className="pine-bt-compare">
                     <h3 className="pine-subhead">
                       Parametervergleich (Variante minus Basis)
                     </h3>
@@ -1074,7 +1104,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                       · Slippage {variantReport.parameters.slippageTicks} Ticks
                       · Ausführung{" "}
                       {executionLabel(variantReport.parameters.executionModel)}{" "}
-                      · Berichtsprüfsumme{" "}
+                      · Prüfsumme{" "}
                       <code>{variantReport.reportHash.slice(0, 16)}…</code> ·{" "}
                       <button
                         type="button"
@@ -1086,17 +1116,19 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                           )
                         }
                       >
-                        Variante als Exportieren
+                        Variante exportieren
                       </button>
                     </p>
-                  </>
+                  </section>
                 )}
-                <h3 className="pine-subhead">Handelsliste</h3>
-                <TradeTable
-                  trades={shownReport.result.trades}
-                  locale={p.locale}
-                  zone={p.zone}
-                />
+                <section className="pine-bt-trades">
+                  <h3 className="pine-subhead">Trades</h3>
+                  <TradeTable
+                    trades={shownReport.result.trades}
+                    locale={p.locale}
+                    zone={p.zone}
+                  />
+                </section>
                 {shownReport.result.warnings.length > 0 && (
                   <div className="pine-warning-box">
                     <strong>Warnungen der Engine</strong>
@@ -1111,87 +1143,258 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                     </ul>
                   </div>
                 )}
-                <div className="pine-notes-box">
-                  <strong>Reproduzierbarkeit &amp; Grenzen</strong>
+                <details className="pine-notes-box pine-bt-notes">
+                  <summary>Reproduzierbarkeit &amp; Grenzen</summary>
                   <ul className="pine-notes">
                     <li>
-                      Der Berichtsprüfsumme umfasst Engine-Versionen, Skript-Prüfsumme,
-                      Daten-Prüfsumme, Parameter und Ergebnis – nicht den
-                      Abrufzeitpunkt.
+                      Die Berichtsprüfsumme umfasst Engine-Versionen,
+                      Skript-Prüfsumme, Daten-Prüfsumme, Parameter und Ergebnis
+                      – nicht den Abrufzeitpunkt.
                     </li>
                     <li>
                       request.security erhält nur Bars, deren
-                      Näherungsschlusszeit (Öffnungszeit + Intervall) vor dem
-                      Simulationszeitpunkt liegt.
+                      Näherungsschlusszeit vor dem Simulationszeitpunkt liegt.
                     </li>
                     <li>
                       Börsenkalender, Feiertage und verkürzte Handelstage sind
-                      nicht Teil der Marktantwort; Schlusszeiten sind deshalb
+                      nicht Teil der Marktantwort; Schlusszeiten sind
                       Näherungen.
                     </li>
                     <li>
                       Gebühren und Slippage werden über
-                      Pine-Strategieeigenschaften gesetzt; Ausführung
-                      „Signal-Schlusskurs“ entspricht process_orders_on_close.
+                      Pine-Strategieeigenschaften gesetzt.
                     </li>
                     <li>
                       Gespeicherte Berichte werden nicht automatisch neu
-                      gerechnet; der Server prüft Skript-Prüfsumme und Struktur,
-                      nicht das Ergebnis.
+                      gerechnet.
                     </li>
                   </ul>
-                </div>
+                </details>
               </>
             )}
           </div>
         </section>
 
-        <aside className="pine-panel pine-bt-saved">
-          <header className="pine-panel-head">
-            <h2>Gespeicherte Berichte</h2>
-            <Button onClick={() => void refreshSaved()} title="Liste neu laden">
-              <RefreshCw />
-              Neu laden
-            </Button>
-          </header>
-          {savedError && (
-            <div className="pine-error-box" role="alert">
-              {savedError}
-            </div>
-          )}
-          <div className="pine-saved-list">
-            {!saved.length && !savedError && (
-              <p className="pine-muted">
-                Noch keine gespeicherten Berichte. „Bericht speichern“ sichert ihn
-                im Profil.
-              </p>
+        <aside className="pine-panel pine-bt-side">
+          <div className="pine-bt-config">
+            <header className="pine-panel-head">
+              <h2>Lauf konfigurieren</h2>
+            </header>
+            {scriptError && (
+              <div className="pine-error-box" role="alert">
+                {scriptError}
+              </div>
             )}
-            {saved.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className={`pine-saved-item ${openReport?.id === entry.id ? "pine-selected" : ""}`}
-                onClick={() => void openSaved(entry.id)}
+            <label className="pine-field">
+              <span>Strategieskript</span>
+              <select
+                value={selectedId}
+                onChange={(event) => void loadScript(event.target.value)}
+                disabled={busy || !scripts.length}
+                aria-label="Strategieskript"
               >
-                <strong>
-                  {entry.symbol} · {intervalLabel(entry.interval)} · V
-                  {entry.scriptVersion}
-                </strong>
-                <span>
-                  {formatDateTime(entry.createdAt * 1000, p.locale, p.zone)}
-                </span>
-                <span>
-                  Netto {formatNumber(entry.netProfit, 2, p.locale)} · Prüfsumme{" "}
-                  {entry.reportHash.slice(0, 10)}…
-                </span>
-              </button>
-            ))}
+                {!scripts.length && <option value="">Keine Skripte</option>}
+                {scripts.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name} (
+                    {entry.kind === "strategy" ? "Strategie" : "Indikator"})
+                    {entry.archived ? " · archiviert" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {scriptDetail && (
+              <label className="pine-field">
+                <span>Version</span>
+                <select
+                  value={selectedVersion}
+                  onChange={(event) =>
+                    setSelectedVersion(Number(event.target.value))
+                  }
+                  disabled={busy}
+                  aria-label="Skriptversion"
+                >
+                  {scriptDetail.versions.map((version) => (
+                    <option key={version.version} value={version.version}>
+                      V{version.version}
+                      {version.active ? " (aktiv)" : ""} ·{" "}
+                      {version.hash.slice(0, 10)}…
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="pine-field-row">
+              <label className="pine-field pine-grow">
+                <span>Symbol</span>
+                <input
+                  list="pine-bt-symbols"
+                  value={symbol}
+                  onChange={(event) =>
+                    setSymbol(event.target.value.trim().toUpperCase())
+                  }
+                  disabled={busy}
+                  aria-label="Symbol"
+                />
+                <datalist id="pine-bt-symbols">
+                  {[
+                    ...new Set([activeSymbol, ...p.watchlist].filter(Boolean)),
+                  ].map((entry) => (
+                    <option key={entry} value={entry} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="pine-field">
+                <span>Intervall</span>
+                <select
+                  value={interval}
+                  onChange={(event) => setInterval(event.target.value)}
+                  disabled={busy}
+                  aria-label="Intervall"
+                >
+                  {INTERVAL_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {intervalLabel(option)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="pine-field-row">
+              <label className="pine-field pine-grow">
+                <span>Von (UTC, optional)</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(event) => setFromDate(event.target.value)}
+                  disabled={busy}
+                />
+              </label>
+              <label className="pine-field pine-grow">
+                <span>Bis (UTC, optional)</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(event) => setToDate(event.target.value)}
+                  disabled={busy}
+                />
+              </label>
+            </div>
+            <p className="pine-muted pine-small">
+              {barsLoading
+                ? "Marktdaten werden geladen …"
+                : barsError
+                  ? barsError
+                  : barsData
+                    ? `${selectedBars} von ${barsData.bars.length} geladenen Bars im Zeitraum · ${barsData.feed} · ${barsData.currency} · geladen ${formatDateTime(barsData.fetchedAt, p.locale, p.zone)}`
+                    : "Keine Marktdaten geladen."}
+              {rangeInvalid ? " · Zeitraum ungültig: Von liegt nach Bis." : ""}
+            </p>
+
+            <h3 className="pine-subhead">Parameter Basis</h3>
+            <ParamFields
+              form={baseForm}
+              onChange={setBaseForm}
+              disabled={busy}
+              prefix="basis"
+            />
+            <label className="pine-check">
+              <input
+                type="checkbox"
+                checked={compare}
+                onChange={(event) => setCompare(event.target.checked)}
+                disabled={busy}
+              />
+              <span>Parametervergleich mit Variante rechnen</span>
+            </label>
+            {compare && (
+              <div className="pine-variant-box">
+                <h3 className="pine-subhead">Parameter Variante</h3>
+                <ParamFields
+                  form={variantForm}
+                  onChange={setVariantForm}
+                  disabled={busy}
+                  prefix="variante"
+                />
+              </div>
+            )}
+            <div className="pine-actions pine-actions-wrap pine-run-actions">
+              <Button
+                onClick={() => void run()}
+                disabled={busy || !scriptDetail || !barsData || !activeVersion}
+                className="primary"
+              >
+                <Play />
+                {running === "base"
+                  ? "Basis rechnet …"
+                  : running === "variant"
+                    ? "Variante rechnet …"
+                    : compare
+                      ? "Vergleich rechnen"
+                      : "Backtest starten"}
+              </Button>
+              <Button onClick={cancel} disabled={!busy} className="danger">
+                <CircleStop />
+                Abbrechen
+              </Button>
+            </div>
+            <p className="pine-muted pine-small">
+              Gleiche Bars, gleiches Skript und gleiche Parameter ergeben
+              denselben Berichtsprüfsumme. Der Datenabruf wird als
+              Momentaufnahme mit Daten-Prüfsumme festgehalten.
+            </p>
           </div>
-          <p className="pine-muted pine-small">
-            Gespeichert wird der vollständige Bericht samt Prüfsumme. Ein erneuter
-            Lauf mit identischen Daten und Parametern muss dieselbe Prüfsumme
-            liefern; die Ablage kann das Ergebnis nicht selbst nachrechnen.
-          </p>
+          <section className="pine-bt-saved">
+            <header className="pine-panel-head">
+              <h2>Gespeicherte Berichte</h2>
+              <Button
+                onClick={() => void refreshSaved()}
+                title="Liste neu laden"
+              >
+                <RefreshCw />
+                Neu laden
+              </Button>
+            </header>
+            {savedError && (
+              <div className="pine-error-box" role="alert">
+                {savedError}
+              </div>
+            )}
+            <div className="pine-saved-list">
+              {!saved.length && !savedError && (
+                <p className="pine-muted">
+                  Noch keine gespeicherten Berichte. „Bericht speichern“ sichert
+                  ihn im Profil.
+                </p>
+              )}
+              {saved.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`pine-saved-item ${openReport?.id === entry.id ? "pine-selected" : ""}`}
+                  onClick={() => void openSaved(entry.id)}
+                >
+                  <strong>
+                    {entry.symbol} · {intervalLabel(entry.interval)} · V
+                    {entry.scriptVersion}
+                  </strong>
+                  <span>
+                    {formatDateTime(entry.createdAt * 1000, p.locale, p.zone)}
+                  </span>
+                  <span>
+                    Netto {formatNumber(entry.netProfit, 2, p.locale)} ·
+                    Prüfsumme {entry.reportHash.slice(0, 10)}…
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="pine-muted pine-small">
+              Gespeichert wird der vollständige Bericht samt Prüfsumme. Ein
+              erneuter Lauf mit identischen Daten und Parametern muss dieselbe
+              Prüfsumme liefern; die Ablage kann das Ergebnis nicht selbst
+              nachrechnen.
+            </p>
+          </section>
         </aside>
       </div>
     </div>

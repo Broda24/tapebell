@@ -49,6 +49,7 @@ export interface UseWorkspaceOptions {
   drawingToolbar?: boolean;
   sync?: SyncOptions;
   followSymbol?: boolean;
+  chartRequest?: { symbol: string };
 }
 
 export interface WorkspaceConflict {
@@ -455,7 +456,7 @@ export function useWorkspace(
         ...(timeframe ? { timeframe } : {}),
       })
       .catch(() => undefined);
-  }, [symbol, followSymbol, followTimeframe, ready]);
+  }, [symbol, followSymbol, followTimeframe, ready, options.chartRequest]);
 
   const saveNow = useCallback(async () => {
     await syncRef.current?.flush();

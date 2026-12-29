@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Decimal } from "decimal.js";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button, Panel } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
@@ -24,6 +25,7 @@ import {
   FinLoading,
   FinNotice,
   FinPageHead,
+  FinTabs,
 } from "./ui";
 
 function AccountDetails({
@@ -45,6 +47,9 @@ function AccountDetails({
   const [busyId, setBusyId] = useState("");
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
+  const [historyTab, setHistoryTab] = useState<"history" | "journal">(
+    "history",
+  );
 
   async function cancel(order: OrderView) {
     if (
@@ -86,116 +91,258 @@ function AccountDetails({
   const openCount = snapshot.orders.filter(
     (order) => order.state === "open" || order.state === "partial",
   ).length;
+  return (
+    <AccountDetailsContent
+      snapshot={snapshot}
+      account={account}
+      openCount={openCount}
+      busyId={busyId}
+      historyTab={historyTab}
+      setHistoryTab={setHistoryTab}
+      stateLoading={state.loading}
+      reload={state.reload}
+      error={state.error}
+      actionError={actionError}
+      notice={notice}
+      p={p}
+      cancel={cancel}
+    />
+  );
+}
+
+function AccountDetailsContent({
+  snapshot,
+  account,
+  openCount,
+  busyId,
+  historyTab,
+  setHistoryTab,
+  stateLoading,
+  reload,
+  error,
+  actionError,
+  notice,
+  p,
+  cancel,
+}: {
+  snapshot: AccountSnapshot;
+  account: AccountSnapshot["account"];
+  openCount: number;
+  busyId: string;
+  historyTab: "history" | "journal";
+  setHistoryTab: (tab: "history" | "journal") => void;
+  stateLoading: boolean;
+  reload: () => void;
+  error: string;
+  actionError: string;
+  notice: string;
+  p: FeatureProps["p"];
+  cancel: (order: OrderView) => void;
+}) {
+  const summary = useMemo(() => {
+    const positionsCost = snapshot.positions.reduce(
+      (sum, position) => sum.plus(position.costBasis),
+      new Decimal(0),
+    );
+    const capital = new Decimal(account.capital);
+    const largest = snapshot.positions.reduce<{
+      symbol: string;
+      costBasis: Decimal;
+    } | null>((best, position) => {
+      const cost = new Decimal(position.costBasis);
+      return !best || cost.gt(best.costBasis)
+        ? { symbol: position.symbol, costBasis: cost }
+        : best;
+    }, null);
+    return {
+      positionsCost,
+      investRatio:
+        capital.gt(0) && positionsCost.gt(0)
+          ? `${positionsCost.div(capital).mul(100).toFixed(1)} %`
+          : "—",
+      largestLabel: largest
+        ? `${largest.symbol} · ${positionsCost.gt(0) ? `${largest.costBasis.div(positionsCost).mul(100).toFixed(1)} %` : "—"}`
+        : "—",
+    };
+  }, [account.capital, snapshot.positions]);
 
   return (
     <div className="fin-stack">
-      <div className="fin-account-bar">
-        <div className="fin-account-meta">
-          <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
-            {account.mode === "replay" ? "Replay-Konto" : "Paper-Konto"}
-          </FinBadge>
-          <span>
-            {account.name} · {account.currency}
-          </span>
-          <small>
-            Gebühren {account.feeBps} bp · Slippage {account.slippageBps} bp ·
-            Liquiditätsanteil {account.participationBps} bp
-          </small>
-          {account.mode === "replay" && account.clock !== null && (
-            <small>
-              Replay-Uhr: {fmtClock(account.clock, p.locale, p.zone)}
-              {account.replayEnd !== null
-                ? ` · Ende ${fmtClock(account.replayEnd, p.locale, p.zone)}`
-                : ""}
-            </small>
-          )}
-        </div>
-        <Button onClick={state.reload} disabled={state.loading}>
-          <RefreshCw />
-          {state.loading ? "Lädt …" : "Neu laden"}
-        </Button>
-      </div>
-
-      {state.error && (
-        <FinErrorBox message={state.error} retry={state.reload} />
-      )}
+      {error && <FinErrorBox message={error} retry={reload} />}
       {actionError && <FinNotice tone="danger">{actionError}</FinNotice>}
       {notice && <FinNotice tone="ok">{notice}</FinNotice>}
 
-      <div className="fin-metrics">
-        <div className="fin-metric">
-          <span>Verfügbares Guthaben</span>
-          <strong>
-            {fmtMoney(snapshot.cash, account.currency, p.locale, p.privacy)}
-          </strong>
-          <small>
-            Startkapital{" "}
-            {fmtMoney(account.capital, account.currency, p.locale, p.privacy)}
-          </small>
-        </div>
-        <div className="fin-metric">
-          <span>Realisierter Gewinn/Verlust</span>
-          <strong>
-            {fmtSignedMoney(
-              snapshot.realizedPnl,
-              account.currency,
-              p.locale,
-              p.privacy,
+      <div className="fin-orders-layout">
+        <div className="fin-stack fin-orders-main">
+          <div className="fin-two-col fin-orders-top">
+            <Panel
+              title={`Offene Orders (${openCount})`}
+              action={<small>Status und Journal aus derselben Antwort</small>}
+            >
+              <OpenOrdersTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+                busyId={busyId}
+                onCancel={cancel}
+              />
+            </Panel>
+            <Panel title={`Positionen (${snapshot.positions.length})`}>
+              <PositionsTable
+                snapshot={snapshot}
+                locale={p.locale}
+                privacy={p.privacy}
+              />
+            </Panel>
+          </div>
+
+          <Panel
+            title="Orders & Journal"
+            action={
+              <FinTabs
+                label="Orderdetails"
+                active={historyTab}
+                onChange={setHistoryTab}
+                items={[
+                  {
+                    id: "history",
+                    label: `Orderhistorie (${snapshot.orders.length - openCount})`,
+                  },
+                  {
+                    id: "journal",
+                    label: `Journal (${snapshot.fills.length})`,
+                  },
+                ]}
+              />
+            }
+          >
+            {historyTab === "history" ? (
+              <OrderHistoryTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+              />
+            ) : (
+              <FillsTable
+                snapshot={snapshot}
+                locale={p.locale}
+                zone={p.zone}
+                privacy={p.privacy}
+              />
             )}
-          </strong>
-          <small>Average-Cost-Methode, Verkaufsgebühren abgezogen</small>
+          </Panel>
         </div>
-        <div className="fin-metric">
-          <span>Offene Orders</span>
-          <strong>{openCount}</strong>
-          <small>{snapshot.orders.length} Orders insgesamt</small>
-        </div>
-        <div className="fin-metric">
-          <span>Ausführungen</span>
-          <strong>{snapshot.fills.length}</strong>
-          <small>Buchungen im Journal (neueste zuerst)</small>
-        </div>
+
+        <aside className="fin-stack fin-orders-side">
+          <Panel
+            title="Konto"
+            action={
+              <Button onClick={reload} disabled={stateLoading}>
+                <RefreshCw />
+                {stateLoading ? "Lädt …" : "Neu laden"}
+              </Button>
+            }
+          >
+            <div className="fin-side-section">
+              <div className="fin-account-meta">
+                <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
+                  {account.mode === "replay" ? "Replay-Konto" : "Paper-Konto"}
+                </FinBadge>
+                <strong>
+                  {account.name} · {account.currency}
+                </strong>
+              </div>
+              <div className="fin-summary-grid fin-summary-compact">
+                <span>Verfügbares Guthaben</span>
+                <strong>
+                  {fmtMoney(
+                    snapshot.cash,
+                    account.currency,
+                    p.locale,
+                    p.privacy,
+                  )}
+                </strong>
+                <span>Startkapital</span>
+                <strong>
+                  {fmtMoney(
+                    account.capital,
+                    account.currency,
+                    p.locale,
+                    p.privacy,
+                  )}
+                </strong>
+                <span>Realisiert (Average Cost)</span>
+                <strong>
+                  {fmtSignedMoney(
+                    snapshot.realizedPnl,
+                    account.currency,
+                    p.locale,
+                    p.privacy,
+                  )}
+                </strong>
+                <span>Gebühren / Slippage</span>
+                <strong>
+                  {account.feeBps} bp / {account.slippageBps} bp
+                </strong>
+                <span>Liquiditätsanteil</span>
+                <strong>{account.participationBps} bp</strong>
+                {account.mode === "replay" && account.clock !== null && (
+                  <>
+                    <span>Replay-Uhr</span>
+                    <strong>
+                      {fmtClock(account.clock, p.locale, p.zone)}
+                      {account.replayEnd !== null
+                        ? ` · Ende ${fmtClock(account.replayEnd, p.locale, p.zone)}`
+                        : ""}
+                    </strong>
+                  </>
+                )}
+              </div>
+            </div>
+          </Panel>
+
+          <Panel title="Risiko (Einstand)">
+            <div className="fin-side-section">
+              <div className="fin-kpi-grid fin-kpi-grid-2">
+                <div className="fin-kpi">
+                  <span>Einstand Positionen</span>
+                  <strong>
+                    {fmtMoney(
+                      summary.positionsCost.toFixed(2),
+                      account.currency,
+                      p.locale,
+                      p.privacy,
+                    )}
+                  </strong>
+                  <small>ohne Marktbewertung</small>
+                </div>
+                <div className="fin-kpi">
+                  <span>Investitionsquote</span>
+                  <strong>{summary.investRatio}</strong>
+                  <small>Einstand / Startkapital</small>
+                </div>
+                <div className="fin-kpi">
+                  <span>Größter Posten</span>
+                  <strong>{summary.largestLabel}</strong>
+                  <small>Anteil am Einstand</small>
+                </div>
+                <div className="fin-kpi">
+                  <span>Offen / Fills</span>
+                  <strong>
+                    {openCount} / {snapshot.fills.length}
+                  </strong>
+                  <small>{snapshot.orders.length} Orders gesamt</small>
+                </div>
+              </div>
+              <p className="fin-hint">
+                Paper-Simulation ohne Broker. Risikowerte beziehen sich auf den
+                Einstand; Kursrisiko und Marktbewertung sind hier nicht
+                enthalten.
+              </p>
+            </div>
+          </Panel>
+        </aside>
       </div>
-
-      <Panel
-        title="Offene Orders"
-        action={
-          <small>Status und Journal stammen aus derselben Serverantwort.</small>
-        }
-      >
-        <OpenOrdersTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-          busyId={busyId}
-          onCancel={cancel}
-        />
-      </Panel>
-
-      <Panel title="Positionen">
-        <PositionsTable
-          snapshot={snapshot}
-          locale={p.locale}
-          privacy={p.privacy}
-        />
-      </Panel>
-
-      <Panel title="Orderhistorie">
-        <OrderHistoryTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-        />
-      </Panel>
-
-      <Panel title="Journal (Fills)">
-        <FillsTable
-          snapshot={snapshot}
-          locale={p.locale}
-          zone={p.zone}
-          privacy={p.privacy}
-        />
-      </Panel>
     </div>
   );
 }
@@ -232,7 +379,7 @@ export function OrdersPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Orders"
-        subtitle="Orderverwaltung, Positionen, Status und Journal der Paper-Simulation. Keine Broker-Anbindung, kein Live-Handel."
+        subtitle="Orderverwaltung, Positionen, Status und Journal der Paper-Simulation. Keine Broker-Anbindung."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />

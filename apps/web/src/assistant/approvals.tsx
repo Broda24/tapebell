@@ -170,6 +170,7 @@ export default function ApprovalsPage({
   const audit = useResource<AuditResponse>("assistant/audit?limit=100");
   const [tab, setTab] = useState<"proposals" | "rights" | "audit">("proposals");
   const [filter, setFilter] = useState<"active" | "all">("active");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
@@ -210,6 +211,10 @@ export default function ApprovalsPage({
       approval.status === "pending" || approval.status === "approved",
   );
   const visible = filter === "active" ? activeApprovals : sorted;
+  const selectedApproval =
+    visible.find((approval) => approval.id === selectedId) ??
+    visible[0] ??
+    null;
   const pendingCount = sorted.filter((a) => a.status === "pending").length;
   const tools = status.data?.tools ?? [];
 
@@ -377,6 +382,130 @@ export default function ApprovalsPage({
 
   const aiTools = tools.filter((tool) => tool.aiUsable);
 
+  function renderApproval(approval: Approval) {
+    const order = describeOrder(approval.parameters);
+    const handoffBusy = actionBusy === `handoff-${approval.id}`;
+    return (
+      <article
+        key={approval.id}
+        className={`assistant-card assistant-approval assistant-approval-${approval.status}`}
+      >
+        <header className="assistant-approval-head">
+          <div className="assistant-badges">
+            <Badge tone={approvalTone(approval.status)}>
+              {approvalStatusLabels[approval.status]}
+            </Badge>
+            <Badge tone="neutral">{toolTitle(tools, approval.tool)}</Badge>
+            <Badge tone="info">Nur Paper · Entwurf</Badge>
+          </div>
+          <small>
+            Quelle: {approval.sourceName} · Revision {approval.revision}
+          </small>
+        </header>
+
+        <dl className="assistant-dl assistant-dl-inline">
+          <dt>Orderentwurf</dt>
+          <dd>
+            {order.symbol} · {order.side} · {order.orderType} · {order.price} ·
+            Menge {order.quantity} · {order.timeInForce}
+          </dd>
+          <dt>Begründung</dt>
+          <dd>{order.rationale}</dd>
+          <dt>Parameter-Hash</dt>
+          <dd>
+            <code>{shortHash(approval.parametersHash)}</code>
+          </dd>
+          <dt>Zeiten</dt>
+          <dd>
+            Erstellt {formatDateTime(approval.createdAt, p)}
+            {approval.decidedAt
+              ? ` · Entschieden ${formatDateTime(approval.decidedAt, p)}`
+              : ""}
+            {approval.usedAt
+              ? ` · Übergeben ${formatDateTime(approval.usedAt, p)}`
+              : ""}
+            {approval.status === "pending" || approval.status === "approved"
+              ? ` · Gültig bis ${formatDateTime(approval.expiresAt, p)}`
+              : ""}
+          </dd>
+        </dl>
+
+        {approval.decisionReason && (
+          <p className="assistant-reason">
+            Begründung der Entscheidung: {approval.decisionReason}
+          </p>
+        )}
+
+        {approval.status === "pending" && (
+          <div className="assistant-actions assistant-approval-actions">
+            <Button disabled={isBusy} onClick={() => openEdit(approval)}>
+              <Edit3 />
+              Bearbeiten
+            </Button>
+            <Button
+              disabled={isBusy}
+              onClick={() => openDecision(approval, "reject")}
+            >
+              <ThumbsDown />
+              Ablehnen
+            </Button>
+            <Button
+              className="primary"
+              disabled={isBusy}
+              onClick={() => openDecision(approval, "approve")}
+            >
+              <ThumbsUp />
+              Einzeln bestätigen
+            </Button>
+          </div>
+        )}
+        {approval.status === "approved" && (
+          <>
+            <Notice tone="info">
+              Freigegeben für genau eine Übergabe. Eine Änderung macht diese
+              Freigabe ungültig und erfordert eine erneute Einzelbestätigung.
+              Der Assistent selbst führt keine Order aus.
+            </Notice>
+            <div className="assistant-actions assistant-approval-actions">
+              <Button disabled={isBusy} onClick={() => openEdit(approval)}>
+                <Edit3 />
+                Ändern (Freigabe ungültig machen)
+              </Button>
+              <Button
+                className="primary"
+                disabled={isBusy}
+                onClick={() => void handoff(approval)}
+              >
+                <ArrowRight />
+                {handoffBusy ? "Wird übergeben …" : "Einmalig übergeben"}
+              </Button>
+            </div>
+          </>
+        )}
+        {approval.status === "consumed" && (
+          <Notice tone="info">
+            Einmalig an die Orderprüfung übergeben. Eine erneute Übergabe ist
+            gesperrt. Die Paper-Simulation muss dort separat geprüft und
+            ausgelöst werden; der Assistent hat nichts ausgeführt.
+          </Notice>
+        )}
+        {approval.status === "rejected" && (
+          <Notice tone="info">
+            Abgelehnt. Dieser Vorschlag kann nicht freigegeben werden.
+          </Notice>
+        )}
+        {(approval.status === "expired" ||
+          approval.status === "superseded") && (
+          <Notice tone="warn">
+            {approval.status === "expired"
+              ? "Abgelaufen. Bitte einen neuen Vorschlag erzeugen."
+              : "Ersetzt und ungültig."}
+          </Notice>
+        )}
+      </article>
+    );
+  }
+
   return (
     <div className="assistant assistant-approvals">
       <PageHeader
@@ -410,7 +539,7 @@ export default function ApprovalsPage({
               aria-pressed={tab === "proposals"}
               onClick={() => setTab("proposals")}
             >
-              Vorschläge
+              Aufgaben
               <Badge tone={pendingCount ? "warn" : "neutral"}>
                 {pendingCount} offen
               </Badge>
@@ -439,8 +568,9 @@ export default function ApprovalsPage({
             >
               <div className="assistant-section-head">
                 <div>
-                  <h2>Freigabevorschläge</h2>
+                  <h2>Aufgaben &amp; Vorschläge</h2>
                   <small>
+                    Aufgabe links wählen, Vorschlag rechts prüfen.
                     Einzelfreigaben sind an Parameter-Hash und Revision
                     gebunden, verfallen automatisch und sind nur einmal
                     verwendbar.
@@ -490,145 +620,46 @@ export default function ApprovalsPage({
                   </p>
                 </div>
               )}
-              {visible.map((approval) => {
-                const order = describeOrder(approval.parameters);
-                const handoffBusy = actionBusy === `handoff-${approval.id}`;
-                return (
-                  <article
-                    key={approval.id}
-                    className={`assistant-card assistant-approval assistant-approval-${approval.status}`}
+              {visible.length > 0 && (
+                <div className="approval-workbench">
+                  <div
+                    className="approval-tasklist"
+                    role="group"
+                    aria-label="Aufgaben"
                   >
-                    <header className="assistant-approval-head">
-                      <div className="assistant-badges">
-                        <Badge tone={approvalTone(approval.status)}>
-                          {approvalStatusLabels[approval.status]}
-                        </Badge>
-                        <Badge tone="neutral">
-                          {toolTitle(tools, approval.tool)}
-                        </Badge>
-                        <Badge tone="info">Nur Paper · Entwurf</Badge>
-                      </div>
-                      <small>
-                        Quelle: {approval.sourceName} · Revision{" "}
-                        {approval.revision}
-                      </small>
-                    </header>
-
-                    <dl className="assistant-dl assistant-dl-inline">
-                      <dt>Orderentwurf</dt>
-                      <dd>
-                        {order.symbol} · {order.side} · {order.orderType} ·{" "}
-                        {order.price} · Menge {order.quantity} ·{" "}
-                        {order.timeInForce}
-                      </dd>
-                      <dt>Begründung</dt>
-                      <dd>{order.rationale}</dd>
-                      <dt>Parameter-Hash</dt>
-                      <dd>
-                        <code>{shortHash(approval.parametersHash)}</code>
-                      </dd>
-                      <dt>Zeiten</dt>
-                      <dd>
-                        Erstellt {formatDateTime(approval.createdAt, p)}
-                        {approval.decidedAt
-                          ? ` · Entschieden ${formatDateTime(approval.decidedAt, p)}`
-                          : ""}
-                        {approval.usedAt
-                          ? ` · Übergeben ${formatDateTime(approval.usedAt, p)}`
-                          : ""}
-                        {approval.status === "pending" ||
-                        approval.status === "approved"
-                          ? ` · Gültig bis ${formatDateTime(approval.expiresAt, p)}`
-                          : ""}
-                      </dd>
-                    </dl>
-
-                    {approval.decisionReason && (
-                      <p className="assistant-reason">
-                        Begründung der Entscheidung: {approval.decisionReason}
-                      </p>
-                    )}
-
-                    {approval.status === "pending" && (
-                      <div className="assistant-actions assistant-approval-actions">
-                        <Button
-                          disabled={isBusy}
-                          onClick={() => openEdit(approval)}
+                    {visible.map((approval) => {
+                      const order = describeOrder(approval.parameters);
+                      const active = selectedApproval?.id === approval.id;
+                      return (
+                        <button
+                          key={approval.id}
+                          type="button"
+                          className="approval-task"
+                          aria-pressed={active}
+                          onClick={() => setSelectedId(approval.id)}
                         >
-                          <Edit3 />
-                          Bearbeiten
-                        </Button>
-                        <Button
-                          disabled={isBusy}
-                          onClick={() => openDecision(approval, "reject")}
-                        >
-                          <ThumbsDown />
-                          Ablehnen
-                        </Button>
-                        <Button
-                          className="primary"
-                          disabled={isBusy}
-                          onClick={() => openDecision(approval, "approve")}
-                        >
-                          <ThumbsUp />
-                          Einzeln bestätigen
-                        </Button>
-                      </div>
-                    )}
-                    {approval.status === "approved" && (
-                      <>
-                        <Notice tone="info">
-                          Freigegeben für genau eine Übergabe. Eine Änderung
-                          macht diese Freigabe ungültig und erfordert eine
-                          erneute Einzelbestätigung. Der Assistent selbst führt
-                          keine Order aus.
-                        </Notice>
-                        <div className="assistant-actions assistant-approval-actions">
-                          <Button
-                            disabled={isBusy}
-                            onClick={() => openEdit(approval)}
-                          >
-                            <Edit3 />
-                            Ändern (Freigabe ungültig machen)
-                          </Button>
-                          <Button
-                            className="primary"
-                            disabled={isBusy}
-                            onClick={() => void handoff(approval)}
-                          >
-                            <ArrowRight />
-                            {handoffBusy
-                              ? "Wird übergeben …"
-                              : "Einmalig übergeben"}
-                          </Button>
-                        </div>
-                      </>
-                    )}
-                    {approval.status === "consumed" && (
-                      <Notice tone="info">
-                        Einmalig an die Orderprüfung übergeben. Eine erneute
-                        Übergabe ist gesperrt. Die Paper-Simulation muss dort
-                        separat geprüft und ausgelöst werden; der Assistent hat
-                        nichts ausgeführt.
-                      </Notice>
-                    )}
-                    {approval.status === "rejected" && (
-                      <Notice tone="info">
-                        Abgelehnt. Dieser Vorschlag kann nicht freigegeben
-                        werden.
-                      </Notice>
-                    )}
-                    {(approval.status === "expired" ||
-                      approval.status === "superseded") && (
-                      <Notice tone="warn">
-                        {approval.status === "expired"
-                          ? "Abgelaufen. Bitte einen neuen Vorschlag erzeugen."
-                          : "Ersetzt und ungültig."}
-                      </Notice>
-                    )}
-                  </article>
-                );
-              })}
+                          <span className="approval-task-top">
+                            <Badge tone={approvalTone(approval.status)}>
+                              {approvalStatusLabels[approval.status]}
+                            </Badge>
+                            <small>Rev. {approval.revision}</small>
+                          </span>
+                          <span className="approval-task-title">
+                            {order.symbol} · {order.side} · {order.orderType}
+                          </span>
+                          <span className="approval-task-meta">
+                            Menge {order.quantity} · {order.price} ·{" "}
+                            {approval.sourceName}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="approval-detail" aria-label="Vorschlag">
+                    {selectedApproval && renderApproval(selectedApproval)}
+                  </div>
+                </div>
+              )}
             </section>
           )}
 

@@ -18,8 +18,10 @@ import {
   type Review,
   type ReviewCheck,
   type ReviewHandoffRef,
+  type TicketDraft,
   type TimeInForce,
   type VerifiedHandoff,
+  TICKET_DRAFT_KEY,
 } from "./api";
 import {
   fmtDateTime,
@@ -145,6 +147,41 @@ export function ReviewPage({
   const symbolValid = SYMBOL_RE.test(cleanSymbol);
   const mode = account?.mode ?? null;
 
+  // Unverbindliches Ticket aus D14 übernehmen (nur wenn keine Einzelfreigabe
+  // vorliegt). Die Prüfung und Bestätigung bleiben zweistufig in D11.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(TICKET_DRAFT_KEY);
+      if (raw !== null) sessionStorage.removeItem(TICKET_DRAFT_KEY);
+      if (!raw || sessionStorage.getItem(HANDOFF_KEY)) return;
+      const parsed = JSON.parse(raw) as Partial<TicketDraft>;
+      if (
+        typeof parsed.symbol !== "string" ||
+        !SYMBOL_RE.test(parsed.symbol.toUpperCase())
+      )
+        return;
+      setSymbol(parsed.symbol.toUpperCase());
+      if (parsed.side === "buy" || parsed.side === "sell") setSide(parsed.side);
+      if (
+        parsed.type === "market" ||
+        parsed.type === "limit" ||
+        parsed.type === "stop"
+      )
+        setType(parsed.type);
+      if (typeof parsed.quantity === "string") setQuantity(parsed.quantity);
+      if (typeof parsed.limitPrice === "string")
+        setLimitPrice(parsed.limitPrice);
+      if (typeof parsed.stopPrice === "string") setStopPrice(parsed.stopPrice);
+      if (parsed.timeInForce === "gtc" || parsed.timeInForce === "day")
+        setTimeInForce(parsed.timeInForce);
+      setReview(null);
+      setFormError("");
+      setResult(null);
+    } catch {
+      // Ungültiges Ticket wird ignoriert; D11 startet mit leerem Formular.
+    }
+  }, []);
+
   // Einzelfreigabe-Übergabe lesen, aus sessionStorage entfernen und ausschließlich
   // serverseitig gegen assistant_approvals verifizieren. Die Parameter für
   // das Formular kommen aus der Serverantwort, nie aus dem Payload.
@@ -152,9 +189,7 @@ export function ReviewPage({
     let active = true;
     const { raw, storageError } = takeHandoffRaw();
     if (storageError) {
-      setHandoffError(
-        "Die Einzelfreigabe kann nicht gelesen werden.",
-      );
+      setHandoffError("Die Einzelfreigabe kann nicht gelesen werden.");
       setHandoffLoading(false);
       return;
     }
@@ -387,12 +422,18 @@ export function ReviewPage({
 
   const locked = handoff !== null;
   const serverQuote = review?.quote ?? null;
+  const buyingPowerCheck =
+    review?.checks.find(
+      (check) => check.id === "buying_power" || check.label === "Kaufkraft",
+    ) ?? null;
+  const problemChecks =
+    review?.checks.filter((check) => check.status !== "ok") ?? [];
 
   return (
     <div className="fin" aria-busy={reviewing || submitting}>
       <FinPageHead
         title="Orderprüfung"
-        subtitle="Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst der ausdrückliche Klick auf „Order verbindlich anlegen“ erzeugt genau eine Order im gewählten Paper- oder Replay-Konto – niemals eine Broker-Order und niemals automatisch."
+        subtitle="Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst die ausdrückliche Bestätigung legt genau eine Paper- oder Replay-Order an – keine Broker-Order."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -425,9 +466,7 @@ export function ReviewPage({
         />
       )}
 
-      {handoffLoading && (
-        <FinLoading label="Einzelfreigabe wird geprüft …" />
-      )}
+      {handoffLoading && <FinLoading label="Einzelfreigabe wird geprüft …" />}
       {handoffError && <FinNotice tone="danger">{handoffError}</FinNotice>}
       {handoff && (
         <FinNotice tone="info">
@@ -471,9 +510,8 @@ export function ReviewPage({
             }}
           />
           <small>
-            Die Orderprüfung nimmt nur unverbindliche Entwürfe entgegen. Eine
-            Order entsteht erst durch den zweiten, ausdrücklichen Schritt; die
-            Kurse werden serverseitig geladen.
+            Kurse werden serverseitig geladen; die Order entsteht erst mit der
+            ausdrücklichen Bestätigung.
           </small>
         </div>
       )}
@@ -526,7 +564,7 @@ export function ReviewPage({
           }
         >
           <form
-            className="fin-form fin-ticket"
+            className="fin-form fin-ticket fin-ticket-compact"
             onSubmit={runReview}
             inert={submitting}
           >
@@ -669,12 +707,9 @@ export function ReviewPage({
                       </Field>
                     </div>
                     <p className="fin-hint">
-                      Je Einstiegs-Fill entsteht ein OCO-Paar (Take-Profit-Limit
-                      und Stop-Loss-Stop) für die gefüllte Menge. Füllt eine
-                      Seite, wird die verbleibende Menge der anderen Seite
-                      reduziert. Bei einem Bar, der Take-Profit und Stop-Loss
-                      gleichzeitig berührt, wird konservativ zuerst der
-                      Stop-Loss ausgeführt. Ausstiegsorders gelten GTC.
+                      OCO-Paar je Einstiegs-Fill (TP-Limit, SL-Stop, GTC). Bei
+                      gleichzeitiger Berührung wird konservativ zuerst der
+                      Stop-Loss ausgeführt.
                     </p>
                   </>
                 )}
@@ -683,9 +718,8 @@ export function ReviewPage({
 
             {account?.mode === "replay" && (
               <p className="fin-hint">
-                Replay-Konto: Es wird kein Live-Kurs verwendet. Ausführungen
-                erfolgen ausschließlich mit geschlossenen Bars bis zur
-                Replay-Uhrzeit (Bar-Öffnungszeit + Bardauer ≤ Uhr).
+                Replay: kein Live-Kurs; Ausführung nur mit geschlossenen Bars
+                bis zur Replay-Uhrzeit.
               </p>
             )}
 
@@ -718,110 +752,129 @@ export function ReviewPage({
             </div>
             {review && (
               <p className="fin-hint">
-                Die Prüfung speichert serverseitig einen kurzlebigen,
-                verbindlichen Prüfstand (Konto, Parameter, Kurs-Snapshot,
-                Preisschutz mit Toleranz) und legt noch keine Order an. Erst
-                „Order verbindlich anlegen“ bestätigt genau diese Prüfung und
-                schreibt genau eine Order. Bei Ablauf oder nachteiliger
-                Kursabweichung über die Toleranz ist eine erneute Prüfung nötig.
+                Die Prüfung speichert kurzzeitig Konto, Parameter, Kurs und
+                Preisschutz und legt noch keine Order an. Erst die Bestätigung
+                schreibt genau eine Order; nach Ablauf oder Kursabweichung ist
+                eine erneute Prüfung nötig.
                 {locked &&
-                  " Bei einer Einzelfreigabe werden ausschließlich die gespeicherten Parameter verwendet; die Bestätigung ist einmalig und wird protokolliert."}
+                  " Einzelfreigabe: gespeicherte Parameter, einmalige protokollierte Bestätigung."}
               </p>
             )}
           </form>
         </Panel>
 
-        <div className="fin-stack">
+        <div className="fin-stack fin-review-side">
           <Panel
             title={
               mode === "replay"
-                ? "Replay-Ausführung"
-                : "Aktueller Kurs (serverseitig)"
+                ? "Preis & Kaufkraft · Replay"
+                : "Preis & Kaufkraft"
             }
           >
             {!account && <p className="fin-note">Kein Konto gewählt.</p>}
             {account?.mode === "paper" && (
               <>
                 {serverQuote && !reviewing ? (
-                  <div className="fin-quote">
-                    <div>
-                      <span>Symbol</span>
-                      <strong>{serverQuote.symbol}</strong>
+                  <div className="fin-price-card">
+                    <div className="fin-quote-strip fin-quote-strip-4">
+                      <div>
+                        <span>Geld / Brief</span>
+                        <strong>
+                          {fmtPrice(serverQuote.bid, p.locale)} /{" "}
+                          {fmtPrice(serverQuote.ask, p.locale)}{" "}
+                          {serverQuote.currency}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Letzter Kurs</span>
+                        <strong>
+                          {fmtPrice(serverQuote.price, p.locale)}{" "}
+                          {serverQuote.currency}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Zeit · Feed</span>
+                        <strong>
+                          {fmtQuoteTime(serverQuote.time, p.locale, p.zone)} ·{" "}
+                          {serverQuote.feed}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Status</span>
+                        <strong>
+                          {serverQuote.delayed ? (
+                            <FinBadge tone="warn">Verzögert</FinBadge>
+                          ) : (
+                            <FinBadge tone="ok">Unverzögert</FinBadge>
+                          )}
+                        </strong>
+                      </div>
                     </div>
-                    <div>
-                      <span>Geld / Brief</span>
-                      <strong>
-                        {fmtPrice(serverQuote.bid, p.locale)} /{" "}
-                        {fmtPrice(serverQuote.ask, p.locale)}{" "}
-                        {serverQuote.currency}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Letzter Kurs</span>
-                      <strong>
-                        {fmtPrice(serverQuote.price, p.locale)}{" "}
-                        {serverQuote.currency}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Zeit · Feed</span>
-                      <strong>
-                        {fmtQuoteTime(serverQuote.time, p.locale, p.zone)} ·{" "}
-                        {serverQuote.feed}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Status</span>
-                      <strong>
-                        {serverQuote.delayed ? (
-                          <FinBadge tone="warn">Verzögert</FinBadge>
-                        ) : (
-                          <FinBadge tone="ok">
-                            Unverzögert · Originalquelle
-                          </FinBadge>
-                        )}
-                      </strong>
-                    </div>
-                    <small>
-                      Der Kurs wird bei der Prüfung serverseitig geladen
-                      (Stand {fmtDateTime(serverQuote.time, p.locale, p.zone)}).
-                      Verzögerte, ersetzte und veraltete Kurse werden für
-                      Paper-Ausführungen abgelehnt. Bei der Bestätigung wird ein
-                      frischer Kurs gegen den Preisschutz geprüft; ausgeführt
-                      wird nur innerhalb der Toleranz.
+                    <small className="fin-hint">
+                      Serverseitiger Kurs-Snapshot (Stand{" "}
+                      {fmtDateTime(serverQuote.time, p.locale, p.zone)}).
+                      Verzögerte, ersetzte und veraltete Kurse werden für Paper
+                      abgelehnt; bei Bestätigung gilt der Preisschutz.
                     </small>
                   </div>
                 ) : (
                   <p className="fin-hint">
-                    Der verbindliche Kurs wird erst bei „Entwurf prüfen“
-                    serverseitig frisch geladen (unverzögert, Originalquelle,
-                    begrenztes Alter). Kurse aus dem Browser werden nicht für
-                    Prüfung oder Ausführung verwendet.
+                    Der verbindliche Kurs wird bei „Entwurf prüfen“ serverseitig
+                    frisch geladen (unverzögert, Originalquelle). Browser-Kurse
+                    werden nicht verwendet.
                   </p>
                 )}
               </>
             )}
             {account?.mode === "replay" && (
               <p className="fin-hint">
-                Replay verwendet keinen Live-Kurs. Orders werden ausschließlich
-                mit geschlossenen Bars bis zur Replay-Uhrzeit ausgeführt
-                (Bar-Zeitstempel = Öffnungszeit; geschlossen, sobald Öffnung +
-                Bardauer ≤ Replay-Uhr). Offene oder zukünftige Bars werden
-                abgelehnt. Kontowährung: {account.currency}.
+                Kein Live-Kurs: Orders werden nur mit geschlossenen Bars bis zur
+                Replay-Uhrzeit ausgeführt (Öffnung + Bardauer ≤ Uhr). Offene
+                oder zukünftige Bars werden abgelehnt. Kontowährung:{" "}
+                {account.currency}.
               </p>
             )}
+            <div className="fin-buying-power">
+              <div className="fin-buying-power-head">
+                <span>Kaufkraft</span>
+                {buyingPowerCheck ? (
+                  <FinBadge
+                    tone={
+                      buyingPowerCheck.status === "ok"
+                        ? "ok"
+                        : buyingPowerCheck.status === "warn"
+                          ? "warn"
+                          : "danger"
+                    }
+                  >
+                    {buyingPowerCheck.status === "ok"
+                      ? "ausreichend"
+                      : buyingPowerCheck.status === "warn"
+                        ? "Hinweis"
+                        : "nicht ausreichend"}
+                  </FinBadge>
+                ) : (
+                  <FinBadge tone="muted">wird geprüft</FinBadge>
+                )}
+              </div>
+              <p>
+                {buyingPowerCheck
+                  ? buyingPowerCheck.detail
+                  : "Kaufkraft inkl. Reservierungen offener Orders wird bei der Entwurfsprüfung serverseitig berechnet."}
+              </p>
+            </div>
           </Panel>
 
           <Panel title="Prüfung (unverbindlich)">
             {!review && !reviewing && (
               <p className="fin-note">
-                Noch kein Entwurf geprüft. Änderungen am Entwurf machen eine
-                frühere Prüfung ungültig; die Prüfung selbst speichert nichts.
+                Noch kein Entwurf geprüft. Änderungen am Entwurf verwerfen die
+                Prüfung; die Prüfung selbst speichert nichts.
               </p>
             )}
             {reviewing && <FinLoading label="Entwurf wird geprüft …" />}
             {review && (
-              <div className="fin-review">
+              <div className="fin-review fin-review-compact">
                 <div className="fin-review-head">
                   <FinBadge tone={review.valid ? "ok" : "danger"}>
                     {review.valid
@@ -832,171 +885,210 @@ export function ReviewPage({
                     {executionLabel(review.execution)}
                   </FinBadge>
                 </div>
-                <div className="fin-summary-grid">
-                  <span>Entwurf</span>
-                  <strong>
-                    {review.draft.side === "buy" ? "Kauf" : "Verkauf"}{" "}
-                    {fmtQty(review.draft.quantity, p.locale)}{" "}
-                    {review.draft.symbol} · {review.draft.type.toUpperCase()}
-                  </strong>
-                  <span>Preise</span>
-                  <strong>
-                    {review.draft.limitPrice
-                      ? `Limit ${fmtPrice(review.draft.limitPrice, p.locale)}`
-                      : "—"}{" "}
-                    {review.draft.stopPrice
-                      ? `Stop ${fmtPrice(review.draft.stopPrice, p.locale)}`
-                      : ""}
-                  </strong>
-                  {review.draft.bracket && (
-                    <>
-                      <span>Bracket</span>
-                      <strong>
-                        TP {fmtPrice(review.draft.bracket.takeProfit, p.locale)}{" "}
-                        · SL {fmtPrice(review.draft.bracket.stopLoss, p.locale)}
-                      </strong>
-                    </>
-                  )}
-                  <span>Währung / Gültigkeit</span>
-                  <strong>
-                    {review.draft.currency} ·{" "}
-                    {review.draft.timeInForce.toUpperCase()}
-                  </strong>
-                  <span>Review-ID</span>
-                  <strong className="fin-mono">
-                    {review.reviewId ?? "— (Prüfung mit Fehlern)"}
-                  </strong>
-                  {review.expiresAt !== null && (
-                    <>
-                      <span>Bestätigung gültig bis</span>
-                      <strong>
-                        {fmtQuoteTime(
-                          review.expiresAt * 1000,
-                          p.locale,
-                          p.zone,
-                        )}{" "}
-                        (
-                        {fmtDateTime(review.expiresAt * 1000, p.locale, p.zone)}
-                        )
-                      </strong>
-                    </>
-                  )}
-                  {review.priceProtection && (
-                    <>
-                      <span>
-                        Preisschutz ({review.priceProtection.referenceBasis})
-                      </span>
-                      <strong>
-                        Referenz{" "}
-                        {fmtPrice(
-                          review.priceProtection.referencePrice,
-                          p.locale,
-                        )}{" "}
-                        · Toleranz {review.priceProtection.toleranceBps} bp
-                        {review.priceProtection.maxPrice
-                          ? ` · max. ${fmtPrice(
-                              review.priceProtection.maxPrice,
-                              p.locale,
-                            )}`
-                          : ""}
-                        {review.priceProtection.minPrice
-                          ? ` · min. ${fmtPrice(
-                              review.priceProtection.minPrice,
-                              p.locale,
-                            )}`
-                          : ""}
-                      </strong>
-                    </>
-                  )}
-                  {review.handoff && (
-                    <>
-                      <span>Einzelfreigabe</span>
-                      <strong>Einmalig bestätigt</strong>
-                    </>
-                  )}
-                  {review.quoteTime !== null && (
-                    <>
-                      <span>Kurs-Snapshot</span>
-                      <strong>
-                        {fmtQuoteTime(review.quoteTime, p.locale, p.zone)} (
-                        {fmtDateTime(review.quoteTime, p.locale, p.zone)})
-                      </strong>
-                    </>
-                  )}
-                </div>
-                {review.estimate && (
-                  <div className="fin-summary-grid">
-                    <span>Referenz ({review.estimate.referenceBasis})</span>
-                    <strong>
-                      {fmtPrice(review.estimate.referencePrice, p.locale)}{" "}
-                      {review.draft.currency}
-                    </strong>
-                    <span>Geschätzter Ausführungspreis</span>
-                    <strong>
-                      {fmtPrice(review.estimate.estimatedPrice, p.locale)}{" "}
-                      {review.draft.currency}
-                    </strong>
-                    <span>Bruttowert (geschätzt)</span>
-                    <strong>
-                      {fmtMoney(
-                        review.estimate.notional,
-                        review.draft.currency,
-                        p.locale,
-                        p.privacy,
-                      )}
-                    </strong>
-                    <span>Gebühr (geschätzt)</span>
-                    <strong>
-                      {fmtMoney(
-                        review.estimate.fee,
-                        review.draft.currency,
-                        p.locale,
-                        p.privacy,
-                      )}
-                    </strong>
+                <div className="fin-review-kpis">
+                  <div className="fin-review-kpi fin-review-kpi-price">
                     <span>
-                      {review.draft.side === "buy"
-                        ? "Gesamtbelastung (geschätzt)"
-                        : "Nettoerlös (geschätzt)"}
+                      {review.estimate ? "Geschätzter Preis" : "Referenzpreis"}
                     </span>
                     <strong>
-                      {fmtMoney(
-                        review.estimate.total,
-                        review.draft.currency,
+                      {fmtPrice(
+                        review.estimate?.estimatedPrice ??
+                          review.estimate?.referencePrice ??
+                          review.priceProtection?.referencePrice ??
+                          review.quote?.price ??
+                          null,
                         p.locale,
-                        p.privacy,
-                      )}
+                      )}{" "}
+                      {review.draft.currency}
                     </strong>
+                    {review.estimate && (
+                      <small>
+                        Referenz{" "}
+                        {fmtPrice(review.estimate.referencePrice, p.locale)} ·{" "}
+                        {review.estimate.referenceBasis}
+                      </small>
+                    )}
                   </div>
+                  <div className="fin-review-kpi">
+                    <span>
+                      {review.draft.side === "buy"
+                        ? "Gesamtbelastung"
+                        : "Nettoerlös"}
+                    </span>
+                    <strong>
+                      {review.estimate
+                        ? fmtMoney(
+                            review.estimate.total,
+                            review.draft.currency,
+                            p.locale,
+                            p.privacy,
+                          )
+                        : "—"}
+                    </strong>
+                    {review.estimate && (
+                      <small>
+                        Brutto{" "}
+                        {fmtMoney(
+                          review.estimate.notional,
+                          review.draft.currency,
+                          p.locale,
+                          p.privacy,
+                        )}{" "}
+                        · Gebühr{" "}
+                        {fmtMoney(
+                          review.estimate.fee,
+                          review.draft.currency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </small>
+                    )}
+                  </div>
+                  <div className="fin-review-kpi">
+                    <span>Entwurf</span>
+                    <strong>
+                      {review.draft.side === "buy" ? "Kauf" : "Verkauf"}{" "}
+                      {fmtQty(review.draft.quantity, p.locale)}{" "}
+                      {review.draft.symbol}
+                    </strong>
+                    <small>
+                      {review.draft.type.toUpperCase()} ·{" "}
+                      {review.draft.timeInForce.toUpperCase()}
+                      {review.draft.limitPrice
+                        ? ` · Limit ${fmtPrice(review.draft.limitPrice, p.locale)}`
+                        : ""}
+                      {review.draft.stopPrice
+                        ? ` · Stop ${fmtPrice(review.draft.stopPrice, p.locale)}`
+                        : ""}
+                    </small>
+                  </div>
+                  <div className="fin-review-kpi">
+                    <span>Bestätigung gültig bis</span>
+                    <strong>
+                      {review.expiresAt !== null
+                        ? fmtQuoteTime(
+                            review.expiresAt * 1000,
+                            p.locale,
+                            p.zone,
+                          )
+                        : "—"}
+                    </strong>
+                    <small>
+                      {review.expiresAt !== null
+                        ? fmtDateTime(review.expiresAt * 1000, p.locale, p.zone)
+                        : "Keine Review-ID"}
+                      {review.reviewId
+                        ? ` · ${review.reviewId.slice(0, 12)}…`
+                        : ""}
+                    </small>
+                  </div>
+                </div>
+                {problemChecks.length > 0 && (
+                  <ul className="fin-checks fin-checks-compact">
+                    {problemChecks.map((check) => (
+                      <li
+                        key={check.id}
+                        className={`fin-check fin-check-${check.status}`}
+                      >
+                        <CheckIcon status={check.status} />
+                        <div>
+                          <strong>{check.label}</strong>
+                          <p>{check.detail}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                <ul className="fin-checks">
-                  {review.checks.map((check) => (
-                    <li
-                      key={check.id}
-                      className={`fin-check fin-check-${check.status}`}
-                    >
-                      <CheckIcon status={check.status} />
-                      <div>
+                <details className="fin-review-details">
+                  <summary>
+                    Alle Prüfdetails ({review.checks.length}) · Preisschutz ·
+                    Bracket
+                  </summary>
+                  <div className="fin-summary-grid fin-summary-compact">
+                    {review.draft.bracket && (
+                      <>
+                        <span>Bracket</span>
                         <strong>
-                          {check.label}{" "}
-                          <small>
-                            {check.status === "ok"
-                              ? "OK"
-                              : check.status === "warn"
-                                ? "Hinweis"
-                                : "Fehler"}
-                          </small>
+                          TP{" "}
+                          {fmtPrice(review.draft.bracket.takeProfit, p.locale)}{" "}
+                          · SL{" "}
+                          {fmtPrice(review.draft.bracket.stopLoss, p.locale)}
                         </strong>
-                        <p>{check.detail}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                      </>
+                    )}
+                    {review.priceProtection && (
+                      <>
+                        <span>
+                          Preisschutz ({review.priceProtection.referenceBasis})
+                        </span>
+                        <strong>
+                          Referenz{" "}
+                          {fmtPrice(
+                            review.priceProtection.referencePrice,
+                            p.locale,
+                          )}{" "}
+                          · Toleranz {review.priceProtection.toleranceBps} bp
+                          {review.priceProtection.maxPrice
+                            ? ` · max. ${fmtPrice(review.priceProtection.maxPrice, p.locale)}`
+                            : ""}
+                          {review.priceProtection.minPrice
+                            ? ` · min. ${fmtPrice(review.priceProtection.minPrice, p.locale)}`
+                            : ""}
+                        </strong>
+                      </>
+                    )}
+                    {review.handoff && (
+                      <>
+                        <span>Einzelfreigabe</span>
+                        <strong>Einmalig bestätigt</strong>
+                      </>
+                    )}
+                    {review.quoteTime !== null && (
+                      <>
+                        <span>Kurs-Snapshot</span>
+                        <strong>
+                          {fmtDateTime(review.quoteTime, p.locale, p.zone)}
+                        </strong>
+                      </>
+                    )}
+                    {review.estimate && (
+                      <>
+                        <span>Referenz ({review.estimate.referenceBasis})</span>
+                        <strong>
+                          {fmtPrice(review.estimate.referencePrice, p.locale)}{" "}
+                          {review.draft.currency}
+                        </strong>
+                      </>
+                    )}
+                  </div>
+                  <ul className="fin-checks fin-checks-compact">
+                    {review.checks.map((check) => (
+                      <li
+                        key={check.id}
+                        className={`fin-check fin-check-${check.status}`}
+                      >
+                        <CheckIcon status={check.status} />
+                        <div>
+                          <strong>
+                            {check.label}{" "}
+                            <small>
+                              {check.status === "ok"
+                                ? "OK"
+                                : check.status === "warn"
+                                  ? "Hinweis"
+                                  : "Fehler"}
+                            </small>
+                          </strong>
+                          <p>{check.detail}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
                 {!review.valid && (
                   <FinNotice tone="danger">
-                    <Info /> Mindestens eine Prüfung ist fehlgeschlagen. Die
-                    Order kann so nicht angelegt werden; Entwurf anpassen und
-                    erneut prüfen.
+                    <Info /> Mindestens eine Prüfung ist fehlgeschlagen. Entwurf
+                    anpassen und erneut prüfen.
                   </FinNotice>
                 )}
               </div>

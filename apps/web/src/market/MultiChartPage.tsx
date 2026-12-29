@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CellSeed } from "@luxalgo/vela/workspace";
-import { Button } from "@tapebell/ui";
+import { Save, X } from "lucide-react";
+import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { FeedStatusPill, WorkspaceActions } from "./components";
 import { HostSearchModal } from "./HostSearch";
@@ -55,6 +56,7 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
   const [layoutId, setLayoutId] = useState("4");
   const [cellInfos, setCellInfos] = useState<CellInfo[]>([]);
   const [grouped, setGrouped] = useState<Record<string, boolean>>({});
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const refresh = useCallback(() => {
     if (!ws) return;
@@ -106,6 +108,47 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     setGrouped(next);
   }, [ws, ready]);
 
+  // Give every empty Vela cell its own unobtrusive placeholder instead of
+  // dimming the whole grid when the watchlist has no symbols.
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root || !ws || !ready) return;
+    const infoById = new Map(cellInfos.map((cell) => [cell.id, cell]));
+    const syncEmptyCells = () => {
+      root
+        .querySelectorAll<HTMLElement>(".vela-cell[data-cell-id]")
+        .forEach((cellEl) => {
+          const info = infoById.get(cellEl.dataset.cellId ?? "");
+          const empty = Boolean(info && !info.symbol);
+          const existing = cellEl.querySelector<HTMLElement>(
+            ":scope > .market-cell-empty",
+          );
+          if (empty && !existing) {
+            const overlay = document.createElement("div");
+            overlay.className = "market-cell-empty";
+            const strong = document.createElement("strong");
+            strong.textContent = "Kein Symbol";
+            const span = document.createElement("span");
+            span.textContent = "Symbol über die Suche wählen";
+            overlay.append(strong, span);
+            cellEl.appendChild(overlay);
+          } else if (!empty && existing) {
+            existing.remove();
+          }
+        });
+    };
+    syncEmptyCells();
+    const grid = root.querySelector(".vela-ws-grid") ?? root;
+    const observer = new MutationObserver(syncEmptyCells);
+    observer.observe(grid, { childList: true });
+    return () => {
+      observer.disconnect();
+      root
+        .querySelectorAll(".market-cell-empty")
+        .forEach((element) => element.remove());
+    };
+  }, [containerRef, ws, ready, cellInfos]);
+
   const applySync = useCallback(
     (nextGrouped: Record<string, boolean>) => {
       if (!ws) return;
@@ -149,89 +192,87 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     () => [...new Set(cellInfos.map((cell) => cell.symbol).filter(Boolean))],
     [cellInfos],
   );
-  const hasSymbols = Object.keys(cells).length > 0;
 
   return (
     <div className="market-root market-multichart">
-      <div className="market-toolbar">
+      <div className="market-toolbar market-multichart-toolbar">
         <div className="market-row market-grow">
           <h1>Multi-Chart</h1>
-          <div
-            className="market-segmented"
-            role="group"
+          <select
+            className="market-multichart-layout"
             aria-label="Layout wählen"
+            value={layoutId}
+            onChange={(event) => {
+              ws?.setLayout(event.target.value);
+              refresh();
+            }}
           >
             {LAYOUTS.map((layout) => (
-              <button
-                key={layout.id}
-                type="button"
-                className={
-                  layoutId === layout.id
-                    ? "market-segment market-segment-active"
-                    : "market-segment"
-                }
-                aria-pressed={layoutId === layout.id}
-                onClick={() => {
-                  ws?.setLayout(layout.id);
-                  refresh();
-                }}
-              >
+              <option key={layout.id} value={layout.id}>
                 {layout.label}
-              </button>
+              </option>
             ))}
+          </select>
+          <div
+            className="market-coupling"
+            role="group"
+            aria-label="Kopplung"
+            title="Gruppe A teilt Symbol, Intervall, Ansicht und Fadenkreuz. Einzelne Zellen bleiben unabhängig; Intervallwechsel betreffen nur die Gruppe."
+          >
+            <span className="market-coupling-label">Kopplung</span>
+            {cellInfos.map((cell) => (
+              <label
+                key={cell.id}
+                className={
+                  grouped[cell.id]
+                    ? "market-chip market-chip-active"
+                    : "market-chip"
+                }
+                title={`Zelle ${cell.id} · ${cell.symbol || "leer"}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(grouped[cell.id])}
+                  onChange={() => toggleGroup(cell.id)}
+                />
+                <span>
+                  {cell.id.toUpperCase()} · {cell.symbol || "leer"}
+                  {cell.active ? " · aktiv" : ""}
+                </span>
+              </label>
+            ))}
+            <Button
+              onClick={coupleFirstTwo}
+              disabled={!ws || cellInfos.length < 2}
+              title="Erste zwei Zellen zu Gruppe A koppeln"
+            >
+              Erste zwei koppeln
+            </Button>
           </div>
         </div>
-        <div className="market-row">
+        <div className="market-row market-multichart-meta">
           {symbolsForPills.map((item) => (
             <FeedStatusPill key={item} store={store} symbol={item} p={p} />
           ))}
+          <Tool
+            label={
+              panelOpen
+                ? "Arbeitsbereich schließen"
+                : "Arbeitsbereich & Vorlagen"
+            }
+            aria-expanded={panelOpen}
+            onClick={() => setPanelOpen((value) => !value)}
+          >
+            <Save />
+          </Tool>
         </div>
       </div>
 
       {initError && (
-        <p className="market-error" role="alert">
+        <p className="market-error market-multichart-error" role="alert">
           Multi-Chart konnte nicht gestartet werden: {initError}
         </p>
       )}
-
-      <div className="market-sync-bar">
-        <div className="market-row market-grow">
-          <strong>Kopplung</strong>
-          <span className="market-muted market-small">
-            Gruppe A teilt Symbol, Intervall, Ansicht und Fadenkreuz. Einzelne
-            Zellen bleiben unabhängig; Intervallwechsel betreffen nur die
-            Gruppe.
-          </span>
-        </div>
-        <div className="market-row">
-          {cellInfos.map((cell) => (
-            <label
-              key={cell.id}
-              className={
-                grouped[cell.id]
-                  ? "market-chip market-chip-active"
-                  : "market-chip"
-              }
-              title={`Zelle ${cell.id} · ${cell.symbol || "leer"}`}
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(grouped[cell.id])}
-                onChange={() => toggleGroup(cell.id)}
-              />
-              {cell.id.toUpperCase()} · {cell.symbol || "leer"}
-              {cell.active ? " · aktiv" : ""}
-            </label>
-          ))}
-          <Button
-            onClick={coupleFirstTwo}
-            disabled={!ws || cellInfos.length < 2}
-            title="Erste zwei Zellen zu Gruppe A koppeln"
-          >
-            Erste zwei koppeln
-          </Button>
-        </div>
-      </div>
 
       <div className="market-chart-frame">
         <div
@@ -239,29 +280,29 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
           ref={containerRef}
           aria-label="Vela Multi-Chart-Arbeitsfläche"
         />
-        {!hasSymbols && (
-          <div className="market-chart-overlay">
-            <h2>Keine Symbole für den Multi-Chart</h2>
-            <p className="market-muted">
-              Füge Instrumente über die Symbolsuche zur Watchlist hinzu oder
-              öffne ein Symbol von dort im Chart. Leere Zellen bleiben ohne
-              Kursdaten.
-            </p>
-          </div>
-        )}
       </div>
 
-      <WorkspaceActions
-        controller={controller}
-        p={p}
-        templates={false}
-        screenshot
-      />
+      {panelOpen && (
+        <div
+          className="market-rail-panel"
+          role="dialog"
+          aria-label="Arbeitsbereich"
+        >
+          <header>
+            <strong>Arbeitsbereich</strong>
+            <Tool label="Schließen" onClick={() => setPanelOpen(false)}>
+              <X />
+            </Tool>
+          </header>
+          <WorkspaceActions
+            controller={controller}
+            p={p}
+            templates={false}
+            screenshot
+          />
+        </div>
+      )}
       <HostSearchModal controller={controller} p={p} />
-      <p className="market-foot market-muted market-small">
-        Layout, Zellenzustand, Zeichnungen und Kopplung werden lokal und
-        optional auf dem Server gespeichert.
-      </p>
     </div>
   );
 }

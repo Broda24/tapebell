@@ -102,6 +102,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
     return initial.toUpperCase();
   });
   const [interval, setInterval] = useState("D");
+  const [rightTab, setRightTab] = useState<"preview" | "versions">("preview");
 
   const chartRef = useRef<PineChartHandle>(null);
   const editorRef = useRef<PineEditorApi | null>(null);
@@ -110,6 +111,10 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
 
   const validSymbol = SYMBOL_PATTERN.test(symbol);
   const activeVersion = detail?.versions.find((entry) => entry.active) ?? null;
+
+  useEffect(() => {
+    if (error) setRightTab("preview");
+  }, [error]);
 
   const refreshList = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -482,12 +487,11 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
 
   return (
     <div className="pine-module pine-studio">
-      <header className="pine-head">
+      <header className="pine-head pine-head-compact">
         <div>
           <h1>Pine Studio</h1>
           <p>
-            Eigene Pine-Skripte bearbeiten, versionieren und auf geladenen
-            Marktdaten ausführen.
+            Pine-Skripte bearbeiten, versionieren und auf Marktdaten ausführen.
           </p>
         </div>
         <div className="pine-head-tags">
@@ -506,6 +510,157 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         </div>
       )}
 
+      <div className="pine-studio-toolbar">
+        <label className="pine-field pine-studio-name">
+          <span>Name</span>
+          <input
+            value={name}
+            maxLength={80}
+            onChange={(event) => {
+              setName(event.target.value);
+              setDirty(true);
+            }}
+            aria-label="Skriptname"
+          />
+        </label>
+        {isNew && (
+          <label className="pine-field pine-studio-template">
+            <span>Vorlage</span>
+            <select
+              value={templateId}
+              onChange={(event) => chooseTemplate(event.target.value)}
+              aria-label="Skriptvorlage"
+            >
+              {SCRIPT_TEMPLATES.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="pine-field pine-studio-symbol">
+          <span>Symbol</span>
+          <input
+            list="pine-studio-symbols"
+            value={symbol}
+            onChange={(event) =>
+              setSymbol(event.target.value.trim().toUpperCase())
+            }
+            placeholder="z. B. AAPL"
+            aria-label="Symbol"
+          />
+          <datalist id="pine-studio-symbols">
+            {[...new Set([activeSymbol, ...p.watchlist].filter(Boolean))].map(
+              (entry) => (
+                <option key={entry} value={entry} />
+              ),
+            )}
+          </datalist>
+        </label>
+        <label className="pine-field pine-studio-interval">
+          <span>Intervall</span>
+          <select
+            value={interval}
+            onChange={(event) => setInterval(event.target.value)}
+            aria-label="Intervall"
+          >
+            {INTERVAL_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {intervalLabel(option)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span
+          className={`pine-kind-badge ${isStrategySource(source) ? "pine-kind-strategy" : ""}`}
+          title="Skriptart aus der Deklaration"
+        >
+          {isStrategySource(source) ? "Strategie" : "Indikator"}
+        </span>
+        <div className="pine-actions pine-studio-actions">
+          <Button
+            onClick={useCurrentSource}
+            disabled={applying || saving || !validSymbol}
+            className="primary"
+          >
+            <Play />
+            {applying ? "Rechnet …" : "Anwenden"}
+          </Button>
+          <Button
+            onClick={() => void save()}
+            disabled={saving || applying || (!isNew && !dirty)}
+          >
+            <Save />
+            {saving ? "Speichert …" : isNew ? "Speichern" : "Neue Version"}
+          </Button>
+          {!isNew && detail && (
+            <Button
+              onClick={() => void archive()}
+              disabled={saving}
+              title={
+                detail.script.archived
+                  ? "Skript reaktivieren"
+                  : "Skript archivieren"
+              }
+            >
+              <Archive />
+              {detail.script.archived ? "Reaktivieren" : "Archivieren"}
+            </Button>
+          )}
+        </div>
+        <details className="pine-studio-more">
+          <summary>Beschreibung &amp; Eingaben</summary>
+          <div className="pine-more-body">
+            <label className="pine-field">
+              <span>Beschreibung</span>
+              <input
+                value={description}
+                maxLength={320}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setDirty(true);
+                }}
+                aria-label="Beschreibung"
+              />
+            </label>
+            <label className="pine-field">
+              <span>
+                Eingaben für Vorschau (Titel → Wert; nur für die Vorschau)
+              </span>
+              <input
+                value={inputsJson}
+                onChange={(event) => setInputsJson(event.target.value)}
+                spellCheck={false}
+                placeholder='{"Laenge": 14}'
+                aria-label="Eingaben für Vorschau"
+              />
+            </label>
+            <div className="pine-more-foot">
+              <span
+                className={`pine-kind-badge ${
+                  !currentInputs.ok ? "pine-kind-error" : ""
+                }`}
+                title={
+                  currentInputs.ok
+                    ? "Wird bei „Anwenden“ für die Vorschau übernommen."
+                    : currentInputs.error
+                }
+              >
+                {currentInputs.ok
+                  ? `${Object.keys(currentInputs.value).length} Override(s)`
+                  : "Eingabe ungültig"}
+              </span>
+              {!validSymbol && (
+                <span className="pine-error-inline">
+                  Symbol ungültig: erlaubt sind A–Z, 0–9 und . : ^ / -
+                </span>
+              )}
+            </div>
+          </div>
+        </details>
+      </div>
+
       <div className="pine-studio-body">
         <aside className="pine-panel pine-library">
           <header className="pine-panel-head">
@@ -521,8 +676,8 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
             )}
             {!loadingScripts && !scripts.length && (
               <p className="pine-muted">
-                Noch keine gespeicherten Skripte. Lege links ein neues Skript
-                aus einer Vorlage an.
+                Noch keine Skripte. Lege über „Neu“ ein Skript aus einer Vorlage
+                an.
               </p>
             )}
             {scripts.map((entry) => (
@@ -544,197 +699,62 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
             ))}
           </div>
           <footer className="pine-library-foot">
-            <p>
-              Nur eigene vertrauenswürdige Skripte ausführen.
-            </p>
+            <p>Nur eigene vertrauenswürdige Skripte ausführen.</p>
           </footer>
         </aside>
 
-        <section className="pine-center">
-          <div className="pine-panel pine-editor-panel">
-            <div className="pine-editor-head">
-              <div className="pine-field-row">
-                <label className="pine-field pine-grow">
-                  <span>Name</span>
-                  <input
-                    value={name}
-                    maxLength={80}
-                    onChange={(event) => {
-                      setName(event.target.value);
-                      setDirty(true);
-                    }}
-                    aria-label="Skriptname"
-                  />
-                </label>
-                {isNew && (
-                  <label className="pine-field">
-                    <span>Vorlage</span>
-                    <select
-                      value={templateId}
-                      onChange={(event) => chooseTemplate(event.target.value)}
-                      aria-label="Skriptvorlage"
-                    >
-                      {SCRIPT_TEMPLATES.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <span
-                  className={`pine-kind-badge ${isStrategySource(source) ? "pine-kind-strategy" : ""}`}
-                >
-                  {isStrategySource(source) ? "Strategie" : "Indikator"}
-                </span>
-              </div>
-              <div className="pine-field-row">
-                <label className="pine-field pine-grow">
-                  <span>Beschreibung</span>
-                  <input
-                    value={description}
-                    maxLength={320}
-                    onChange={(event) => {
-                      setDescription(event.target.value);
-                      setDirty(true);
-                    }}
-                    aria-label="Beschreibung"
-                  />
-                </label>
-                <div className="pine-actions">
-                  <Button
-                    onClick={useCurrentSource}
-                    disabled={applying || saving || !validSymbol}
-                    className="primary"
-                  >
-                    <Play />
-                    {applying ? "Rechnet …" : "Anwenden"}
-                  </Button>
-                  <Button
-                    onClick={() => void save()}
-                    disabled={saving || applying || (!isNew && !dirty)}
-                  >
-                    <Save />
-                    {saving
-                      ? "Speichert …"
-                      : isNew
-                        ? "Speichern"
-                        : "Neue Version"}
-                  </Button>
-                  {!isNew && detail && (
-                    <Button
-                      onClick={() => void archive()}
-                      disabled={saving}
-                      title={
-                        detail.script.archived
-                          ? "Skript reaktivieren"
-                          : "Skript archivieren"
-                      }
-                    >
-                      <Archive />
-                      {detail.script.archived ? "Reaktivieren" : "Archivieren"}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <div className="pine-field-row">
-                <label className="pine-field pine-grow">
-                  <span>
-                    Eingaben für Vorschau (Titel → Wert; nur für die Vorschau)
-                  </span>
-                  <input
-                    value={inputsJson}
-                    onChange={(event) => setInputsJson(event.target.value)}
-                    spellCheck={false}
-                    placeholder='{"Laenge": 14}'
-                    aria-label="Eingaben für Vorschau"
-                  />
-                </label>
-                <span
-                  className={`pine-kind-badge ${
-                    !currentInputs.ok ? "pine-kind-error" : ""
-                  }`}
-                  title={
-                    currentInputs.ok
-                      ? "Wird bei „Anwenden“ für die Vorschau übernommen."
-                      : currentInputs.error
-                  }
-                >
-                  {currentInputs.ok
-                    ? `${Object.keys(currentInputs.value).length} Override(s)`
-                    : "Eingabe ungültig"}
-                </span>
-              </div>
-            </div>
-            <PineEditor
-              value={source}
-              onChange={(next) => {
-                setSource(next);
-                setDirty(true);
-              }}
-              onReady={(api) => {
-                editorRef.current = api;
-              }}
-              ariaLabel="Pine-Quelltext"
-              className="pine-editor-studio"
-            />
-            <div className="pine-editor-foot">
-              <span
-                className={`pine-status ${dirty ? "pine-status-dirty" : ""}`}
-              >
-                {statusText}
+        <section className="pine-panel pine-editor-panel">
+          <div className="pine-editor-head pine-editor-head-compact">
+            <div className="pine-editor-title">
+              <strong>Quelltext</strong>
+              <span className="pine-muted pine-small">
+                {detail
+                  ? `${detail.script.name} · V${detail.script.activeVersion}`
+                  : isNew
+                    ? "Neuer Entwurf"
+                    : "Kein Skript"}
               </span>
-              {editorErrorLine !== null && error && (
-                <span className="pine-error-inline" role="alert">
-                  Fehler in Zeile {editorErrorLine}
-                  {error.column ? `, Spalte ${error.column}` : ""}
-                </span>
-              )}
-              {actionMessage && <span role="status">{actionMessage}</span>}
             </div>
+            {!validSymbol && (
+              <span className="pine-error-inline">Symbol ungültig</span>
+            )}
           </div>
-
-          <div className="pine-panel pine-chart-panel">
-            <div className="pine-toolbar">
-              <label className="pine-field">
-                <span>Symbol</span>
-                <input
-                  list="pine-studio-symbols"
-                  value={symbol}
-                  onChange={(event) =>
-                    setSymbol(event.target.value.trim().toUpperCase())
-                  }
-                  placeholder="z. B. AAPL"
-                  aria-label="Symbol"
-                />
-                <datalist id="pine-studio-symbols">
-                  {[
-                    ...new Set([activeSymbol, ...p.watchlist].filter(Boolean)),
-                  ].map((entry) => (
-                    <option key={entry} value={entry} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="pine-field">
-                <span>Intervall</span>
-                <select
-                  value={interval}
-                  onChange={(event) => setInterval(event.target.value)}
-                  aria-label="Intervall"
-                >
-                  {INTERVAL_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {intervalLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <span className="pine-muted pine-inline-note">
-                {!validSymbol
-                  ? "Symbol ungültig: erlaubt sind A–Z, 0–9 und . : ^ / -"
-                  : "Aus den geladenen Marktdaten"}
+          <PineEditor
+            value={source}
+            onChange={(next) => {
+              setSource(next);
+              setDirty(true);
+            }}
+            onReady={(api) => {
+              editorRef.current = api;
+            }}
+            ariaLabel="Pine-Quelltext"
+            className="pine-editor-studio"
+          />
+          <div className="pine-editor-foot">
+            <span className={`pine-status ${dirty ? "pine-status-dirty" : ""}`}>
+              {statusText}
+            </span>
+            {editorErrorLine !== null && error && (
+              <span className="pine-error-inline" role="alert">
+                Fehler in Zeile {editorErrorLine}
+                {error.column ? `, Spalte ${error.column}` : ""}
               </span>
-            </div>
+            )}
+            {actionMessage && <span role="status">{actionMessage}</span>}
+          </div>
+        </section>
+
+        <aside className="pine-studio-right">
+          <section className="pine-panel pine-chart-panel">
+            <header className="pine-panel-head">
+              <h2>Chartvorschau</h2>
+              <span className="pine-muted pine-small">
+                {validSymbol
+                  ? `${symbol} · ${intervalLabel(interval)} · geladene Marktdaten`
+                  : "Kein gültiges Symbol"}
+              </span>
+            </header>
             {validSymbol ? (
               <PineChart
                 ref={chartRef}
@@ -753,281 +773,326 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
                 </p>
               </div>
             )}
-          </div>
-        </section>
+          </section>
 
-        <aside className="pine-panel pine-result-panel">
-          <section className="pine-result-section">
-            <header className="pine-panel-head">
-              <h2>Vorschau &amp; Ergebnis</h2>
+          <section className="pine-panel pine-result-panel pine-studio-results">
+            <header className="pine-panel-head pine-result-tabs">
+              <div className="pine-seg" role="tablist" aria-label="Ergebnis">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "preview"}
+                  className={rightTab === "preview" ? "pine-seg-active" : ""}
+                  onClick={() => setRightTab("preview")}
+                >
+                  Ergebnis
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "versions"}
+                  className={rightTab === "versions" ? "pine-seg-active" : ""}
+                  onClick={() => setRightTab("versions")}
+                >
+                  Versionen ({detail?.versions.length ?? 0})
+                </button>
+              </div>
               {previewLoading && <span className="pine-status">Lädt …</span>}
             </header>
-            {error && (
-              <div className="pine-error-box" role="alert">
-                <strong>Pine-/Eingabefehler</strong>
-                <span>{error.message}</span>
-                {error.line !== undefined && (
-                  <small>
-                    Zeile {error.line}
-                    {error.column !== undefined
-                      ? `, Spalte ${error.column}`
-                      : ""}
-                  </small>
-                )}
-                {preview && (
-                  <small>
-                    Die letzte gültige Vorschau bleibt im Chart und in dieser
-                    Liste erhalten.
-                  </small>
-                )}
-              </div>
-            )}
-            {!preview && !error && !previewLoading && (
-              <p className="pine-muted">
-                Noch keine gültige Vorschau. Wähle ein Symbol und wende ein
-                Skript an. Nicht ausführbare oder fehlerhafte Skripte erzeugen
-                keine erfundenen Ergebnisse.
-              </p>
-            )}
-            {preview && (
-              <div className="pine-preview">
-                <div className="pine-preview-head">
-                  <strong>{preview.title}</strong>
-                  <span
-                    className={`pine-tag ${preview.kind === "strategy" ? "pine-tag-strategy" : ""}`}
-                  >
-                    {preview.kind === "strategy" ? "Strategie" : "Indikator"}
-                  </span>
-                  {previewStale && (
-                    <span className="pine-tag pine-tag-warn">
-                      Letzte gültige Vorschau · Entwurf geändert
-                    </span>
+            <div className="pine-result-scroll">
+              {rightTab === "preview" && (
+                <section className="pine-result-section">
+                  {error && (
+                    <div className="pine-error-box" role="alert">
+                      <strong>Pine-/Eingabefehler</strong>
+                      <span>{error.message}</span>
+                      {error.line !== undefined && (
+                        <small>
+                          Zeile {error.line}
+                          {error.column !== undefined
+                            ? `, Spalte ${error.column}`
+                            : ""}
+                        </small>
+                      )}
+                      {preview && (
+                        <small>
+                          Die letzte gültige Vorschau bleibt im Chart und in
+                          dieser Liste erhalten.
+                        </small>
+                      )}
+                    </div>
                   )}
-                </div>
-                <small className="pine-muted">
-                  Angewendet {formatDateTime(preview.ranAt, p.locale, p.zone)} ·{" "}
-                  {Object.keys(preview.meta.inputs).length} Eingaben ·{" "}
-                  {preview.varsCount} Variablen
-                </small>
-
-                {preview.strategy && (
-                  <div className="pine-metric-grid">
-                    <div>
-                      <span>Equity</span>
-                      <strong>
-                        {formatNumber(preview.strategy.equity, 2, p.locale)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Netto-P&amp;L</span>
-                      <strong
-                        className={
-                          preview.strategy.netProfit !== null &&
-                          preview.strategy.netProfit < 0
-                            ? "pine-neg"
-                            : ""
-                        }
-                      >
-                        {formatNumber(preview.strategy.netProfit, 2, p.locale)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Offen</span>
-                      <strong>
-                        {formatNumber(preview.strategy.openProfit, 2, p.locale)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Max. Drawdown</span>
-                      <strong>
-                        {formatNumber(
-                          preview.strategy.maxDrawdown,
-                          2,
-                          p.locale,
+                  {!preview && !error && !previewLoading && (
+                    <p className="pine-muted pine-small">
+                      Noch keine gültige Vorschau. Symbol wählen und Skript
+                      anwenden; fehlerhafte Skripte liefern keine erfundenen
+                      Ergebnisse.
+                    </p>
+                  )}
+                  {preview && (
+                    <div className="pine-preview">
+                      <div className="pine-preview-head">
+                        <strong>{preview.title}</strong>
+                        <span
+                          className={`pine-tag ${preview.kind === "strategy" ? "pine-tag-strategy" : ""}`}
+                        >
+                          {preview.kind === "strategy"
+                            ? "Strategie"
+                            : "Indikator"}
+                        </span>
+                        {previewStale && (
+                          <span className="pine-tag pine-tag-warn">
+                            Letzte gültige Vorschau · Entwurf geändert
+                          </span>
                         )}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Abgeschlossen</span>
-                      <strong>{preview.strategy.closedTrades}</strong>
-                    </div>
-                    <div>
-                      <span>Gewinn / Verlust</span>
-                      <strong>
-                        {preview.strategy.wins} / {preview.strategy.losses}
-                      </strong>
-                    </div>
-                  </div>
-                )}
+                      </div>
+                      <small className="pine-muted">
+                        Angewendet{" "}
+                        {formatDateTime(preview.ranAt, p.locale, p.zone)} ·{" "}
+                        {Object.keys(preview.meta.inputs).length} Eingaben ·{" "}
+                        {preview.varsCount} Variablen
+                      </small>
 
-                {preview.kind === "indicator" && (
-                  <div className="pine-table-wrap">
-                    <table className="pine-table">
-                      <thead>
-                        <tr>
-                          <th>Plot</th>
-                          <th>Aktueller Wert</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {preview.plots.map((plot) => (
-                          <tr key={plot.key}>
-                            <td>{plot.key}</td>
-                            <td>{formatPrice(plot.value, p.locale)}</td>
-                          </tr>
-                        ))}
-                        {!preview.plots.length && (
-                          <tr>
-                            <td colSpan={2}>
-                              Skript liefert keine benannten Plots.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                      {preview.strategy && (
+                        <div className="pine-metric-grid">
+                          <div>
+                            <span>Equity</span>
+                            <strong>
+                              {formatNumber(
+                                preview.strategy.equity,
+                                2,
+                                p.locale,
+                              )}
+                            </strong>
+                          </div>
+                          <div>
+                            <span>Netto-P&amp;L</span>
+                            <strong
+                              className={
+                                preview.strategy.netProfit !== null &&
+                                preview.strategy.netProfit < 0
+                                  ? "pine-neg"
+                                  : ""
+                              }
+                            >
+                              {formatNumber(
+                                preview.strategy.netProfit,
+                                2,
+                                p.locale,
+                              )}
+                            </strong>
+                          </div>
+                          <div>
+                            <span>Offen</span>
+                            <strong>
+                              {formatNumber(
+                                preview.strategy.openProfit,
+                                2,
+                                p.locale,
+                              )}
+                            </strong>
+                          </div>
+                          <div>
+                            <span>Max. Drawdown</span>
+                            <strong>
+                              {formatNumber(
+                                preview.strategy.maxDrawdown,
+                                2,
+                                p.locale,
+                              )}
+                            </strong>
+                          </div>
+                          <div>
+                            <span>Abgeschlossen</span>
+                            <strong>{preview.strategy.closedTrades}</strong>
+                          </div>
+                          <div>
+                            <span>Gewinn / Verlust</span>
+                            <strong>
+                              {preview.strategy.wins} /{" "}
+                              {preview.strategy.losses}
+                            </strong>
+                          </div>
+                        </div>
+                      )}
 
-                {preview.kind === "strategy" && (
-                  <>
-                    <h3 className="pine-subhead">
-                      Handelsliste ({preview.trades.length})
-                    </h3>
-                    <div className="pine-table-wrap pine-table-tall">
-                      <table className="pine-table">
-                        <thead>
-                          <tr>
-                            <th>Seite</th>
-                            <th>Menge</th>
-                            <th>Einstieg</th>
-                            <th>Ausstieg</th>
-                            <th>P&amp;L</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {preview.trades.map((trade) => (
-                            <tr key={trade.id}>
-                              <td>
-                                {trade.side === "long" ? "Long" : "Short"}
-                              </td>
-                              <td>{formatNumber(trade.qty, 2, p.locale)}</td>
-                              <td>
-                                {formatPrice(trade.entryPrice, p.locale)}
-                                <small>
-                                  {formatDateTime(
-                                    trade.entryTime,
-                                    p.locale,
-                                    p.zone,
-                                  )}
-                                </small>
-                              </td>
-                              <td>
-                                {trade.open
-                                  ? "offen"
-                                  : formatPrice(trade.exitPrice, p.locale)}
-                                {!trade.open && (
-                                  <small>
-                                    {formatDateTime(
-                                      trade.exitTime,
-                                      p.locale,
-                                      p.zone,
-                                    )}
-                                  </small>
+                      {preview.kind === "indicator" && (
+                        <div className="pine-table-wrap">
+                          <table className="pine-table">
+                            <thead>
+                              <tr>
+                                <th>Plot</th>
+                                <th>Aktueller Wert</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {preview.plots.map((plot) => (
+                                <tr key={plot.key}>
+                                  <td>{plot.key}</td>
+                                  <td>{formatPrice(plot.value, p.locale)}</td>
+                                </tr>
+                              ))}
+                              {!preview.plots.length && (
+                                <tr>
+                                  <td colSpan={2}>
+                                    Skript liefert keine benannten Plots.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {preview.kind === "strategy" && (
+                        <>
+                          <h3 className="pine-subhead">
+                            Handelsliste ({preview.trades.length})
+                          </h3>
+                          <div className="pine-table-wrap pine-table-tall">
+                            <table className="pine-table">
+                              <thead>
+                                <tr>
+                                  <th>Seite</th>
+                                  <th>Menge</th>
+                                  <th>Einstieg</th>
+                                  <th>Ausstieg</th>
+                                  <th>P&amp;L</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {preview.trades.map((trade) => (
+                                  <tr key={trade.id}>
+                                    <td>
+                                      {trade.side === "long" ? "Long" : "Short"}
+                                    </td>
+                                    <td>
+                                      {formatNumber(trade.qty, 2, p.locale)}
+                                    </td>
+                                    <td>
+                                      {formatPrice(trade.entryPrice, p.locale)}
+                                      <small>
+                                        {formatDateTime(
+                                          trade.entryTime,
+                                          p.locale,
+                                          p.zone,
+                                        )}
+                                      </small>
+                                    </td>
+                                    <td>
+                                      {trade.open
+                                        ? "offen"
+                                        : formatPrice(
+                                            trade.exitPrice,
+                                            p.locale,
+                                          )}
+                                      {!trade.open && (
+                                        <small>
+                                          {formatDateTime(
+                                            trade.exitTime,
+                                            p.locale,
+                                            p.zone,
+                                          )}
+                                        </small>
+                                      )}
+                                    </td>
+                                    <td
+                                      className={
+                                        trade.pnl !== null && trade.pnl < 0
+                                          ? "pine-neg"
+                                          : ""
+                                      }
+                                    >
+                                      {formatNumber(trade.pnl, 2, p.locale)}
+                                    </td>
+                                  </tr>
+                                ))}
+                                {!preview.trades.length && (
+                                  <tr>
+                                    <td colSpan={5}>
+                                      Keine Trades in den geladenen Bars.
+                                    </td>
+                                  </tr>
                                 )}
-                              </td>
-                              <td
-                                className={
-                                  trade.pnl !== null && trade.pnl < 0
-                                    ? "pine-neg"
-                                    : ""
-                                }
-                              >
-                                {formatNumber(trade.pnl, 2, p.locale)}
-                              </td>
-                            </tr>
-                          ))}
-                          {!preview.trades.length && (
-                            <tr>
-                              <td colSpan={5}>
-                                Keine Trades in den geladenen Bars.
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      )}
 
-                {preview.warnings.length > 0 && (
-                  <div className="pine-warning-box">
-                    <strong>
-                      Hinweise der Engine ({preview.warnings.length})
-                    </strong>
-                    <ul>
-                      {preview.warnings.slice(0, 5).map((warning, index) => (
-                        <li key={`${warning.bar}-${index}`}>
-                          Bar {warning.bar}: {warning.message}
+                      {preview.warnings.length > 0 && (
+                        <div className="pine-warning-box">
+                          <strong>
+                            Hinweise der Engine ({preview.warnings.length})
+                          </strong>
+                          <ul>
+                            {preview.warnings
+                              .slice(0, 5)
+                              .map((warning, index) => (
+                                <li key={`${warning.bar}-${index}`}>
+                                  Bar {warning.bar}: {warning.message}
+                                </li>
+                              ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {rightTab === "versions" && (
+                <section className="pine-result-section pine-versions">
+                  {!detail && (
+                    <p className="pine-muted pine-small">
+                      Noch keine gespeicherte Version.
+                    </p>
+                  )}
+                  {detail && (
+                    <ul className="pine-version-list">
+                      {detail.versions.map((version) => (
+                        <li
+                          key={version.version}
+                          className={
+                            version.active ? "pine-active-version" : ""
+                          }
+                        >
+                          <div>
+                            <strong>V{version.version}</strong>
+                            {version.active && (
+                              <span className="pine-tag">aktiv</span>
+                            )}
+                            <small>
+                              {formatDateTime(
+                                version.createdAt * 1000,
+                                p.locale,
+                                p.zone,
+                              )}
+                            </small>
+                            <code title={version.hash}>
+                              {version.hash.slice(0, 16)}…
+                            </code>
+                          </div>
+                          {!version.active && (
+                            <Button
+                              onClick={() => void restore(version.version)}
+                              disabled={saving || applying}
+                            >
+                              <RotateCcw />
+                              Wiederherstellen
+                            </Button>
+                          )}
                         </li>
                       ))}
                     </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          <section className="pine-result-section pine-versions">
-            <header className="pine-panel-head">
-              <h2>Versionen</h2>
-              {detail && (
-                <span className="pine-muted">höchstens 50 angezeigt</span>
+                  )}
+                  <p className="pine-muted pine-small">
+                    Wiederherstellen kopiert eine frühere Version als neue
+                    aktive Version; frühere Versionen bleiben unverändert.
+                  </p>
+                </section>
               )}
-            </header>
-            {!detail && (
-              <p className="pine-muted">Noch keine gespeicherte Version.</p>
-            )}
-            {detail && (
-              <ul className="pine-version-list">
-                {detail.versions.map((version) => (
-                  <li
-                    key={version.version}
-                    className={version.active ? "pine-active-version" : ""}
-                  >
-                    <div>
-                      <strong>V{version.version}</strong>
-                      {version.active && (
-                        <span className="pine-tag">aktiv</span>
-                      )}
-                      <small>
-                        {formatDateTime(
-                          version.createdAt * 1000,
-                          p.locale,
-                          p.zone,
-                        )}
-                      </small>
-                      <code title={version.hash}>
-                        {version.hash.slice(0, 16)}…
-                      </code>
-                    </div>
-                    {!version.active && (
-                      <Button
-                        onClick={() => void restore(version.version)}
-                        disabled={saving || applying}
-                      >
-                        <RotateCcw />
-                        Wiederherstellen
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="pine-muted pine-small">
-              Wiederherstellen kopiert die Quellen der gewählten Version als
-              neue aktive Version. Frühere Versionen bleiben unverändert. Der
-              Prüfsumme wird aus der gespeicherten Quelle gebildet.
-            </p>
+            </div>
           </section>
         </aside>
       </div>

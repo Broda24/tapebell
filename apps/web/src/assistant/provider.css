@@ -44,7 +44,35 @@
 }
 
 .ai-provider .ai-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   color: #f0c36b;
+}
+
+.ai-provider .ai-details {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ai-provider .ai-details summary {
+  width: fit-content;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.ai-provider .ai-details[open] summary {
+  margin-bottom: 4px;
+}
+
+.ai-provider .ai-details code {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #15161a;
+  color: #cfd7e8;
+  font: 11px var(--mono);
 }
 
 .ai-provider form {

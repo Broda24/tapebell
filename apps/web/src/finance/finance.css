@@ -722,3 +722,694 @@
     min-width: 220px;
   }
 }
+
+/* Design-Review: kompakte Finanzansichten */
+.fin {
+  gap: 12px;
+  padding: 16px var(--pad, 20px) 30px;
+}
+
+.fin-head-text p {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.fin .panel {
+  max-height: none;
+}
+
+.fin-head-actions button {
+  min-height: 32px;
+}
+
+.fin-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+}
+
+.fin-tabs button {
+  min-height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.fin-tabs button.fin-tab-active {
+  background: var(--selected);
+  color: var(--accent);
+}
+
+.fin .panel > header .fin-tabs {
+  margin: 0;
+}
+
+.fin-inline-select,
+.fin-inline-input {
+  width: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.fin-inline-input {
+  width: 108px;
+}
+
+.fin-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fin-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fin-row.fin-tight {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.fin-account-bar-compact {
+  padding: 8px 12px;
+}
+
+.fin-account-bar-compact .fin-account-meta {
+  gap: 4px 10px;
+}
+
+.fin-account-bar-compact button {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.fin-kpi-row {
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 8px;
+}
+
+.fin-kpi-row .fin-metric {
+  padding: 9px 11px;
+  gap: 2px;
+}
+
+.fin-kpi-row .fin-metric strong {
+  font-size: 17px;
+}
+
+.fin-kpi-row .fin-metric small {
+  font-size: 10.5px;
+}
+
+.fin-side-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+}
+
+.fin-summary-compact span,
+.fin-summary-compact strong {
+  padding: 4px 0;
+  font-size: 11.5px;
+}
+
+.fin-kpi-grid {
+  display: grid;
+  gap: 7px;
+}
+
+.fin-kpi-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fin-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+}
+
+.fin-kpi span {
+  color: var(--muted);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.fin-kpi strong {
+  font: 600 12px/1.35 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.fin-kpi small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+/* D10 Ordermanagement */
+.fin-orders-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 12px;
+  align-items: start;
+}
+
+.fin-orders-top {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.fin-orders-top .fin-table-wrap {
+  max-height: 250px;
+}
+
+.fin-orders-main .fin-table-wrap {
+  max-height: 280px;
+}
+
+.fin-orders-side .panel {
+  flex: none;
+}
+
+/* D11 Orderprüfung */
+.fin-review-side .panel {
+  flex: none;
+}
+
+.fin-ticket-compact {
+  gap: 10px;
+  padding: 2px 12px 12px;
+}
+
+.fin-ticket-compact .fin-grid {
+  gap: 8px 10px;
+}
+
+.fin-ticket-compact input:not([type="checkbox"]),
+.fin-ticket-compact select {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.fin-ticket-compact .field {
+  gap: 4px;
+}
+
+.fin-ticket-compact .fin-hint {
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.fin-price-card {
+  padding: 10px 12px 2px;
+}
+
+.fin-quote-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 14px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.fin-quote-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fin-quote-strip span {
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fin-quote-strip strong {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.fin-quote-strip small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.fin-quote-strip-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+}
+
+.fin-buying-power {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 12px 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #191b20;
+}
+
+.fin-buying-power-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.fin-buying-power p {
+  color: #dfe1e7;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.fin-review-compact {
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.fin-review-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  padding: 0 12px;
+}
+
+.fin-review-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+}
+
+.fin-review-kpi > span {
+  color: var(--muted);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.fin-review-kpi strong {
+  font: 600 13px/1.35 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.fin-review-kpi small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.fin-review-details {
+  margin: 0 12px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+}
+
+.fin-review-details > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.fin-review-details .fin-summary-grid {
+  padding: 6px 0 0;
+}
+
+.fin-checks-compact {
+  gap: 6px;
+  padding: 6px 0 0;
+}
+
+.fin-checks-compact p {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* D12 Orderbuch */
+.fin-depth-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.85fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.fin-depth-layout .panel {
+  overflow: hidden;
+}
+
+.fin-depth-chart-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 10px;
+}
+
+.fin-depth-chart-body .fin-status,
+.fin-depth-chart-body .fin-alert,
+.fin-depth-chart-body .fin-empty {
+  margin: 10px;
+}
+
+.fin-missing-compact {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.fin-trades-table {
+  max-height: 300px;
+}
+
+/* D13 Portfolio */
+.fin-portfolio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.fin-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 7px;
+  padding: 8px;
+}
+
+.fin-tx-grid {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+
+.fin-data-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+}
+
+.fin-data-card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fin-data-card > header strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.fin-data-card > footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.fin-card-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.fin-card-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fin-card-facts dt {
+  color: var(--muted);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.fin-card-facts dd {
+  margin: 0;
+  font: 10.5px/1.35 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* D14 Paper Trading */
+.fin-sim-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+}
+
+.fin-sim-chart-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 10px;
+}
+
+.fin-sim-chart-body .fin-status,
+.fin-sim-chart-body .fin-notice {
+  margin: 6px;
+}
+
+.fin-chart-controls {
+  align-items: center;
+  gap: 6px;
+}
+
+.fin-valuation-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.fin-valuation-block .fin-depth-title {
+  margin: 0;
+}
+
+.fin-inline-note {
+  padding: 8px 12px 0;
+}
+
+.fin-sim-actions-compact {
+  gap: 8px;
+  padding: 9px 10px 10px;
+}
+
+.fin-ticket-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px 12px;
+}
+
+.fin-ticket-panel .field {
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.fin-ticket-panel input:not([type="checkbox"]),
+.fin-ticket-panel select {
+  min-height: 31px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.fin-ticket-panel .fin-grid {
+  gap: 7px 8px;
+}
+
+.fin-ticket-panel .fin-hint {
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.fin-ticket-symbol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.fin-ticket-symbol strong {
+  color: var(--text);
+  font: 600 12px var(--mono);
+}
+
+.fin-sim-side .panel,
+.fin-sim-main .panel {
+  overflow: hidden;
+}
+
+.fin-sim-main .fin-table-wrap {
+  max-height: 260px;
+}
+
+/* D24 Risiko */
+.fin-risk-calc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding: 10px 12px;
+}
+
+.fin-risk-calc > .field {
+  width: 150px;
+  min-width: 140px;
+  gap: 4px;
+}
+
+.fin-risk-calc .field > span {
+  font-size: 10.5px;
+}
+
+.fin-risk-calc select,
+.fin-risk-calc button {
+  min-height: 31px;
+  padding-block: 4px;
+  font-size: 11.5px;
+}
+
+.fin-risk-calc small {
+  max-width: 520px;
+  line-height: 1.4;
+}
+
+.fin-risk-portfolios {
+  position: relative;
+  font-size: 11.5px;
+}
+
+.fin-risk-portfolios > summary {
+  cursor: pointer;
+  padding: 6px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--field);
+  white-space: nowrap;
+}
+
+.fin-risk-portfolios[open] > .fin-check-row {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #151619;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fin-subtabs {
+  display: flex;
+}
+
+.fin-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.fin-risk-grid .panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fin-risk-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  min-width: 0;
+}
+
+.fin-risk-table {
+  max-height: 190px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.fin-hint-tight {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@media (max-width: 1180px) {
+  .fin-orders-layout,
+  .fin-sim-layout,
+  .fin-depth-layout,
+  .fin-portfolio-grid,
+  .fin-risk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .fin-orders-top,
+  .fin-review-kpis,
+  .fin-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fin-tx-import {
+  color: var(--muted);
+  font-size: 9.5px;
+  overflow-wrap: anywhere;
+}
+
+.fin-empty {
+  gap: 8px;
+  padding: 18px 16px;
+}
+
+.fin-note {
+  padding: 9px 12px;
+  font-size: 11.5px;
+}
+
+.fin-hint {
+  font-size: 11px;
+  line-height: 1.45;
+}

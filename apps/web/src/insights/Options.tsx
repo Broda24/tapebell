@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { ArrowUpRight, Calculator, Search, Trash2 } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { EChart, CHART_COLORS } from "./charts";
 import {
   fmtAge,
+  detailMessage,
   fmtDate,
   fmtNumber,
   fmtPercent,
@@ -20,6 +28,7 @@ import {
   EmptyState,
   ErrorNote,
   GapList,
+  InsightsTabs,
   Loading,
   PanelHeader,
   useResource,
@@ -304,168 +313,223 @@ function UnderlyingCard({
   );
 }
 
-function ChainTable({
-  contracts,
+function ChainMatrix({
+  calls,
+  puts,
   profile,
   onAdd,
 }: {
-  contracts: OptionContract[];
+  calls: OptionContract[];
+  puts: OptionContract[];
   profile: LocaleProfile;
   onAdd: (contract: OptionContract, action: Leg["action"]) => void;
 }) {
-  if (!contracts.length) {
+  const [expanded, setExpanded] = useState<number | null>(null);
+  if (!calls.length && !puts.length) {
     return (
       <EmptyState title="Keine Kontrakte in dieser Reihe.">
-        Die Optionskette enthält für diesen Verfall keine gültigen Kontrakte mit
-        Strike.
+        Die Optionskette enthält für diesen Verfall keine gültigen Kontrakte
+        mit Strike.
       </EmptyState>
     );
   }
+  const strikes = [
+    ...new Set([...calls, ...puts].map((contract) => contract.strike)),
+  ].sort((a, b) => a - b);
+  const cell = (
+    contract: OptionContract | undefined,
+    render: (contract: OptionContract) => React.ReactNode,
+  ) => (
+    <td>{contract ? render(contract) : <Dash label="Kontrakt fehlt" />}</td>
+  );
+  const numberCell = (
+    contract: OptionContract | undefined,
+    value: number | null | undefined,
+    digits = 2,
+  ) => cell(contract, () => (value === null || value === undefined ? <Dash /> : fmtNumber(value, profile.locale, digits)));
+  const actionCell = (
+    contract: OptionContract | undefined,
+    type: "call" | "put",
+  ) =>
+    contract ? (
+      <td className="insights-chain-action">
+        <div className="insights-leg-buttons">
+          <Button
+            type="button"
+            className="insights-small-btn"
+            disabled={priceLeg(contract, "buy") === null}
+            onClick={() => onAdd(contract, "buy")}
+            title="Kauf zu Ask, ersatzweise Mark"
+            aria-label={`${type === "call" ? "Call" : "Put"} ${contract.strike} kaufen`}
+          >
+            Kauf
+          </Button>
+          <Button
+            type="button"
+            className="insights-small-btn"
+            disabled={priceLeg(contract, "sell") === null}
+            onClick={() => onAdd(contract, "sell")}
+            title="Verkauf zu Bid, ersatzweise Mark"
+            aria-label={`${type === "call" ? "Call" : "Put"} ${contract.strike} verkaufen`}
+          >
+            Verk.
+          </Button>
+        </div>
+      </td>
+    ) : (
+      <td />
+    );
   return (
     <div className="insights-table-scroll insights-chain-scroll">
       <table className="insights-table insights-chain-table">
         <thead>
+          <tr className="insights-chain-group-row">
+            <th colSpan={7} scope="colgroup" className="insights-chain-call-head">
+              Calls
+            </th>
+            <th rowSpan={2} scope="col" className="insights-chain-strike-head">
+              Strike
+            </th>
+            <th colSpan={7} scope="colgroup" className="insights-chain-put-head">
+              Puts
+            </th>
+          </tr>
           <tr>
-            <th scope="col">Strike</th>
-            <th scope="col">ITM</th>
-            <th scope="col">Bid</th>
-            <th scope="col">Ask</th>
+            <th scope="col" aria-label="Call hinzufügen" />
+            <th scope="col">Δ</th>
+            <th scope="col">Vol</th>
+            <th scope="col">OI</th>
             <th scope="col">Mark</th>
-            <th scope="col">Last</th>
+            <th scope="col">Geld/Brief</th>
             <th scope="col">IV</th>
-            <th scope="col">Delta</th>
-            <th scope="col">Gamma</th>
-            <th scope="col">Theta</th>
-            <th scope="col">Vega</th>
-            <th scope="col">Open Interest</th>
-            <th scope="col">Volumen</th>
-            <th scope="col">Als Leg</th>
+            <th scope="col">IV</th>
+            <th scope="col">Geld/Brief</th>
+            <th scope="col">Mark</th>
+            <th scope="col">OI</th>
+            <th scope="col">Vol</th>
+            <th scope="col">Δ</th>
+            <th scope="col" aria-label="Put hinzufügen" />
           </tr>
         </thead>
         <tbody>
-          {contracts.map((contract) => (
-            <tr
-              key={`${contract.type}-${contract.strike}-${contract.contractSymbol ?? ""}`}
-            >
-              <td>
-                <strong>{fmtNumber(contract.strike, profile.locale, 2)}</strong>
-              </td>
-              <td>
-                {contract.inTheMoney === null ? (
-                  <Dash label="ITM unbekannt" />
-                ) : contract.inTheMoney ? (
-                  <Badge tone="info">ITM</Badge>
-                ) : (
-                  <Badge tone="muted">OTM</Badge>
+          {strikes.map((strike) => {
+            const call = calls.find((contract) => contract.strike === strike);
+            const put = puts.find((contract) => contract.strike === strike);
+            const open = expanded === strike;
+            return (
+              <Fragment key={strike}>
+                <tr className={open ? "insights-chain-row-open" : undefined}>
+                  {actionCell(call, "call")}
+                  {cell(call, (contract) =>
+                    contract.delta === null ? (
+                      <Dash />
+                    ) : (
+                      fmtNumber(contract.delta, profile.locale, 3)
+                    ),
+                  )}
+                  {numberCell(call, call?.volume, 0)}
+                  {numberCell(call, call?.openInterest, 0)}
+                  {numberCell(call, call?.mark)}
+                  {cell(call, (contract) => (
+                    <span className="insights-bidask">
+                      {contract.bid === null ? "—" : fmtNumber(contract.bid, profile.locale, 2)}
+                      <small>/</small>
+                      {contract.ask === null ? "—" : fmtNumber(contract.ask, profile.locale, 2)}
+                    </span>
+                  ))}
+                  {cell(call, (contract) =>
+                    contract.impliedVolatility === null ? (
+                      <Dash />
+                    ) : (
+                      fmtPercent(contract.impliedVolatility * 100, profile.locale, 1)
+                    ),
+                  )}
+                  <td className="insights-chain-strike">
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(open ? null : strike)}
+                      aria-expanded={open}
+                      title="Details und Griechen anzeigen"
+                    >
+                      <strong>{fmtNumber(strike, profile.locale, 2)}</strong>
+                      <small>{open ? "▴" : "▾"}</small>
+                    </button>
+                  </td>
+                  {cell(put, (contract) =>
+                    contract.impliedVolatility === null ? (
+                      <Dash />
+                    ) : (
+                      fmtPercent(contract.impliedVolatility * 100, profile.locale, 1)
+                    ),
+                  )}
+                  {cell(put, (contract) => (
+                    <span className="insights-bidask">
+                      {contract.bid === null ? "—" : fmtNumber(contract.bid, profile.locale, 2)}
+                      <small>/</small>
+                      {contract.ask === null ? "—" : fmtNumber(contract.ask, profile.locale, 2)}
+                    </span>
+                  ))}
+                  {numberCell(put, put?.mark)}
+                  {numberCell(put, put?.openInterest, 0)}
+                  {numberCell(put, put?.volume, 0)}
+                  {cell(put, (contract) =>
+                    contract.delta === null ? (
+                      <Dash />
+                    ) : (
+                      fmtNumber(contract.delta, profile.locale, 3)
+                    ),
+                  )}
+                  {actionCell(put, "put")}
+                </tr>
+                {open && (
+                  <tr className="insights-chain-detail-row">
+                    <td colSpan={15}>
+                      <div className="insights-chain-detail-grid">
+                        {(["call", "put"] as const).map((type) => {
+                          const contract = type === "call" ? call : put;
+                          return (
+                            <div key={type}>
+                              <strong>{type === "call" ? "Call" : "Put"} {fmtNumber(strike, profile.locale, 2)}</strong>
+                              {contract ? (
+                                <span>
+                                  {contract.inTheMoney === true
+                                    ? "ITM"
+                                    : contract.inTheMoney === false
+                                      ? "OTM"
+                                      : "ITM unbekannt"}{" "}
+                                  · Last{" "}
+                                  {contract.last === null
+                                    ? "—"
+                                    : fmtNumber(contract.last, profile.locale, 2)}{" "}
+                                  · Gamma{" "}
+                                  {contract.gamma === null
+                                    ? "—"
+                                    : fmtNumber(contract.gamma, profile.locale, 4)}{" "}
+                                  · Theta{" "}
+                                  {contract.theta === null
+                                    ? "—"
+                                    : fmtNumber(contract.theta, profile.locale, 3)}{" "}
+                                  · Vega{" "}
+                                  {contract.vega === null
+                                    ? "—"
+                                    : fmtNumber(contract.vega, profile.locale, 3)}
+                                  {contract.contractSymbol
+                                    ? ` · ${contract.contractSymbol}`
+                                    : ""}
+                                </span>
+                              ) : (
+                                <span>Kein Kontrakt für diesen Strike geladen.</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </td>
+                  </tr>
                 )}
-              </td>
-              <td>
-                {contract.bid === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.bid, profile.locale, 2)
-                )}
-              </td>
-              <td>
-                {contract.ask === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.ask, profile.locale, 2)
-                )}
-              </td>
-              <td>
-                {contract.mark === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.mark, profile.locale, 2)
-                )}
-              </td>
-              <td>
-                {contract.last === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.last, profile.locale, 2)
-                )}
-              </td>
-              <td>
-                {contract.impliedVolatility === null ? (
-                  <Dash />
-                ) : (
-                  fmtPercent(
-                    contract.impliedVolatility * 100,
-                    profile.locale,
-                    1,
-                  )
-                )}
-              </td>
-              <td>
-                {contract.delta === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.delta, profile.locale, 3)
-                )}
-              </td>
-              <td>
-                {contract.gamma === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.gamma, profile.locale, 4)
-                )}
-              </td>
-              <td>
-                {contract.theta === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.theta, profile.locale, 3)
-                )}
-              </td>
-              <td>
-                {contract.vega === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.vega, profile.locale, 3)
-                )}
-              </td>
-              <td>
-                {contract.openInterest === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.openInterest, profile.locale, 0)
-                )}
-              </td>
-              <td>
-                {contract.volume === null ? (
-                  <Dash />
-                ) : (
-                  fmtNumber(contract.volume, profile.locale, 0)
-                )}
-              </td>
-              <td>
-                <div className="insights-leg-buttons">
-                  <Button
-                    type="button"
-                    className="insights-small-btn"
-                    disabled={priceLeg(contract, "buy") === null}
-                    onClick={() => onAdd(contract, "buy")}
-                    title="Leg kaufen; Einstiegspreis Ask, falls fehlend Mark"
-                    aria-label={`${contract.type === "call" ? "Call" : "Put"} ${contract.strike} kaufen`}
-                  >
-                    Kauf
-                  </Button>
-                  <Button
-                    type="button"
-                    className="insights-small-btn"
-                    disabled={priceLeg(contract, "sell") === null}
-                    onClick={() => onAdd(contract, "sell")}
-                    title="Leg verkaufen; Einstiegspreis Bid, falls fehlend Mark"
-                    aria-label={`${contract.type === "call" ? "Call" : "Put"} ${contract.strike} verkaufen`}
-                  >
-                    Verkauf
-                  </Button>
-                </div>
-              </td>
-            </tr>
-          ))}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -519,7 +583,6 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
   const chain = data?.chain ?? null;
   const chainExpiration = chain?.expiration ?? null;
 
-  const [side, setSide] = useState<"call" | "put">("call");
   const [legs, setLegs] = useState<Leg[]>([]);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [targetInput, setTargetInput] = useState("");
@@ -552,7 +615,6 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
 
   const calls = chain?.calls ?? [];
   const puts = chain?.puts ?? [];
-  const visibleContracts = side === "call" ? calls : puts;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -912,25 +974,17 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
 
   return (
     <div className="insights-root insights-page insights-options">
-      <header className="insights-page-head">
-        <div>
+      <InsightsTabs page="D27" go={go} />
+      <header className="insights-page-head insights-compact-head">
+        <div className="insights-headline">
           <h1>Optionsanalyse</h1>
-          <p>
-            Verfall wählen, Kette prüfen, Kontrakte als Legs kombinieren und
-            Szenarien bei Verfall rechnen. Verzögerte Kurse und fehlende Werte
-            bleiben sichtbar; Ergebnisse sind Modellrechnungen, keine
-            Anlageberatung oder Order.
-          </p>
+          <span className="insights-head-meta">
+            Kette, Strategie und Szenario bei Verfall
+          </span>
         </div>
         <div className="insights-page-actions">
-          <Button type="button" onClick={() => go("D26")}>
-            Fundamentaldaten <ArrowUpRight aria-hidden="true" />
-          </Button>
           <Button type="button" onClick={() => go("D01")}>
             Chart <ArrowUpRight aria-hidden="true" />
-          </Button>
-          <Button type="button" onClick={() => go("D00")}>
-            Dashboard <ArrowUpRight aria-hidden="true" />
           </Button>
         </div>
       </header>
@@ -1010,8 +1064,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
         )}
         {!active && (
           <p className="insights-fineprint">
-            Wähle ein Symbol aus der Watchlist oder gib eines ein. Ohne Symbol
-            werden keine Optionsdaten geladen.
+            Wähle ein Symbol aus der Watchlist oder gib eines ein.
           </p>
         )}
       </section>
@@ -1057,8 +1110,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                     {!chain ? (
                       <p className="insights-inline-gap" role="note">
                         Keine Optionskette verfügbar.{" "}
-                        {data.gaps[0]?.message ??
-                          "Quelle lieferte keine Kette für den gewählten Verfall."}{" "}
+                        {detailMessage(data.gaps[0]?.message ??
+                          "Quelle lieferte keine Kette für den gewählten Verfall.")}{" "}
                         Verfügbare Verfälle:{" "}
                         {expirations.length
                           ? expirations.map((e) => e.date).join(", ")
@@ -1066,181 +1119,168 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         .
                       </p>
                     ) : (
-                      <>
-                        <div className="insights-option-stats">
-                          <div className="insights-option-stat">
-                            <span>Put/Call OI</span>
-                            <strong>
-                              {analytics.putCallRatio === null ? (
-                                <Dash label="Open Interest fehlt" />
-                              ) : (
-                                fmtNumber(
-                                  analytics.putCallRatio,
-                                  profile.locale,
-                                  2,
-                                )
-                              )}
-                            </strong>
-                            <small>
-                              {analytics.callOi === null ||
-                              analytics.putOi === null
-                                ? "Open Interest unvollständig"
-                                : `Puts ${fmtNumber(analytics.putOi, profile.locale, 0)} / Calls ${fmtNumber(analytics.callOi, profile.locale, 0)}`}
-                            </small>
-                          </div>
-                          <div className="insights-option-stat">
-                            <span>Max Pain (OI-Modell)</span>
-                            <strong>
-                              {analytics.maxPain === null ? (
-                                <Dash label="Kein Open Interest" />
-                              ) : (
-                                fmtNumber(
-                                  analytics.maxPain.strike,
-                                  profile.locale,
-                                  2,
-                                )
-                              )}
-                            </strong>
-                            <small>
-                              {analytics.maxPain
-                                ? `Gesamtverlust Halter ${fmtNumber(analytics.maxPain.holderLoss, profile.locale, 0)} ${chainCurrency ?? ""}`
-                                : "Ohne Open Interest nicht berechenbar"}
-                            </small>
-                          </div>
-                          <div className="insights-option-stat">
-                            <span>ATM-Straddle (Mark)</span>
-                            <strong>
-                              {analytics.straddle ? (
-                                fmtNumber(
-                                  analytics.straddle.mark,
-                                  profile.locale,
-                                  2,
-                                )
-                              ) : (
-                                <Dash label="Kein ATM-Straddle mit Mark" />
-                              )}
-                            </strong>
-                            <small>
-                              {analytics.straddle
-                                ? `Strike ${fmtNumber(analytics.straddle.strike, profile.locale, 2)} · erwartete Bewegung ±${fmtNumber(analytics.straddle.pct, profile.locale, 2)} %`
-                                : "Call- und Put-Mark am nächsten Strike fehlen"}
-                            </small>
-                          </div>
-                          <div className="insights-option-stat">
-                            <span>ATM IV (Call / Put)</span>
-                            <strong>
-                              {analytics.atmCallIv === null ? (
-                                <Dash />
-                              ) : (
-                                fmtPercent(
-                                  analytics.atmCallIv * 100,
-                                  profile.locale,
-                                  1,
-                                )
-                              )}
-                              {" / "}
-                              {analytics.atmPutIv === null ? (
-                                <Dash />
-                              ) : (
-                                fmtPercent(
-                                  analytics.atmPutIv * 100,
-                                  profile.locale,
-                                  1,
-                                )
-                              )}
-                            </strong>
-                            <small>
-                              {analytics.atmStrike !== null
-                                ? `Nächster Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)}; IV annualisiert laut Quelle`
-                                : "Ohne Basiswertkurs kein ATM-Strike"}
-                            </small>
-                          </div>
+                      <div className="insights-option-stats">
+                        <div className="insights-option-stat">
+                          <span>Put/Call OI</span>
+                          <strong>
+                            {analytics.putCallRatio === null ? (
+                              <Dash label="Open Interest fehlt" />
+                            ) : (
+                              fmtNumber(
+                                analytics.putCallRatio,
+                                profile.locale,
+                                2,
+                              )
+                            )}
+                          </strong>
+                          <small>
+                            {analytics.callOi === null ||
+                            analytics.putOi === null
+                              ? "Open Interest unvollständig"
+                              : `Puts ${fmtNumber(analytics.putOi, profile.locale, 0)} / Calls ${fmtNumber(analytics.callOi, profile.locale, 0)}`}
+                          </small>
                         </div>
-                        <p className="insights-fineprint">
-                          Berechnet aus der geladenen Kette: Max Pain minimiert
-                          die Summe der Halterverluste bei Verfall (Open
-                          Interest × innerer Wert); ATM-Straddle addiert Call-
-                          und Put-Mark am nächsten Strike; erwartete Bewegung =
-                          Straddle-Mark / Basiswertkurs. Keine Garantie, keine
-                          Empfehlung. Prämien und Ergebnis in{" "}
-                          {chainCurrency ?? "unbekannter Währung"}.
-                        </p>
-                      </>
+                        <div className="insights-option-stat">
+                          <span>Max Pain (OI-Modell)</span>
+                          <strong>
+                            {analytics.maxPain === null ? (
+                              <Dash label="Kein Open Interest" />
+                            ) : (
+                              fmtNumber(
+                                analytics.maxPain.strike,
+                                profile.locale,
+                                2,
+                              )
+                            )}
+                          </strong>
+                          <small>
+                            {analytics.maxPain
+                              ? `Verlust Halter ${fmtNumber(analytics.maxPain.holderLoss, profile.locale, 0)} ${chainCurrency ?? ""}`
+                              : "Ohne Open Interest nicht berechenbar"}
+                          </small>
+                        </div>
+                        <div className="insights-option-stat">
+                          <span>ATM-Straddle (Mark)</span>
+                          <strong>
+                            {analytics.straddle ? (
+                              fmtNumber(
+                                analytics.straddle.mark,
+                                profile.locale,
+                                2,
+                              )
+                            ) : (
+                              <Dash label="Kein ATM-Straddle mit Mark" />
+                            )}
+                          </strong>
+                          <small>
+                            {analytics.straddle
+                              ? `Strike ${fmtNumber(analytics.straddle.strike, profile.locale, 2)} · ±${fmtNumber(analytics.straddle.pct, profile.locale, 2)} %`
+                              : "Call- und Put-Mark fehlen"}
+                          </small>
+                        </div>
+                        <div className="insights-option-stat">
+                          <span>ATM IV (Call / Put)</span>
+                          <strong>
+                            {analytics.atmCallIv === null ? (
+                              <Dash />
+                            ) : (
+                              fmtPercent(
+                                analytics.atmCallIv * 100,
+                                profile.locale,
+                                1,
+                              )
+                            )}
+                            {" / "}
+                            {analytics.atmPutIv === null ? (
+                              <Dash />
+                            ) : (
+                              fmtPercent(
+                                analytics.atmPutIv * 100,
+                                profile.locale,
+                                1,
+                              )
+                            )}
+                          </strong>
+                          <small>
+                            {analytics.atmStrike !== null
+                              ? `Nächster Strike ${fmtNumber(analytics.atmStrike, profile.locale, 2)} · annualisiert`
+                              : "Ohne Basiswertkurs kein ATM-Strike"}
+                          </small>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </section>
               </div>
 
               {chain && (
-                <>
-                  <section
-                    className="insights-card insights-chain-card"
-                    aria-label="Optionskette"
-                  >
-                    <PanelHeader
-                      title="Optionskette"
-                      subtitle={`${calls.length} Calls · ${puts.length} Puts · Verfall ${chain.expiration} · Multiplikator je Kontrakt laut Quelle (Standard 100)`}
-                      actions={
-                        <div
-                          className="insights-segmented"
-                          role="group"
-                          aria-label="Optionsreihe"
-                        >
-                          <Button
-                            type="button"
-                            aria-pressed={side === "call"}
-                            className={
-                              side === "call" ? "insights-seg-active" : ""
-                            }
-                            onClick={() => setSide("call")}
-                          >
-                            Calls ({calls.length})
-                          </Button>
-                          <Button
-                            type="button"
-                            aria-pressed={side === "put"}
-                            className={
-                              side === "put" ? "insights-seg-active" : ""
-                            }
-                            onClick={() => setSide("put")}
-                          >
-                            Puts ({puts.length})
-                          </Button>
-                        </div>
-                      }
-                    />
-                    <div className="insights-card-body">
-                      {chain.delayed === true && (
-                        <p className="insights-inline-gap" role="note">
-                          Verzögerte Quotes: Kette von {chain.source} ist als
-                          verzögert gekennzeichnet
-                          {chain.feed ? ` (Quelle ${chain.feed})` : ""}. Szenarien
-                          sind keine ausführbaren Preise.
-                        </p>
-                      )}
-                      <ChainTable
-                        contracts={visibleContracts}
-                        profile={profile}
-                        onAdd={addLeg}
+                <div className="insights-options-layout">
+                  <div className="insights-options-left">
+                    <section
+                      className="insights-card insights-chain-card"
+                      aria-label="Optionskette"
+                    >
+                      <PanelHeader
+                        title="Optionskette"
+                        subtitle={`${calls.length} Calls · ${puts.length} Puts · Verfall ${chain.expiration} · Strike anklicken für Griechen`}
                       />
-                      <p className="insights-fineprint">
-                        IV als Dezimalwert der Quelle in Prozent umgerechnet
-                        (0,25 = 25 %). Griechen und IV können je nach Quelle
-                        fehlen; „—“ bedeutet nicht null. „Kauf“ nutzt Ask
-                        (ersatzweise Mark), „Verkauf“ nutzt Bid (ersatzweise
-                        Mark).
-                      </p>
-                    </div>
-                  </section>
+                      <div className="insights-card-body">
+                        {chain.delayed === true && (
+                          <p className="insights-inline-gap" role="note">
+                            Verzögerte Quotes
+                            {chain.feed ? ` (${chain.feed})` : ""}: Szenarien
+                            sind keine ausführbaren Preise.
+                          </p>
+                        )}
+                        <ChainMatrix
+                          calls={calls}
+                          puts={puts}
+                          profile={profile}
+                          onAdd={addLeg}
+                        />
+                        <p className="insights-fineprint">
+                          IV annualisiert in %; „—“ bedeutet fehlender Wert.
+                          Kauf zu Ask (Fallback Mark), Verkauf zu Bid (Fallback
+                          Mark).
+                        </p>
+                      </div>
+                    </section>
 
-                  <section
-                    className="insights-card insights-scenario-card"
-                    aria-label="Szenario und Payoff"
-                  >
-                    <PanelHeader
-                      title="Szenario bei Verfall"
-                      subtitle="Long/Short-Legs, Intrinsic-Value bei Verfall, ohne Gebühren und ohne Frühausübung"
-                      actions={
+                    <section
+                      className="insights-card insights-iv-card"
+                      aria-label="Volatilitätsstruktur"
+                    >
+                      <PanelHeader
+                        title="IV nach Strike"
+                        subtitle="Implied Volatility der Kette je Strike; keine Glättung."
+                      />
+                      <div className="insights-card-body">
+                        {ivOption ? (
+                          <EChart
+                            option={ivOption}
+                            height={176}
+                            ariaLabel={`Implied Volatility nach Strike für Calls und Puts am ${chain.expiration}`}
+                          />
+                        ) : (
+                          <EmptyState title="Keine IV-Daten in der Kette.">
+                            Die Quelle liefert für diesen Verfall keine Implied
+                            Volatility; es wird keine Kurve geschätzt.
+                          </EmptyState>
+                        )}
+                      </div>
+                    </section>
+                  </div>
+
+                  <aside className="insights-options-right">
+                    <section
+                      className="insights-card insights-scenario-card"
+                      aria-label="Strategie und Payoff"
+                    >
+                      <PanelHeader
+                        title="Strategie & P&L"
+                        subtitle="Szenario bei Verfall · Modellrechnung"
+                      />
+                      <div className="insights-card-body">
                         <div className="insights-btn-row">
                           <Button
                             type="button"
@@ -1272,131 +1312,120 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                             <Trash2 aria-hidden="true" /> Leeren
                           </Button>
                         </div>
-                      }
-                    />
-                    <div className="insights-card-body">
-                      {scenarioError && (
-                        <p className="insights-inline-gap" role="alert">
-                          {scenarioError}
-                        </p>
-                      )}
-                      {legs.length === 0 ? (
-                        <EmptyState
-                          icon={<Calculator aria-hidden="true" />}
-                          title="Noch keine Legs gewählt."
-                        >
-                          Wähle in der Kette Kontrakte über „Kauf“ oder
-                          „Verkauf“ oder nutze eine ATM-Schnellauswahl. Ohne
-                          Legs bleibt das Payoff-Diagramm leer; es werden keine
-                          Beispielpositionen erzeugt.
-                        </EmptyState>
-                      ) : (
-                        <div className="insights-scenario-layout">
-                          <div className="insights-scenario-controls">
-                            <div className="insights-table-scroll">
-                              <table className="insights-table insights-legs-table">
-                                <thead>
-                                  <tr>
-                                    <th scope="col">Leg</th>
-                                    <th scope="col">Aktion</th>
-                                    <th scope="col">Menge</th>
-                                    <th scope="col">Einstieg</th>
-                                    <th scope="col">Prämie</th>
-                                    <th scope="col">
-                                      <span className="insights-sr">
-                                        Entfernen
-                                      </span>
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {(pricedLegs ?? []).map((leg) => {
-                                    const sign = leg.action === "buy" ? -1 : 1;
-                                    const cashflow =
-                                      sign *
-                                      leg.quantity *
-                                      leg.contract.multiplier *
-                                      leg.price;
-                                    return (
-                                      <tr key={leg.id}>
-                                        <td>
-                                          <strong>
-                                            {leg.contract.type === "call"
-                                              ? "Call"
-                                              : "Put"}{" "}
-                                            {fmtNumber(
-                                              leg.contract.strike,
-                                              profile.locale,
-                                              2,
-                                            )}
-                                          </strong>
-                                          <small className="insights-cell-sub">
-                                            {leg.contract.expiration} · ×
-                                            {leg.contract.multiplier}
-                                          </small>
-                                        </td>
-                                        <td>
-                                          <Badge
-                                            tone={
-                                              leg.action === "buy"
-                                                ? "info"
-                                                : "warn"
-                                            }
-                                          >
-                                            {leg.action === "buy"
-                                              ? "Kauf"
-                                              : "Verkauf"}
-                                          </Badge>
-                                        </td>
-                                        <td>
-                                          <input
-                                            type="number"
-                                            min={1}
-                                            max={10000}
-                                            step={1}
-                                            value={leg.quantity}
-                                            onChange={(event) =>
-                                              updateQuantity(
-                                                leg.id,
-                                                Number(event.target.value),
-                                              )
-                                            }
-                                            aria-label={`Menge ${leg.contract.type} ${leg.contract.strike}`}
-                                            className="insights-qty-input"
-                                          />
-                                        </td>
-                                        <td>
+                        {scenarioError && (
+                          <p className="insights-inline-gap" role="alert">
+                            {scenarioError}
+                          </p>
+                        )}
+                        {legs.length === 0 ? (
+                          <EmptyState
+                            icon={<Calculator aria-hidden="true" />}
+                            title="Noch keine Legs gewählt."
+                          >
+                            Kontrakt in der Kette über „Kauf“ oder „Verk.“
+                            hinzufügen oder ATM-Schnellauswahl nutzen.
+                          </EmptyState>
+                        ) : (
+                          <>
+                            <table className="insights-table insights-legs-table">
+                              <thead>
+                                <tr>
+                                  <th scope="col">Leg</th>
+                                  <th scope="col">Menge</th>
+                                  <th scope="col">Einstieg</th>
+                                  <th scope="col">Prämie</th>
+                                  <th scope="col">
+                                    <span className="insights-sr">
+                                      Entfernen
+                                    </span>
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {(pricedLegs ?? []).map((leg) => {
+                                  const sign = leg.action === "buy" ? -1 : 1;
+                                  const cashflow =
+                                    sign *
+                                    leg.quantity *
+                                    leg.contract.multiplier *
+                                    leg.price;
+                                  return (
+                                    <tr key={leg.id}>
+                                      <td>
+                                        <strong>
+                                          {leg.contract.type === "call"
+                                            ? "Call"
+                                            : "Put"}{" "}
                                           {fmtNumber(
-                                            leg.price,
+                                            leg.contract.strike,
                                             profile.locale,
                                             2,
                                           )}
-                                          <small className="insights-cell-sub">
-                                            {leg.priceSource}
-                                          </small>
-                                        </td>
-                                        <td>
-                                          {fmtOptionAmount(
-                                            cashflow,
-                                            chainCurrency,
-                                            profile.locale,
-                                            true,
-                                          )}
-                                        </td>
-                                        <td>
-                                          <Tool
-                                            label={`Leg ${leg.contract.type} ${leg.contract.strike} entfernen`}
-                                            onClick={() => removeLeg(leg.id)}
-                                          >
-                                            <Trash2 aria-hidden="true" />
-                                          </Tool>
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
+                                        </strong>{" "}
+                                        <Badge
+                                          tone={
+                                            leg.action === "buy"
+                                              ? "info"
+                                              : "warn"
+                                          }
+                                        >
+                                          {leg.action === "buy"
+                                            ? "Kauf"
+                                            : "Verkauf"}
+                                        </Badge>
+                                        <small className="insights-cell-sub">
+                                          {leg.contract.expiration} · ×
+                                          {leg.contract.multiplier}
+                                        </small>
+                                      </td>
+                                      <td>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          max={10000}
+                                          step={1}
+                                          value={leg.quantity}
+                                          onChange={(event) =>
+                                            updateQuantity(
+                                              leg.id,
+                                              Number(event.target.value),
+                                            )
+                                          }
+                                          aria-label={`Menge ${leg.contract.type} ${leg.contract.strike}`}
+                                          className="insights-qty-input"
+                                        />
+                                      </td>
+                                      <td>
+                                        {fmtNumber(
+                                          leg.price,
+                                          profile.locale,
+                                          2,
+                                        )}
+                                        <small className="insights-cell-sub">
+                                          {leg.priceSource}
+                                        </small>
+                                      </td>
+                                      <td>
+                                        {fmtOptionAmount(
+                                          cashflow,
+                                          chainCurrency,
+                                          profile.locale,
+                                          true,
+                                        )}
+                                      </td>
+                                      <td>
+                                        <Tool
+                                          label={`Leg ${leg.contract.type} ${leg.contract.strike} entfernen`}
+                                          onClick={() => removeLeg(leg.id)}
+                                        >
+                                          <Trash2 aria-hidden="true" />
+                                        </Tool>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
                             {!pricedLegs && (
                               <p className="insights-inline-gap" role="alert">
                                 Mindestens ein Leg hat keinen verwendbaren Preis
@@ -1407,7 +1436,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                               <>
                                 <div className="insights-scenario-summary">
                                   <div>
-                                    <span>Netto-Prämie bei Einstieg</span>
+                                    <span>Netto-Prämie</span>
                                     <strong>
                                       {fmtOptionAmount(
                                         scenario.netPremium,
@@ -1423,7 +1452,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                     </small>
                                   </div>
                                   <div>
-                                    <span>Break-even bei Verfall</span>
+                                    <span>Break-even</span>
                                     <strong>
                                       {scenario.breakEvens.length ? (
                                         scenario.breakEvens
@@ -1435,7 +1464,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                         <Dash label="Kein Break-even im Bereich" />
                                       )}
                                     </strong>
-                                    <small>Im dargestellten Kursbereich</small>
+                                    <small>Im dargestellten Bereich</small>
                                   </div>
                                   <div>
                                     <span>Max. Gewinn</span>
@@ -1449,7 +1478,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                     </strong>
                                     <small>
                                       {scenario.maxProfit === null
-                                        ? "Unbegrenztes Aufwärtspotenzial"
+                                        ? "Unbegrenzt nach oben"
                                         : "Modell bei Verfall"}
                                     </small>
                                   </div>
@@ -1465,11 +1494,12 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                     </strong>
                                     <small>
                                       {scenario.maxLoss === null
-                                        ? "Unbegrenztes Verlustrisiko durch Short Calls"
+                                        ? "Unbegrenzt durch Short Calls"
                                         : "Modell bei Verfall"}
                                     </small>
                                   </div>
                                 </div>
+
                                 <div className="insights-target-box">
                                   <label className="insights-field">
                                     <span>
@@ -1522,7 +1552,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                       </span>
                                     ) : targetPayoff !== null ? (
                                       <>
-                                        Ergebnis bei Kurs{" "}
+                                        Ergebnis bei{" "}
                                         {fmtNumber(
                                           validTarget,
                                           profile.locale,
@@ -1542,8 +1572,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                             targetPayoff,
                                             scenario.netPremium,
                                           ) === null
-                                            ? " (Prozent bezogen auf die Netto-Prämie nicht definiert, Basis 0)"
-                                            : ` (${(pctOf(targetPayoff, scenario.netPremium) as number).toFixed(1)} % bezogen auf die absolute Netto-Prämie)`}
+                                            ? " (Prozent nicht definiert, Basis 0)"
+                                            : ` (${(pctOf(targetPayoff, scenario.netPremium) as number).toFixed(1)} % der absoluten Netto-Prämie)`}
                                         </small>
                                       </>
                                     ) : (
@@ -1553,122 +1583,101 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                     )}
                                   </p>
                                 </div>
+
+                                <div className="insights-scenario-chart">
+                                  {payoffOption ? (
+                                    <EChart
+                                      option={payoffOption}
+                                      height={214}
+                                      ariaLabel={`Payoff-Diagramm bei Verfall von ${fmtNumber(scenario.lower, profile.locale, 2)} bis ${fmtNumber(scenario.upper, profile.locale, 2)}; Break-even ${scenario.breakEvens.map((v) => fmtNumber(v, profile.locale, 2)).join(", ") || "keiner"}`}
+                                    />
+                                  ) : (
+                                    <EmptyState title="Payoff nicht darstellbar">
+                                      Mindestens ein Leg hat keinen
+                                      verwendeten Preis oder keine gültigen
+                                      Strikes.
+                                    </EmptyState>
+                                  )}
+                                  <div className="insights-target-table">
+                                    <table className="insights-table insights-table-compact">
+                                      <thead>
+                                        <tr>
+                                          <th scope="col">Szenario</th>
+                                          <th scope="col">Kurs</th>
+                                          <th scope="col">Ergebnis</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {[-20, -10, -5, 0, 5, 10, 20].map(
+                                          (pct) => {
+                                            const reference =
+                                              underlyingPrice ??
+                                              scenario.strikes[
+                                                Math.floor(
+                                                  scenario.strikes.length / 2,
+                                                )
+                                              ] ??
+                                              null;
+                                            if (reference === null) return null;
+                                            const price =
+                                              reference * (1 + pct / 100);
+                                            const payoff = pricedLegs
+                                              ? totalPayoff(pricedLegs, price)
+                                              : null;
+                                            return (
+                                              <tr key={pct}>
+                                                <td>
+                                                  {pct > 0 ? `+${pct}` : pct} %
+                                                </td>
+                                                <td>
+                                                  {fmtNumber(
+                                                    price,
+                                                    profile.locale,
+                                                    2,
+                                                  )}
+                                                </td>
+                                                <td className={toneClass(payoff)}>
+                                                  {payoff === null ? (
+                                                    <Dash />
+                                                  ) : (
+                                                    fmtOptionAmount(
+                                                      payoff,
+                                                      chainCurrency,
+                                                      profile.locale,
+                                                      true,
+                                                    )
+                                                  )}
+                                                </td>
+                                              </tr>
+                                            );
+                                          },
+                                        )}
+                                      </tbody>
+                                    </table>
+                                    {underlyingPrice === null && (
+                                      <p className="insights-fineprint">
+                                        Ohne Basiswertkurs beziehen sich
+                                        Prozent-Szenarien auf den mittleren
+                                        Strike der Legs.
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
                               </>
                             )}
                             <p className="insights-fineprint">
-                              Modell: Innerer Wert bei Verfall abzüglich
-                              Einstiegsprämie, Multiplikator × Menge; Gebühren,
-                              Steuern, Zins- und Volatilitätseffekte sowie
-                              frühzeitige Ausübung (amerikanische Optionen) sind
-                              nicht enthalten. Short-Legs können über die Prämie
-                              hinaus verlieren. Keine Anlageberatung, keine
-                              Order.
+                              Innerer Wert bei Verfall minus Einstiegsprämie ×
+                              Multiplikator × Menge; ohne Gebühren, Steuern,
+                              Zins-, Volatilitäts- und Frühausübungseffekte.
+                              Short-Legs können über die Prämie hinaus
+                              verlieren. Keine Anlageberatung, keine Order.
                             </p>
-                          </div>
-                          <div className="insights-scenario-chart">
-                            {payoffOption ? (
-                              <EChart
-                                option={payoffOption}
-                                height={330}
-                                ariaLabel={`Payoff-Diagramm bei Verfall von ${fmtNumber(scenario?.lower ?? 0, profile.locale, 2)} bis ${fmtNumber(scenario?.upper ?? 0, profile.locale, 2)}; Break-even ${scenario?.breakEvens.map((v) => fmtNumber(v, profile.locale, 2)).join(", ") || "keiner"}`}
-                              />
-                            ) : (
-                              <EmptyState title="Payoff nicht darstellbar">
-                                Mindestens ein Leg hat keinen verwendeten Preis
-                                oder keine gültigen Strikes.
-                              </EmptyState>
-                            )}
-                            {scenario && (
-                              <div className="insights-target-table">
-                                <table className="insights-table insights-table-compact">
-                                  <thead>
-                                    <tr>
-                                      <th scope="col">Szenario</th>
-                                      <th scope="col">Kurs</th>
-                                      <th scope="col">Ergebnis</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {[-20, -10, -5, 0, 5, 10, 20].map((pct) => {
-                                      const reference =
-                                        underlyingPrice ??
-                                        scenario.strikes[
-                                          Math.floor(
-                                            scenario.strikes.length / 2,
-                                          )
-                                        ] ??
-                                        null;
-                                      if (reference === null) return null;
-                                      const price = reference * (1 + pct / 100);
-                                      const payoff = pricedLegs
-                                        ? totalPayoff(pricedLegs, price)
-                                        : null;
-                                      return (
-                                        <tr key={pct}>
-                                          <td>{pct > 0 ? `+${pct}` : pct} %</td>
-                                          <td>
-                                            {fmtNumber(
-                                              price,
-                                              profile.locale,
-                                              2,
-                                            )}
-                                          </td>
-                                          <td className={toneClass(payoff)}>
-                                            {payoff === null ? (
-                                              <Dash />
-                                            ) : (
-                                              fmtOptionAmount(
-                                                payoff,
-                                                chainCurrency,
-                                                profile.locale,
-                                                true,
-                                              )
-                                            )}
-                                          </td>
-                                        </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
-                                {underlyingPrice === null && (
-                                  <p className="insights-fineprint">
-                                    Ohne Basiswertkurs beziehen sich
-                                    Prozent-Szenarien auf den mittleren Strike
-                                    der Legs.
-                                  </p>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </section>
-
-                  <section
-                    className="insights-card insights-iv-card"
-                    aria-label="Volatilitätsstruktur"
-                  >
-                    <PanelHeader
-                      title="IV nach Strike"
-                      subtitle="Implied Volatility der Kette (annualisiert, in Prozent) je Strike; keine Glättung."
-                    />
-                    <div className="insights-card-body">
-                      {ivOption ? (
-                        <EChart
-                          option={ivOption}
-                          height={240}
-                          ariaLabel={`Implied Volatility nach Strike für Calls und Puts am ${chain.expiration}`}
-                        />
-                      ) : (
-                        <EmptyState title="Keine IV-Daten in der Kette.">
-                          Die Quelle liefert für diesen Verfall keine Implied
-                          Volatility; es wird keine Kurve geschätzt.
-                        </EmptyState>
-                      )}
-                    </div>
-                  </section>
-                </>
+                          </>
+                        )}
+                      </div>
+                    </section>
+                  </aside>
+                </div>
               )}
 
               <GapList

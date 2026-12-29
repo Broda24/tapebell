@@ -132,12 +132,21 @@ export function ProviderSettings({ onChange }: { onChange?: () => void }) {
           autoComplete="off"
           onSubmit={(event) => void submit(event)}
         >
-          <p>OpenAI-kompatible API für den Copilot. Die Aktivierung erfolgt separat.</p>
+          <p>
+            OpenAI-kompatible API für den Copilot. Die Aktivierung erfolgt
+            separat.
+          </p>
           {dailyLimitZero && (
-            <p className="ai-warning" role="note">
-              KI-Anfragen sind gesperrt: ASSISTANT_DAILY_REQUESTS=0. Speichern
-              bleibt möglich.
-            </p>
+            <div className="ai-warning" role="note">
+              <span>
+                KI-Anfragen sind gesperrt: Das Tageskontingent ist 0. Speichern
+                bleibt möglich.
+              </span>
+              <details className="ai-details">
+                <summary>Technischer Hinweis</summary>
+                <code>ASSISTANT_DAILY_REQUESTS=0</code>
+              </details>
+            </div>
           )}
           <div className="ai-fields">
             <label>

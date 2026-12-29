@@ -38,6 +38,7 @@ import {
   fmtAge,
   fmtCompact,
   fmtDate,
+  detailMessage,
   fmtDateOnly,
   fmtMoney,
   fmtNumber,
@@ -51,6 +52,7 @@ import {
   openScreenerRule,
   operatorLabel,
   saveSessionState,
+  sentimentToneClass,
   toneClass,
   type LocaleProfile,
 } from "./format";
@@ -61,6 +63,7 @@ import {
   EmptyState,
   ErrorNote,
   GapList,
+  InsightsTabs,
   Loading,
   PanelHeader,
   RefreshButton,
@@ -566,7 +569,7 @@ function DashboardMetrics({
         <div className="insights-metric insights-metric-sentiment">
           <span className="insights-metric-label">Marktstimmung</span>
           <strong
-            className={`insights-metric-value insights-metric-text ${sentiment?.score != null ? toneClass(sentiment.score) : "insights-muted"}`}
+            className={`insights-metric-value insights-metric-text ${sentiment?.label ? sentimentToneClass(sentiment.label, sentiment.score) : "insights-muted"}`}
           >
             {sentiment?.label ?? "wird geladen …"}
           </strong>
@@ -1535,7 +1538,7 @@ function NewsPanel({
             icon={<Newspaper aria-hidden="true" />}
             title={emptyTitle}
           >
-            {emptyMessage} Kennzahlen, Stimmung, Chancen und Termine bleiben
+            {detailMessage(emptyMessage)} Kennzahlen, Stimmung, Chancen und Termine bleiben
             unabhängig nutzbar.
           </EmptyState>
         )}
@@ -3091,6 +3094,7 @@ export function InsightsDashboard({ p, symbol, go, commit }: FeatureProps) {
 
   return (
     <div className="insights-root insights-dashboard" ref={rootRef}>
+      <InsightsTabs page="D00" go={go} />
       <header className="insights-day insights-card">
         <div className="insights-day-title">
           <h1>Heute</h1>

@@ -30,6 +30,7 @@ function originalPineWorker() {
 const runtime = originalPineWorker();
 const fileName = "compute/vela-pinets-0.3.8.js";
 export default defineConfig({
+  build: { assetsInlineLimit: (file) => /\.woff2?$/i.test(file) ? false : undefined },
   define: {
     "import.meta.env.VITE_VELA_PINE_WORKER_URL": JSON.stringify("/" + fileName),
   },

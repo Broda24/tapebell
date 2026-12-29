@@ -17,6 +17,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Button, Field, Panel } from "@tapebell/ui";
+import type { EChartsCoreOption } from "echarts/core";
 import type { FeatureProps } from "../feature";
 import {
   FinError,
@@ -59,6 +60,7 @@ import {
   todayInputValue,
   type DecimalFormat,
 } from "./format";
+import { EChart, chartPalette } from "./charts";
 import { useLoad } from "./hooks";
 import {
   FinBadge,
@@ -67,6 +69,7 @@ import {
   FinLoading,
   FinNotice,
   FinPageHead,
+  FinTabs,
   type Tone,
 } from "./ui";
 
@@ -819,6 +822,56 @@ function CsvImport({
   );
 }
 
+function realizedTimeline(
+  bookings: Booking[],
+  currency: string,
+  locale: string,
+): Array<{ label: string; value: number }> {
+  const lots = new Map<string, { qty: Decimal; cost: Decimal }>();
+  const byDate = new Map<string, number>();
+  const ordered = bookings
+    .filter(
+      (booking) =>
+        booking.currency === currency &&
+        (booking.kind === "buy" || booking.kind === "sell"),
+    )
+    .slice()
+    .sort((a, b) => a.bookedAt.localeCompare(b.bookedAt));
+  let cumulative = 0;
+  for (const booking of ordered) {
+    const symbol = booking.instrument ?? "";
+    const qty = new Decimal(booking.quantity ?? "0");
+    const amount = new Decimal(booking.amount);
+    const fee = new Decimal(booking.fee);
+    const lot = lots.get(symbol) ?? {
+      qty: new Decimal(0),
+      cost: new Decimal(0),
+    };
+    if (booking.kind === "buy") {
+      lot.qty = lot.qty.plus(qty);
+      lot.cost = lot.cost.plus(amount).plus(fee);
+    } else {
+      const sold = qty.gt(lot.qty) ? lot.qty : qty;
+      const costSold = lot.qty.gt(0)
+        ? lot.cost.div(lot.qty).mul(sold)
+        : new Decimal(0);
+      cumulative += amount.minus(fee).minus(costSold).toNumber();
+      lot.qty = lot.qty.minus(sold);
+      lot.cost = lot.cost.minus(costSold);
+      if (lot.qty.lte(0)) {
+        lot.qty = new Decimal(0);
+        lot.cost = new Decimal(0);
+      }
+    }
+    lots.set(symbol, lot);
+    byDate.set(booking.bookedAt, cumulative);
+  }
+  return [...byDate.entries()].map(([date, value]) => ({
+    label: fmtBookedDay(date, locale),
+    value,
+  }));
+}
+
 function PortfolioDetailView({
   summary,
   p,
@@ -848,6 +901,102 @@ function PortfolioDetailView({
     () => (detail ? localSummary(detail.bookings) : null),
     [detail],
   );
+  const [activityTab, setActivityTab] = useState<"manual" | "csv" | "imports">(
+    "manual",
+  );
+  const currencyOptions = useMemo(() => {
+    const set = new Set<string>([summary.currency]);
+    for (const booking of detail?.bookings ?? []) set.add(booking.currency);
+    return [...set].sort();
+  }, [detail, summary.currency]);
+  const [performanceCurrency, setPerformanceCurrency] = useState(
+    summary.currency,
+  );
+  const [allocationCurrency, setAllocationCurrency] = useState(
+    summary.currency,
+  );
+  const performanceOption = useMemo<EChartsCoreOption | null>(() => {
+    if (!detail) return null;
+    const points = realizedTimeline(
+      detail.bookings,
+      performanceCurrency,
+      p.locale,
+    );
+    if (!points.length) return null;
+    return {
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 62, right: 14, top: 14, bottom: 26 },
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: "#1c1d20",
+        borderColor: "#34353b",
+        textStyle: { color: "#f0f1f4", fontSize: 12 },
+      },
+      xAxis: {
+        type: "category",
+        data: points.map((point) => point.label),
+        axisLabel: { color: "#a1a3ad", fontSize: 10, hideOverlap: true },
+        axisLine: { lineStyle: { color: "#2a2b30" } },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: "#a1a3ad", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#2a2b30" } },
+      },
+      series: [
+        {
+          type: "line",
+          name: `Realisiert (${performanceCurrency})`,
+          data: points.map((point) => point.value),
+          symbol: "none",
+          lineStyle: { color: "#65dabc", width: 2 },
+          areaStyle: { color: "#65dabc22" },
+        },
+      ],
+    };
+  }, [detail, p.locale, performanceCurrency]);
+  const allocationOption = useMemo<EChartsCoreOption | null>(() => {
+    if (!local) return null;
+    const rows: Array<{ name: string; value: number }> = [];
+    for (const pos of local.positions) {
+      if (pos.currency !== allocationCurrency) continue;
+      const value = Number(pos.costBasis);
+      if (Number.isFinite(value) && value > 0)
+        rows.push({ name: `${pos.symbol} (Einstand)`, value });
+    }
+    const cash = local.cash.find(
+      (entry) => entry.currency === allocationCurrency,
+    );
+    const cashValue = cash ? Number(cash.amount) : 0;
+    if (Number.isFinite(cashValue) && cashValue > 0)
+      rows.push({ name: `${allocationCurrency} Guthaben`, value: cashValue });
+    if (!rows.length) return null;
+    return {
+      color: chartPalette,
+      backgroundColor: "transparent",
+      tooltip: {
+        trigger: "item",
+        backgroundColor: "#1c1d20",
+        borderColor: "#34353b",
+        textStyle: { color: "#f0f1f4", fontSize: 12 },
+      },
+      legend: {
+        bottom: 0,
+        textStyle: { color: "#a1a3ad", fontSize: 10 },
+      },
+      series: [
+        {
+          type: "pie",
+          radius: ["40%", "66%"],
+          center: ["50%", "44%"],
+          data: rows,
+          label: { color: "#f0f1f4", fontSize: 10 },
+          itemStyle: { borderColor: "#151619", borderWidth: 1 },
+        },
+      ],
+    };
+  }, [allocationCurrency, local]);
 
   function refreshAll() {
     state.reload();
@@ -951,20 +1100,26 @@ function PortfolioDetailView({
     return <FinErrorBox message={state.error} retry={state.reload} />;
   if (!detail || !local) return null;
 
+  const csvCount = detail.bookings.filter(
+    (booking) => booking.source === "csv",
+  ).length;
+  const primaryCash = local.cash[0] ?? null;
+  const primaryRealized = local.realized[0] ?? null;
+
   return (
     <div className="fin-stack">
-      <div className="fin-account-bar">
+      <div className="fin-account-bar fin-account-bar-compact">
         <div className="fin-account-meta">
           <FinBadge tone="info">Manuelles Depot</FinBadge>
           <span>
-            {summary.name} · Basiswährung {summary.currency}
+            {summary.name} · Basis {summary.currency}
           </span>
           <small>
-            {detail.bookings.length} Buchung(en) · {detail.imports.length}{" "}
-            Importgruppe(n) · getrennt vom Paper-Konto
+            {detail.bookings.length} Buchungen · {detail.imports.length} Importe
+            · getrennt vom Paper-Konto
           </small>
         </div>
-        <div className="fin-row">
+        <div className="fin-row fin-wrap">
           <Button onClick={state.reload} disabled={state.loading}>
             <RefreshCw />
             {state.loading ? "Lädt …" : "Neu laden"}
@@ -992,93 +1147,325 @@ function PortfolioDetailView({
       {actionError && <FinNotice tone="danger">{actionError}</FinNotice>}
       {notice && <FinNotice tone="ok">{notice}</FinNotice>}
 
+      <div className="fin-metrics fin-kpi-row">
+        <div className="fin-metric">
+          <span>Buchungen</span>
+          <strong>{detail.bookings.length}</strong>
+          <small>{csvCount} aus CSV-Import</small>
+        </div>
+        <div className="fin-metric">
+          <span>Positionen</span>
+          <strong>{local.positions.length}</strong>
+          <small>Einstand, ohne Marktbewertung</small>
+        </div>
+        <div className="fin-metric">
+          <span>Guthaben</span>
+          <strong>
+            {primaryCash
+              ? fmtMoney(
+                  primaryCash.amount,
+                  primaryCash.currency,
+                  p.locale,
+                  p.privacy,
+                )
+              : "—"}
+          </strong>
+          <small>
+            {local.cash.length > 1
+              ? local.cash
+                  .slice(1)
+                  .map(
+                    (row) =>
+                      `${fmtMoney(row.amount, row.currency, p.locale, p.privacy)}`,
+                  )
+                  .join(" · ")
+              : "aus Buchungen berechnet"}
+          </small>
+        </div>
+        <div className="fin-metric">
+          <span>Realisiert</span>
+          <strong>
+            {primaryRealized
+              ? fmtSignedMoney(
+                  primaryRealized.amount,
+                  primaryRealized.currency,
+                  p.locale,
+                  p.privacy,
+                )
+              : "—"}
+          </strong>
+          <small>
+            {local.realized.length > 1
+              ? local.realized
+                  .slice(1)
+                  .map(
+                    (row) =>
+                      `${fmtSignedMoney(row.amount, row.currency, p.locale, p.privacy)}`,
+                  )
+                  .join(" · ")
+              : "Average Cost inkl. Kaufgebühren"}
+          </small>
+        </div>
+        <div className="fin-metric">
+          <span>CSV-Importe</span>
+          <strong>{detail.imports.length}</strong>
+          <small>
+            {detail.imports.filter((group) => group.revertedAt === null).length}{" "}
+            aktiv
+          </small>
+        </div>
+      </div>
+
       <div className="fin-two-col">
-        <Panel title="Guthaben je Währung">
-          {local.cash.length === 0 ? (
-            <FinEmpty>Keine Guthabenbuchungen vorhanden.</FinEmpty>
-          ) : (
-            <div className="fin-cash-list">
-              {local.cash.map((row) => (
-                <div key={row.currency} className="fin-cash-row">
-                  <span>{row.currency}</span>
-                  <strong>
-                    {fmtMoney(row.amount, row.currency, p.locale, p.privacy)}
-                  </strong>
-                </div>
-              ))}
-              <small>
-                Berechnet aus Buchungen (Ein-/Auszahlungen, Käufe, Verkäufe,
-                Dividenden, Gebühren). Keine Marktbewertung – diese folgt in der Risikoübersicht.
+        <Panel
+          title="Performance (realisiert)"
+          action={
+            currencyOptions.length > 1 ? (
+              <select
+                className="fin-inline-select"
+                value={performanceCurrency}
+                onChange={(event) => setPerformanceCurrency(event.target.value)}
+                aria-label="Währung Performance"
+              >
+                {currencyOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <FinBadge tone="muted">{performanceCurrency}</FinBadge>
+            )
+          }
+        >
+          {performanceOption ? (
+            <>
+              <EChart
+                option={performanceOption}
+                height={230}
+                label={`Kumulierter realisierter Gewinn/Verlust in ${performanceCurrency}`}
+              />
+              <small className="fin-hint">
+                Kumuliert je Verkaufstag aus Buchungen ({performanceCurrency}),
+                Average Cost inkl. Gebühren. Keine Marktbewertung offener
+                Positionen.
               </small>
-            </div>
+            </>
+          ) : (
+            <FinEmpty>
+              Noch keine realisierten Verkäufe in {performanceCurrency}. Es
+              werden keine Kurven erfunden.
+            </FinEmpty>
           )}
         </Panel>
-        <Panel title="Positionen (Einstand, ohne Marktbewertung)">
+        <Panel
+          title="Allokation (Einstand + Guthaben)"
+          action={
+            currencyOptions.length > 1 ? (
+              <select
+                className="fin-inline-select"
+                value={allocationCurrency}
+                onChange={(event) => setAllocationCurrency(event.target.value)}
+                aria-label="Währung Allokation"
+              >
+                {currencyOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <FinBadge tone="muted">{allocationCurrency}</FinBadge>
+            )
+          }
+        >
+          {allocationOption ? (
+            <>
+              <EChart
+                option={allocationOption}
+                height={230}
+                label={`Allokation nach Einstand und Guthaben in ${allocationCurrency}`}
+              />
+              <small className="fin-hint">
+                Kostenbasis der Positionen plus Guthaben in {allocationCurrency}
+                . Keine Marktbewertung.
+              </small>
+            </>
+          ) : (
+            <FinEmpty>
+              Keine Positionen oder Guthaben in {allocationCurrency}.
+            </FinEmpty>
+          )}
+        </Panel>
+      </div>
+
+      <div className="fin-portfolio-grid">
+        <Panel
+          title={`Positionen (${local.positions.length})`}
+          action={<small>Einstand, ohne Marktbewertung</small>}
+        >
           {local.positions.length === 0 ? (
             <FinEmpty>Keine offenen Positionen.</FinEmpty>
           ) : (
-            <div className="fin-table-wrap">
-              <table className="fin-table">
-                <thead>
-                  <tr>
-                    <th>Symbol</th>
-                    <th>Stückzahl</th>
-                    <th>Ø Einstand</th>
-                    <th>Kostenbasis</th>
-                    <th>Realisiert</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {local.positions.map((pos) => (
-                    <tr key={`${pos.symbol}|${pos.currency}`}>
-                      <td>
-                        <strong>{pos.symbol}</strong>{" "}
-                        <small>{pos.currency}</small>
-                      </td>
-                      <td>{fmtQty(pos.quantity, p.locale, p.privacy)}</td>
-                      <td>{fmtPrice(pos.avgCost, p.locale)}</td>
-                      <td>
+            <div className="fin-card-grid fin-pos-grid">
+              {local.positions.map((pos) => (
+                <article
+                  key={`${pos.symbol}|${pos.currency}`}
+                  className="fin-data-card"
+                >
+                  <header>
+                    <strong>{pos.symbol}</strong>
+                    <FinBadge tone="muted">{pos.currency}</FinBadge>
+                  </header>
+                  <dl className="fin-card-facts">
+                    <div>
+                      <dt>Stückzahl</dt>
+                      <dd>{fmtQty(pos.quantity, p.locale, p.privacy)}</dd>
+                    </div>
+                    <div>
+                      <dt>Ø Einstand</dt>
+                      <dd>{fmtPrice(pos.avgCost, p.locale)}</dd>
+                    </div>
+                    <div>
+                      <dt>Kostenbasis</dt>
+                      <dd>
                         {fmtMoney(
                           pos.costBasis,
                           pos.currency,
                           p.locale,
                           p.privacy,
                         )}
-                      </td>
-                      <td>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Realisiert</dt>
+                      <dd>
                         {fmtSignedMoney(
                           pos.realized,
                           pos.currency,
                           p.locale,
                           p.privacy,
                         )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
             </div>
           )}
-          {local.realized.length > 0 && (
-            <div className="fin-realized">
-              {local.realized.map((row) => (
-                <small key={row.currency}>
-                  Realisiert ({row.currency}):{" "}
-                  {fmtSignedMoney(
-                    row.amount,
-                    row.currency,
-                    p.locale,
-                    p.privacy,
-                  )}
-                </small>
-              ))}
+        </Panel>
+
+        <Panel
+          title={`Transaktionen (${detail.bookings.length})`}
+          action={<small>neueste zuerst</small>}
+        >
+          {detail.bookings.length === 0 ? (
+            <FinEmpty>
+              Noch keine Buchungen. Manuelle Buchung oder CSV-Import unten.
+            </FinEmpty>
+          ) : (
+            <div className="fin-card-grid fin-tx-grid">
+              {detail.bookings
+                .slice()
+                .reverse()
+                .map((booking) => (
+                  <article
+                    key={booking.id}
+                    className="fin-data-card fin-tx-card"
+                  >
+                    <header>
+                      <strong>{kindLabels[booking.kind]}</strong>
+                      <span className="fin-row fin-tight">
+                        <FinBadge
+                          tone={booking.source === "manual" ? "info" : "warn"}
+                        >
+                          {booking.source === "manual" ? "Manuell" : "CSV"}
+                        </FinBadge>
+                        <small>
+                          {fmtBookedDay(booking.bookedAt, p.locale)}
+                        </small>
+                      </span>
+                    </header>
+                    <dl className="fin-card-facts">
+                      <div>
+                        <dt>Instrument</dt>
+                        <dd>{booking.instrument ?? "—"}</dd>
+                      </div>
+                      <div>
+                        <dt>Betrag</dt>
+                        <dd>
+                          {fmtMoney(
+                            booking.amount,
+                            booking.currency,
+                            p.locale,
+                            p.privacy,
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Stückzahl</dt>
+                        <dd>
+                          {booking.quantity
+                            ? fmtQty(booking.quantity, p.locale, p.privacy)
+                            : "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Gebühr</dt>
+                        <dd>
+                          {fmtMoney(
+                            booking.fee,
+                            booking.currency,
+                            p.locale,
+                            p.privacy,
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                    {booking.importId && (
+                      <small className="fin-mono fin-tx-import">
+                        Import-ID {booking.importId}
+                      </small>
+                    )}
+                    {booking.source === "manual" && (
+                      <footer>
+                        <Button
+                          className="fin-small-btn"
+                          disabled={busyId === booking.id}
+                          onClick={() => void removeBooking(booking)}
+                          aria-label="Manuelle Buchung löschen"
+                        >
+                          <Trash2 />
+                          Löschen
+                        </Button>
+                      </footer>
+                    )}
+                  </article>
+                ))}
             </div>
           )}
         </Panel>
       </div>
 
-      <div className="fin-two-col fin-wide-left">
-        <Panel title="Manuelle Buchung">
+      <Panel
+        title="Buchung erfassen & CSV"
+        action={
+          <FinTabs
+            label="Buchung und Import"
+            active={activityTab}
+            onChange={setActivityTab}
+            items={[
+              { id: "manual", label: "Manuelle Buchung" },
+              { id: "csv", label: "CSV-Import" },
+              {
+                id: "imports",
+                label: `CSV-Importe (${detail.imports.length})`,
+              },
+            ]}
+          />
+        }
+      >
+        {activityTab === "manual" && (
           <ManualBookingForm
             portfolio={detail.portfolio}
             p={p}
@@ -1087,8 +1474,8 @@ function PortfolioDetailView({
               refreshAll();
             }}
           />
-        </Panel>
-        <Panel title="CSV-Import (lokal geparst)">
+        )}
+        {activityTab === "csv" && (
           <CsvImport
             portfolio={detail.portfolio}
             p={p}
@@ -1097,166 +1484,71 @@ function PortfolioDetailView({
               refreshAll();
             }}
           />
-        </Panel>
-      </div>
-
-      <Panel
-        title={`Buchungen (${detail.bookings.length})`}
-        action={
-          <small>
-            Sortiert nach Buchungstag; CSV-Buchungen nur per Import-Rücknahme
-            löschbar.
-          </small>
-        }
-      >
-        {detail.bookings.length === 0 ? (
-          <FinEmpty>
-            Noch keine Buchungen. Lege eine manuelle Buchung an oder importiere
-            eine CSV-Datei.
-          </FinEmpty>
-        ) : (
-          <div className="fin-table-wrap">
-            <table className="fin-table">
-              <thead>
-                <tr>
-                  <th>Tag</th>
-                  <th>Art</th>
-                  <th>Instrument</th>
-                  <th>Stückzahl</th>
-                  <th>Betrag</th>
-                  <th>Gebühr</th>
-                  <th>Währung</th>
-                  <th>Quelle</th>
-                  <th>Import-ID</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {detail.bookings.map((booking) => (
-                  <tr key={booking.id}>
-                    <td>{fmtBookedDay(booking.bookedAt, p.locale)}</td>
-                    <td>{kindLabels[booking.kind]}</td>
-                    <td>{booking.instrument ?? "—"}</td>
-                    <td>
-                      {booking.quantity
-                        ? fmtQty(booking.quantity, p.locale, p.privacy)
-                        : "—"}
-                    </td>
-                    <td>
-                      {fmtMoney(
-                        booking.amount,
-                        booking.currency,
-                        p.locale,
-                        p.privacy,
-                      )}
-                    </td>
-                    <td>
-                      {fmtMoney(
-                        booking.fee,
-                        booking.currency,
-                        p.locale,
-                        p.privacy,
-                      )}
-                    </td>
-                    <td>{booking.currency}</td>
-                    <td>
-                      <FinBadge
-                        tone={booking.source === "manual" ? "info" : "warn"}
-                      >
-                        {booking.source === "manual" ? "Manuell" : "CSV"}
-                      </FinBadge>
-                    </td>
-                    <td>
-                      <small className="fin-mono">
-                        {booking.importId ?? "—"}
-                      </small>
-                    </td>
-                    <td>
-                      {booking.source === "manual" ? (
-                        <Button
-                          className="fin-small-btn"
-                          disabled={busyId === booking.id}
-                          onClick={() => void removeBooking(booking)}
-                          aria-label="Manuelle Buchung löschen"
-                        >
-                          <Trash2 />
-                        </Button>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         )}
-      </Panel>
-
-      <Panel title="CSV-Importe und Rücknahme">
-        {detail.imports.length === 0 ? (
-          <FinEmpty>Noch keine CSV-Importe vorhanden.</FinEmpty>
-        ) : (
-          <div className="fin-table-wrap">
-            <table className="fin-table">
-              <thead>
-                <tr>
-                  <th>Datei</th>
-                  <th>Import-ID</th>
-                  <th>Zeilen</th>
-                  <th>Importiert</th>
-                  <th>Übersprungen</th>
-                  <th>Zeit</th>
-                  <th>Status</th>
-                  <th>Aktion</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.imports.map((group) => (
-                  <tr key={group.id}>
-                    <td>{group.fileName}</td>
-                    <td>
-                      <small className="fin-mono">{group.id}</small>
-                    </td>
-                    <td>{group.rowCount}</td>
-                    <td>{group.importedCount}</td>
-                    <td>{group.skippedCount}</td>
-                    <td>
-                      {fmtDateTime(group.createdAt * 1000, p.locale, p.zone)}
-                    </td>
-                    <td>
-                      {group.revertedAt !== null ? (
-                        <FinBadge tone="muted">
-                          Zurückgenommen (
-                          {fmtDateTime(
-                            group.revertedAt * 1000,
-                            p.locale,
-                            p.zone,
-                          )}
-                          )
-                        </FinBadge>
-                      ) : (
-                        <FinBadge tone="ok">Aktiv</FinBadge>
-                      )}
-                    </td>
-                    <td>
-                      {group.revertedAt === null && (
-                        <Button
-                          className="fin-small-btn"
-                          disabled={busyId === group.id}
-                          onClick={() => void revertImport(group)}
-                        >
-                          <Undo2 />
-                          Rücknehmen
-                        </Button>
-                      )}
-                    </td>
+        {activityTab === "imports" &&
+          (detail.imports.length === 0 ? (
+            <FinEmpty>Noch keine CSV-Importe vorhanden.</FinEmpty>
+          ) : (
+            <div className="fin-table-wrap">
+              <table className="fin-table">
+                <thead>
+                  <tr>
+                    <th>Datei</th>
+                    <th>Import-ID</th>
+                    <th>Zeilen</th>
+                    <th>Importiert</th>
+                    <th>Übersprungen</th>
+                    <th>Zeit</th>
+                    <th>Status</th>
+                    <th>Aktion</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {detail.imports.map((group) => (
+                    <tr key={group.id}>
+                      <td>{group.fileName}</td>
+                      <td>
+                        <small className="fin-mono">{group.id}</small>
+                      </td>
+                      <td>{group.rowCount}</td>
+                      <td>{group.importedCount}</td>
+                      <td>{group.skippedCount}</td>
+                      <td>
+                        {fmtDateTime(group.createdAt * 1000, p.locale, p.zone)}
+                      </td>
+                      <td>
+                        {group.revertedAt !== null ? (
+                          <FinBadge tone="muted">
+                            Zurückgenommen (
+                            {fmtDateTime(
+                              group.revertedAt * 1000,
+                              p.locale,
+                              p.zone,
+                            )}
+                            )
+                          </FinBadge>
+                        ) : (
+                          <FinBadge tone="ok">Aktiv</FinBadge>
+                        )}
+                      </td>
+                      <td>
+                        {group.revertedAt === null && (
+                          <Button
+                            className="fin-small-btn"
+                            disabled={busyId === group.id}
+                            onClick={() => void revertImport(group)}
+                          >
+                            <Undo2 />
+                            Rücknehmen
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
       </Panel>
     </div>
   );
@@ -1334,7 +1626,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Portfolio"
-        subtitle="Persönliche Depots ausschließlich manuell und per CSV. Getrennt vom Paper-Konto, ohne Broker-Synchronisierung. Originaldateien bleiben lokal."
+        subtitle="Persönliche Depots manuell und per CSV, getrennt vom Paper-Konto. Originaldateien bleiben lokal."
       >
         <Button onClick={listState.reload} disabled={listState.loading}>
           <RefreshCw />

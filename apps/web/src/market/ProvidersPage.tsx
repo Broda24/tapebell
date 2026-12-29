@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
   KeyRound,
   RefreshCw,
   Save,
+  Search,
   Trash2,
 } from "lucide-react";
 import { Button } from "@tapebell/ui";
@@ -173,6 +181,10 @@ function displayText(text: string) {
     .trim();
 }
 
+function monogram(id: ProviderCard["id"]): string {
+  return id === "alpaca" ? "AL" : "YF";
+}
+
 interface Draft {
   preferred: "auto" | "alpaca" | "yfinance";
   alpacaFeed: "iex" | "sip";
@@ -180,8 +192,10 @@ interface Draft {
   yfinanceEnabled: boolean;
 }
 
-/** Datenquellen: Status, Feed-Wahl, sichere Alpaca-Schlüssel, KI-Anbieter und Routing-Präferenz. */
-export function ProvidersPage({ p }: FeatureProps) {
+type StatusFilter = "all" | "configured" | "open" | "unchecked";
+
+/** Datenquellen: Anbieter-Kartenraster, Detailkonfiguration, Routing und KI-Zugang. */
+export function ProvidersPage({ p, go }: FeatureProps) {
   const [data, setData] = useState<ProvidersPageResponse | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loading, setLoading] = useState(true);
@@ -197,6 +211,10 @@ export function ProvidersPage({ p }: FeatureProps) {
     null,
   );
   const [credentialError, setCredentialError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [selectedId, setSelectedId] = useState<ProviderCard["id"] | null>(null);
+  const aiRef = useRef<HTMLDivElement>(null);
 
   const fetchHub = useCallback(
     () => marketRequest<ProvidersPageResponse>("market/providers"),
@@ -259,6 +277,33 @@ export function ProvidersPage({ p }: FeatureProps) {
     !credentials?.masterKey.writable ||
     !keyId.trim() ||
     !apiSecret.trim();
+
+  const providers = data?.providers ?? [];
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = providers.filter((card) => {
+    const feedText = card.id === "alpaca" ? card.feed : "yfinance";
+    const haystack =
+      `${card.name} ${card.id} ${displayText(card.role)} ${feedText} ${STATUS_LABELS[card.status]}`.toLowerCase();
+    if (normalizedQuery && !haystack.includes(normalizedQuery)) return false;
+    if (statusFilter === "configured") return card.configured;
+    if (statusFilter === "open") return !card.configured;
+    if (statusFilter === "unchecked") return card.status === "not_checked";
+    return true;
+  });
+  const selected =
+    filtered.find((card) => card.id === selectedId) ?? filtered[0] ?? null;
+  const filterCounts: Record<StatusFilter, number> = {
+    all: providers.length,
+    configured: providers.filter((card) => card.configured).length,
+    open: providers.filter((card) => !card.configured).length,
+    unchecked: providers.filter((card) => card.status === "not_checked").length,
+  };
+  const filters: Array<{ id: StatusFilter; label: string }> = [
+    { id: "all", label: "Alle" },
+    { id: "configured", label: "Konfiguriert" },
+    { id: "open", label: "Offen" },
+    { id: "unchecked", label: "Ungetestet" },
+  ];
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -417,44 +462,578 @@ export function ProvidersPage({ p }: FeatureProps) {
       (item) => !["alpaca", "yfinance", "assistant-ai"].includes(item.id),
     ) ?? [];
 
+  const selectedIsAlpaca = selected?.id === "alpaca";
+  const selectedEnabled =
+    selected && draft
+      ? selectedIsAlpaca
+        ? draft.alpacaEnabled
+        : draft.yfinanceEnabled
+      : false;
+
   return (
-    <div className="market-root market-providers">
+    <div className="market-root market-providers provider-hub">
       <div className="market-toolbar">
         <div>
           <h1>Datenquellen</h1>
           <p className="market-muted market-small">
-            Marktdaten, KI-Anbieter und Zugänge
+            Anbieter, Zugänge, Routing und KI-Anbindung
           </p>
         </div>
-        <Button disabled={busy || dirty} onClick={() => void load()}>
-          <RefreshCw />
-          Aktualisieren
-        </Button>
+        <div className="providers-toolbar-actions">
+          <Button
+            onClick={() =>
+              aiRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              })
+            }
+          >
+            <Bot />
+            KI-Zugang
+          </Button>
+          <Button disabled={busy || dirty} onClick={() => void load()}>
+            <RefreshCw />
+            Aktualisieren
+          </Button>
+        </div>
       </div>
 
-      <div className="providers-layout">
-        <div className="providers-main">
-          {loading && !data && (
-            <p role="status" className="market-muted">
-              Lade Datenquellen …
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="market-error">
-              {displayText(error)}
-            </p>
-          )}
-          {message && (
-            <div role="status" className="market-banner">
-              <CheckCircle2 />
-              <span>{displayText(message)}</span>
-            </div>
-          )}
+      {loading && !data && (
+        <p role="status" className="market-muted">
+          Lade Datenquellen …
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="market-error">
+          {displayText(error)}
+        </p>
+      )}
+      {message && (
+        <div role="status" className="market-banner">
+          <CheckCircle2 />
+          <span>{displayText(message)}</span>
+        </div>
+      )}
 
-          {data && draft && (
-            <section className="providers-block">
+      {data && draft && (
+        <>
+          <div className="provider-hub-layout">
+            <section
+              className="providers-block provider-hub-list"
+              aria-label="Verfügbare Anbieter"
+            >
+              <div className="provider-list-head">
+                <h2>Anbieter</h2>
+                <span className="market-muted market-small">
+                  {filtered.length} von {providers.length}
+                </span>
+              </div>
+              <div className="provider-search">
+                <Search aria-hidden="true" />
+                <input
+                  type="search"
+                  value={query}
+                  aria-label="Anbieter suchen"
+                  placeholder="Anbieter suchen …"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <div
+                className="provider-filters"
+                role="group"
+                aria-label="Nach Status filtern"
+              >
+                {filters.map((filter) => (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    aria-pressed={statusFilter === filter.id}
+                    onClick={() => setStatusFilter(filter.id)}
+                  >
+                    {filter.label}
+                    <span>{filterCounts[filter.id]}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="provider-cards">
+                {filtered.map((card) => {
+                  const isAlpaca = card.id === "alpaca";
+                  const active = selected?.id === card.id;
+                  const enabled =
+                    card.id === "alpaca"
+                      ? draft.alpacaEnabled
+                      : draft.yfinanceEnabled;
+                  const feed =
+                    card.id === "alpaca"
+                      ? draft.alpacaFeed.toUpperCase()
+                      : "verzögert";
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      className={`provider-card${active ? " is-selected" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => setSelectedId(card.id)}
+                    >
+                      <span
+                        className={`provider-monogram provider-monogram-${card.id}`}
+                        aria-hidden="true"
+                      >
+                        {monogram(card.id)}
+                      </span>
+                      <span className="provider-card-main">
+                        <span className="provider-card-title">
+                          <strong>
+                            {isAlpaca ? "Alpaca" : "yfinance Companion"}
+                          </strong>
+                          <ProviderStatusBadge card={card} />
+                        </span>
+                        <span className="provider-card-meta">
+                          {enabled ? "Aktiv" : "Deaktiviert"} ·{" "}
+                          {isAlpaca ? `Feed ${feed}` : feed}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!filtered.length && (
+                <p className="provider-empty" role="status">
+                  Kein Anbieter passt zu Suche und Filter.
+                </p>
+              )}
+              <p className="market-muted market-small provider-list-note">
+                Nur echte, in TAPEBELL verfügbare Anbieter. Status und Feed
+                stammen aus der Serverkonfiguration.
+              </p>
+            </section>
+
+            <section
+              className="providers-block provider-detail"
+              aria-label="Ausgewählter Anbieter"
+            >
+              {!selected ? (
+                <div className="provider-empty">
+                  <p>
+                    Wähle links einen Anbieter aus, um seine Konfiguration zu
+                    sehen.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <header className="provider-detail-head">
+                    <span
+                      className={`provider-monogram provider-monogram-lg provider-monogram-${selected.id}`}
+                      aria-hidden="true"
+                    >
+                      {monogram(selected.id)}
+                    </span>
+                    <div>
+                      <h2>
+                        {selectedIsAlpaca ? "Alpaca" : "yfinance Companion"}
+                      </h2>
+                      <p>{displayText(selected.role)}</p>
+                    </div>
+                    <ProviderStatusBadge card={selected} />
+                  </header>
+
+                  <div className="provider-detail-controls">
+                    <label className="market-check">
+                      <input
+                        type="checkbox"
+                        disabled={busy}
+                        checked={selectedEnabled}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            [selectedIsAlpaca
+                              ? "alpacaEnabled"
+                              : "yfinanceEnabled"]: event.target.checked,
+                          })
+                        }
+                        aria-label={`${selected.name} für Abrufe aktivieren`}
+                      />
+                      Für Abrufe aktiv
+                    </label>
+                    {selectedIsAlpaca && (
+                      <label className="market-inline-field">
+                        Feed
+                        <select
+                          value={draft.alpacaFeed}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setDraft({
+                              ...draft,
+                              alpacaFeed:
+                                event.target.value === "sip" ? "sip" : "iex",
+                            })
+                          }
+                        >
+                          <option value="iex">IEX · Teilmarkt</option>
+                          <option value="sip">
+                            SIP · US-Gesamtmarkt mit Abo
+                          </option>
+                        </select>
+                      </label>
+                    )}
+                    <Button
+                      disabled={busy}
+                      onClick={() => void probe(selected.id)}
+                    >
+                      {probing === selected.id
+                        ? "Prüfe …"
+                        : "Verbindung testen"}
+                    </Button>
+                  </div>
+                  {!selectedIsAlpaca && (
+                    <p className="market-muted market-small">
+                      Suche, Research und internationale Titel · immer
+                      verzögert.
+                    </p>
+                  )}
+
+                  {dirty && (
+                    <div className="providers-line provider-dirty-row">
+                      <span className="market-muted market-small">
+                        Ungespeicherte Änderungen – Speichern unten unter
+                        Routing oder hier.
+                      </span>
+                      <Button
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => void save()}
+                      >
+                        <Save />
+                        {saving ? "Speichere …" : "Speichern"}
+                      </Button>
+                    </div>
+                  )}
+
+                  <details className="provider-meta">
+                    <summary>Details und Rechte</summary>
+                    <p>{displayText(selected.role)}</p>
+                    <p>
+                      {selected.checkedAt
+                        ? formatTime(selected.checkedAt, p.zone, p.locale)
+                        : "Noch nicht geprüft"}{" "}
+                      ·{" "}
+                      {displayText(
+                        selected.statusDetail ?? STATUS_LABELS[selected.status],
+                      )}
+                    </p>
+                    {selected.plan && (
+                      <p>
+                        {selected.plan} {displayText(selected.planNote)}
+                      </p>
+                    )}
+                    {selected.feeds.map((feed) => (
+                      <p key={feed.id}>
+                        {feed.id} · {displayText(feed.note)}
+                        {feed.delayed ? " · verzögert" : ""}
+                      </p>
+                    ))}
+                    <p>
+                      Konfiguration: {selected.requiredEnv.join(", ")} · Rechte:{" "}
+                      {selected.requiredPermissions
+                        .map(displayText)
+                        .join(" · ")}
+                    </p>
+                    <p className="market-mono market-small">
+                      {selected.endpoints.join(" · ")}
+                    </p>
+                    {selected.notes.map((note) => (
+                      <p key={note}>{displayText(note)}</p>
+                    ))}
+                  </details>
+
+                  {selectedIsAlpaca && credentials && writePolicy && (
+                    <div className="provider-subsection">
+                      <div className="providers-line">
+                        <h2>Alpaca-Zugang</h2>
+                        <span className="market-muted market-small">
+                          {credentials.source === "stored"
+                            ? "Gespeichert"
+                            : credentials.source === "env"
+                              ? "Serverumgebung"
+                              : "Nicht eingerichtet"}
+                        </span>
+                      </div>
+                      <p className="market-muted market-small">
+                        Nur Marktdaten. Ein neuer Schlüssel ersetzt den
+                        gespeicherten Zugang; der gewählte Feed wird übernommen.
+                      </p>
+
+                      {credentials.storageError && (
+                        <p
+                          className="market-banner market-banner-warn"
+                          role="alert"
+                        >
+                          <AlertTriangle />
+                          <span>
+                            Datenbank nicht erreichbar; gespeicherte Schlüssel
+                            können nicht gelesen werden. Ein vollständiger
+                            Serverzugang bleibt wirksam.
+                          </span>
+                        </p>
+                      )}
+                      {credentials.stored &&
+                        !credentials.storedReadable &&
+                        !credentials.storageError && (
+                          <p
+                            className="market-banner market-banner-warn"
+                            role="alert"
+                          >
+                            <AlertTriangle />
+                            <span>
+                              Gespeicherte Schlüssel sind mit dem aktuellen
+                              Masterkey nicht lesbar. Zugang ersetzen oder
+                              löschen; ein vollständiger Serverzugang gilt als
+                              Reserve.
+                            </span>
+                          </p>
+                        )}
+                      {credentials.envPartial && (
+                        <p
+                          className="market-banner market-banner-warn"
+                          role="alert"
+                        >
+                          <AlertTriangle />
+                          <span>
+                            Serverzugang unvollständig: beide Alpaca-Schlüssel
+                            müssen gesetzt sein.
+                          </span>
+                        </p>
+                      )}
+                      {!credentials.masterKey.writable && (
+                        <p
+                          className="market-banner market-banner-warn"
+                          role="alert"
+                        >
+                          <AlertTriangle />
+                          <span>
+                            Neues Speichern ist gesperrt, bis der Masterkey
+                            gültig und beschreibbar ist. Löschen bleibt möglich.
+                          </span>
+                        </p>
+                      )}
+
+                      {!writePolicy.allowed ? (
+                        <div
+                          className="market-banner market-banner-warn market-credential-notice"
+                          role="alert"
+                        >
+                          <AlertTriangle />
+                          <div>
+                            <strong>
+                              Schlüssel-Eingabe über diese Adresse gesperrt
+                            </strong>
+                            <p>{displayText(writePolicy.message)}</p>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {writePolicy.privateHttp && (
+                            <p
+                              className="market-banner market-banner-warn"
+                              role="note"
+                            >
+                              <AlertTriangle />
+                              <span>
+                                HTTP im privaten Netz: Key und Secret werden
+                                ohne TLS übertragen. Nur im vertrauenswürdigen
+                                LAN verwenden, sonst HTTPS.
+                              </span>
+                            </p>
+                          )}
+                          <form
+                            className="market-form market-credential-form"
+                            onSubmit={(event) => void saveCredentials(event)}
+                            autoComplete="off"
+                          >
+                            <div className="market-credential-grid">
+                              <label className="market-field">
+                                <span>Alpaca API Key ID</span>
+                                <input
+                                  type="password"
+                                  name="alpaca-api-key-id"
+                                  value={keyId}
+                                  onChange={(event) =>
+                                    setKeyId(event.target.value)
+                                  }
+                                  placeholder={
+                                    credentials.stored
+                                      ? "Neue Key ID (ersetzt gespeicherte)"
+                                      : "API Key ID"
+                                  }
+                                  minLength={8}
+                                  maxLength={128}
+                                  autoComplete="new-password"
+                                  autoCapitalize="none"
+                                  spellCheck={false}
+                                  disabled={inputsDisabled}
+                                  required
+                                />
+                              </label>
+                              <label className="market-field">
+                                <span>Alpaca API Secret</span>
+                                <input
+                                  type="password"
+                                  name="alpaca-api-secret"
+                                  value={apiSecret}
+                                  onChange={(event) =>
+                                    setApiSecret(event.target.value)
+                                  }
+                                  placeholder={
+                                    credentials.stored
+                                      ? "Neues Secret (ersetzt gespeichertes)"
+                                      : "API Secret"
+                                  }
+                                  minLength={16}
+                                  maxLength={256}
+                                  autoComplete="new-password"
+                                  spellCheck={false}
+                                  disabled={inputsDisabled}
+                                  required
+                                />
+                              </label>
+                            </div>
+                            <div className="market-row market-wrap market-credential-actions">
+                              <Button
+                                type="submit"
+                                className="primary"
+                                disabled={saveDisabled}
+                              >
+                                <KeyRound />
+                                {credBusy === "save"
+                                  ? "Speichere verschlüsselt …"
+                                  : credentials.stored
+                                    ? "Schlüssel ersetzen"
+                                    : "Zugang speichern"}
+                              </Button>
+                              {credentials.stored &&
+                                (confirmDelete ? (
+                                  <span className="market-row market-wrap market-danger-row">
+                                    <span className="market-small">
+                                      Gespeicherte Schlüssel wirklich löschen?
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      className="danger"
+                                      disabled={inputsDisabled}
+                                      onClick={() => void deleteCredentials()}
+                                    >
+                                      <Trash2 />
+                                      {credBusy === "delete"
+                                        ? "Lösche …"
+                                        : "Löschen bestätigen"}
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      disabled={credBusy !== null}
+                                      onClick={() => setConfirmDelete(false)}
+                                    >
+                                      Abbrechen
+                                    </Button>
+                                  </span>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    disabled={inputsDisabled}
+                                    onClick={() => setConfirmDelete(true)}
+                                  >
+                                    <Trash2 />
+                                    Schlüssel löschen
+                                  </Button>
+                                ))}
+                            </div>
+                          </form>
+                        </>
+                      )}
+
+                      {credentialError && (
+                        <p className="market-error" role="alert">
+                          {displayText(credentialError)}
+                        </p>
+                      )}
+                      {credentialMessage && (
+                        <div className="market-banner" role="status">
+                          <span>{credentialMessage}</span>
+                        </div>
+                      )}
+
+                      <details>
+                        <summary>Verschlüsselung</summary>
+                        <p>
+                          AES-256-GCM in PostgreSQL. Der Masterkey liegt
+                          getrennt auf dem Server. Gespeicherte Schlüssel haben
+                          Vorrang vor Servervariablen.
+                        </p>
+                        <dl className="market-facts">
+                          <div>
+                            <dt>Aktive Quelle</dt>
+                            <dd>
+                              {credentials.source === "stored"
+                                ? "verschlüsselt gespeichert"
+                                : credentials.source === "env"
+                                  ? "Servervariablen"
+                                  : "nicht konfiguriert"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Gespeichert</dt>
+                            <dd>
+                              {credentials.stored
+                                ? credentials.storedReadable
+                                  ? `vorhanden und lesbar${
+                                      credentials.storedUpdatedAt
+                                        ? ` (${formatTime(credentials.storedUpdatedAt, p.zone, p.locale)})`
+                                        : ""
+                                    }`
+                                  : "vorhanden, nicht lesbar"
+                                : "nicht gespeichert"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Serverzugang</dt>
+                            <dd>
+                              {credentials.envAvailable
+                                ? "gesetzt"
+                                : credentials.envPartial
+                                  ? "unvollständig"
+                                  : "nicht gesetzt"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Verschlüsselung</dt>
+                            <dd>
+                              {MASTER_KEY_LABELS[credentials.masterKey.source]}
+                            </dd>
+                          </div>
+                        </dl>
+                      </details>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+
+          <div className="providers-bottom">
+            <section
+              className="providers-block providers-routing"
+              aria-label="Datenrouting"
+            >
               <div className="providers-line">
-                <h2>Marktdaten</h2>
+                <div>
+                  <h2>Routing</h2>
+                  <p className="market-muted market-small">
+                    Bevorzugte Datenquelle für neue Abrufe. Kein automatischer
+                    Wechsel bei laufenden Abrufen.
+                  </p>
+                </div>
+                <Button onClick={() => go("D21")}>Routingdetails öffnen</Button>
+              </div>
+              <div className="providers-line">
                 <label className="market-inline-field">
                   Bevorzugte Quelle
                   <select
@@ -472,120 +1051,15 @@ export function ProvidersPage({ p }: FeatureProps) {
                     <option value="yfinance">yfinance</option>
                   </select>
                 </label>
+                <span className="market-muted market-small providers-routing-note">
+                  {draft.preferred === "auto"
+                    ? "US-Aktien über Alpaca, wenn verfügbar. yfinance dient international und als Ersatz."
+                    : draft.preferred === "alpaca"
+                      ? "Alpaca zuerst für US-Aktien. Ohne Zugang startet yfinance, wenn aktiv."
+                      : "yfinance zuerst – auch für US-Aktien; Kurse sind verzögert."}
+                </span>
               </div>
-              <p className="market-muted market-small">
-                {draft.preferred === "auto"
-                  ? "US-Aktien über Alpaca, wenn verfügbar. yfinance dient international und als Ersatz."
-                  : draft.preferred === "alpaca"
-                    ? "Alpaca zuerst für US-Aktien. Ohne Zugang startet yfinance, wenn aktiv."
-                    : "yfinance zuerst – auch für US-Aktien; Kurse sind verzögert."}{" "}
-                Kein automatischer Wechsel bei laufenden Abrufen.
-              </p>
-
-              {data.providers.map((card) => {
-                const isAlpaca = card.id === "alpaca";
-                const field = isAlpaca ? "alpacaEnabled" : "yfinanceEnabled";
-                return (
-                  <article className="providers-source" key={card.id}>
-                    <div className="providers-line">
-                      <div className="market-row market-wrap">
-                        <strong>
-                          {isAlpaca ? "Alpaca" : "yfinance Companion"}
-                        </strong>
-                        <ProviderStatusBadge card={card} />
-                      </div>
-                      <label className="market-check">
-                        <input
-                          type="checkbox"
-                          disabled={busy}
-                          checked={draft[field]}
-                          onChange={(event) =>
-                            setDraft({
-                              ...draft,
-                              [field]: event.target.checked,
-                            })
-                          }
-                          aria-label={`${card.name} für Abrufe aktivieren`}
-                        />
-                        Aktiv
-                      </label>
-                    </div>
-                    <div className="providers-line">
-                      {isAlpaca ? (
-                        <label className="market-inline-field">
-                          Feed
-                          <select
-                            value={draft.alpacaFeed}
-                            disabled={busy}
-                            onChange={(event) =>
-                              setDraft({
-                                ...draft,
-                                alpacaFeed:
-                                  event.target.value === "sip" ? "sip" : "iex",
-                              })
-                            }
-                          >
-                            <option value="iex">IEX · Teilmarkt</option>
-                            <option value="sip">
-                              SIP · US-Gesamtmarkt mit Abo
-                            </option>
-                          </select>
-                        </label>
-                      ) : (
-                        <span className="market-muted market-small">
-                          Suche, Research und internationale Titel · verzögert
-                        </span>
-                      )}
-                      <Button
-                        disabled={busy}
-                        onClick={() => void probe(card.id)}
-                      >
-                        {probing === card.id
-                          ? "Prüfe …"
-                          : "Verbindung testen"}
-                      </Button>
-                    </div>
-                    <details>
-                      <summary>Details und Rechte</summary>
-                      <p>{displayText(card.role)}</p>
-                      <p>
-                        {card.checkedAt
-                          ? formatTime(card.checkedAt, p.zone, p.locale)
-                          : "Noch nicht geprüft"}{" "}
-                        ·{" "}
-                        {displayText(
-                          card.statusDetail ?? STATUS_LABELS[card.status],
-                        )}
-                      </p>
-                      {card.plan && (
-                        <p>
-                          {card.plan} {displayText(card.planNote)}
-                        </p>
-                      )}
-                      {card.feeds.map((feed) => (
-                        <p key={feed.id}>
-                          {feed.id} · {displayText(feed.note)}
-                          {feed.delayed ? " · verzögert" : ""}
-                        </p>
-                      ))}
-                      <p>
-                        Konfiguration: {card.requiredEnv.join(", ")} · Rechte:{" "}
-                        {card.requiredPermissions
-                          .map(displayText)
-                          .join(" · ")}
-                      </p>
-                      <p className="market-mono market-small">
-                        {card.endpoints.join(" · ")}
-                      </p>
-                      {card.notes.map((note) => (
-                        <p key={note}>{displayText(note)}</p>
-                      ))}
-                    </details>
-                  </article>
-                );
-              })}
-
-              <div className="providers-line">
+              <div className="providers-line providers-routing-footer">
                 <span className="market-muted market-small">
                   {dirty
                     ? "Ungespeicherte Änderungen"
@@ -603,279 +1077,18 @@ export function ProvidersPage({ p }: FeatureProps) {
                 </Button>
               </div>
             </section>
-          )}
-        </div>
 
-        <aside className="providers-side">
-          <ProviderSettings />
-          {credentials && writePolicy && (
-            <section className="providers-block">
-              <div className="providers-line">
-                <h2>Alpaca-Zugang</h2>
-                <span className="market-muted market-small">
-                  {credentials.source === "stored"
-                    ? "Gespeichert"
-                    : credentials.source === "env"
-                      ? "Serverumgebung"
-                      : "Nicht eingerichtet"}
-                </span>
-              </div>
-              <p className="market-muted market-small">
-                Nur Marktdaten. Ein neuer Schlüssel ersetzt den gespeicherten
-                Zugang; der gewählte Feed wird übernommen.
-              </p>
+            <div className="providers-ai" ref={aiRef}>
+              <ProviderSettings />
+            </div>
+          </div>
 
-              {credentials.storageError && (
-                <p
-                  className="market-banner market-banner-warn"
-                  role="alert"
-                >
-                  <AlertTriangle />
-                  <span>
-                    Datenbank nicht erreichbar; gespeicherte Schlüssel können
-                    nicht gelesen werden. Ein vollständiger Serverzugang bleibt
-                    wirksam.
-                  </span>
-                </p>
-              )}
-              {credentials.stored &&
-                !credentials.storedReadable &&
-                !credentials.storageError && (
-                  <p
-                    className="market-banner market-banner-warn"
-                    role="alert"
-                  >
-                    <AlertTriangle />
-                    <span>
-                      Gespeicherte Schlüssel sind mit dem aktuellen Masterkey
-                      nicht lesbar. Zugang ersetzen oder löschen; ein
-                      vollständiger Serverzugang gilt als Reserve.
-                    </span>
-                  </p>
-                )}
-              {credentials.envPartial && (
-                <p
-                  className="market-banner market-banner-warn"
-                  role="alert"
-                >
-                  <AlertTriangle />
-                  <span>
-                    Serverzugang unvollständig: beide Alpaca-Schlüssel müssen
-                    gesetzt sein.
-                  </span>
-                </p>
-              )}
-              {!credentials.masterKey.writable && (
-                <p
-                  className="market-banner market-banner-warn"
-                  role="alert"
-                >
-                  <AlertTriangle />
-                  <span>
-                    Neues Speichern ist gesperrt, bis der Masterkey gültig und
-                    beschreibbar ist. Löschen bleibt möglich.
-                  </span>
-                </p>
-              )}
-
-              {!writePolicy.allowed ? (
-                <div
-                  className="market-banner market-banner-warn market-credential-notice"
-                  role="alert"
-                >
-                  <AlertTriangle />
-                  <div>
-                    <strong>
-                      Schlüssel-Eingabe über diese Adresse gesperrt
-                    </strong>
-                    <p>{displayText(writePolicy.message)}</p>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {writePolicy.privateHttp && (
-                    <p
-                      className="market-banner market-banner-warn"
-                      role="note"
-                    >
-                      <AlertTriangle />
-                      <span>
-                        HTTP im privaten Netz: Key und Secret werden ohne TLS
-                        übertragen. Nur im vertrauenswürdigen LAN verwenden,
-                        sonst HTTPS.
-                      </span>
-                    </p>
-                  )}
-                  <form
-                    className="market-form market-credential-form"
-                    onSubmit={(event) => void saveCredentials(event)}
-                    autoComplete="off"
-                  >
-                    <div className="market-credential-grid">
-                      <label className="market-field">
-                        <span>Alpaca API Key ID</span>
-                        <input
-                          type="password"
-                          name="alpaca-api-key-id"
-                          value={keyId}
-                          onChange={(event) => setKeyId(event.target.value)}
-                          placeholder={
-                            credentials.stored
-                              ? "Neue Key ID (ersetzt gespeicherte)"
-                              : "API Key ID"
-                          }
-                          minLength={8}
-                          maxLength={128}
-                          autoComplete="new-password"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          disabled={inputsDisabled}
-                          required
-                        />
-                      </label>
-                      <label className="market-field">
-                        <span>Alpaca API Secret</span>
-                        <input
-                          type="password"
-                          name="alpaca-api-secret"
-                          value={apiSecret}
-                          onChange={(event) => setApiSecret(event.target.value)}
-                          placeholder={
-                            credentials.stored
-                              ? "Neues Secret (ersetzt gespeichertes)"
-                              : "API Secret"
-                          }
-                          minLength={16}
-                          maxLength={256}
-                          autoComplete="new-password"
-                          spellCheck={false}
-                          disabled={inputsDisabled}
-                          required
-                        />
-                      </label>
-                    </div>
-                    <div className="market-row market-wrap market-credential-actions">
-                      <Button
-                        type="submit"
-                        className="primary"
-                        disabled={saveDisabled}
-                      >
-                        <KeyRound />
-                        {credBusy === "save"
-                          ? "Speichere verschlüsselt …"
-                          : credentials.stored
-                            ? "Schlüssel ersetzen"
-                            : "Zugang speichern"}
-                      </Button>
-                      {credentials.stored &&
-                        (confirmDelete ? (
-                          <span className="market-row market-wrap market-danger-row">
-                            <span className="market-small">
-                              Gespeicherte Schlüssel wirklich löschen?
-                            </span>
-                            <Button
-                              type="button"
-                              className="danger"
-                              disabled={inputsDisabled}
-                              onClick={() => void deleteCredentials()}
-                            >
-                              <Trash2 />
-                              {credBusy === "delete"
-                                ? "Lösche …"
-                                : "Löschen bestätigen"}
-                            </Button>
-                            <Button
-                              type="button"
-                              disabled={credBusy !== null}
-                              onClick={() => setConfirmDelete(false)}
-                            >
-                              Abbrechen
-                            </Button>
-                          </span>
-                        ) : (
-                          <Button
-                            type="button"
-                            disabled={inputsDisabled}
-                            onClick={() => setConfirmDelete(true)}
-                          >
-                            <Trash2 />
-                            Schlüssel löschen
-                          </Button>
-                        ))}
-                    </div>
-                  </form>
-                </>
-              )}
-
-              {credentialError && (
-                <p className="market-error" role="alert">
-                  {displayText(credentialError)}
-                </p>
-              )}
-              {credentialMessage && (
-                <div className="market-banner" role="status">
-                  <span>{credentialMessage}</span>
-                </div>
-              )}
-
-              <details>
-                <summary>Verschlüsselung</summary>
-                <p>
-                  AES-256-GCM in PostgreSQL. Der Masterkey liegt getrennt auf
-                  dem Server. Gespeicherte Schlüssel haben Vorrang vor
-                  Servervariablen.
-                </p>
-                <dl className="market-facts">
-                  <div>
-                    <dt>Aktive Quelle</dt>
-                    <dd>
-                      {credentials.source === "stored"
-                        ? "verschlüsselt gespeichert"
-                        : credentials.source === "env"
-                          ? "Servervariablen"
-                          : "nicht konfiguriert"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Gespeichert</dt>
-                    <dd>
-                      {credentials.stored
-                        ? credentials.storedReadable
-                          ? `vorhanden und lesbar${
-                              credentials.storedUpdatedAt
-                                ? ` (${formatTime(credentials.storedUpdatedAt, p.zone, p.locale)})`
-                                : ""
-                            }`
-                          : "vorhanden, nicht lesbar"
-                        : "nicht gespeichert"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Serverzugang</dt>
-                    <dd>
-                      {credentials.envAvailable
-                        ? "gesetzt"
-                        : credentials.envPartial
-                          ? "unvollständig"
-                          : "nicht gesetzt"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Verschlüsselung</dt>
-                    <dd>{MASTER_KEY_LABELS[credentials.masterKey.source]}</dd>
-                  </div>
-                </dl>
-              </details>
-            </section>
-          )}
-        </aside>
-
-        {data && (
           <section className="providers-block providers-more">
             <div>
-              <h2>Weitere Dienste</h2>
+              <h2>Weitere Dienste &amp; Konfigurationswege</h2>
               <p className="market-muted market-small">
-                Serverkonfiguration für weitere Module. Werte bleiben verborgen.
+                Serverkonfiguration für weitere Module. Werte bleiben verborgen;
+                technische Variablen stehen in den Details.
               </p>
             </div>
             {paths.map((item) => (
@@ -904,9 +1117,7 @@ export function ProvidersPage({ p }: FeatureProps) {
                     >
                       <code>{env.name}</code>
                       <small>
-                        {env.role === "required"
-                          ? "erforderlich"
-                          : "optional"}
+                        {env.role === "required" ? "erforderlich" : "optional"}
                         {env.secret ? " · Secret" : ""} ·{" "}
                         {env.state === "present"
                           ? "gesetzt"
@@ -936,8 +1147,8 @@ export function ProvidersPage({ p }: FeatureProps) {
               </details>
             )}
           </section>
-        )}
-      </div>
+        </>
+      )}
     </div>
   );
 }

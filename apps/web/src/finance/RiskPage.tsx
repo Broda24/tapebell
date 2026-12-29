@@ -37,6 +37,7 @@ import {
   FinLoading,
   FinNotice,
   FinPageHead,
+  FinTabs,
 } from "./ui";
 
 const currencies = ["EUR", "USD", "CHF", "GBP"];
@@ -138,6 +139,9 @@ export function RiskPage({ p, go }: FeatureProps) {
   const [computing, setComputing] = useState(false);
   const [riskError, setRiskError] = useState("");
 
+  const [riskTab, setRiskTab] = useState<"overview" | "positions" | "data">(
+    "overview",
+  );
   const [marketShock, setMarketShock] = useState("0");
   const [currencyShocks, setCurrencyShocks] = useState<Record<string, string>>(
     {},
@@ -519,7 +523,7 @@ export function RiskPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Risiko & Konzentration"
-        subtitle="Mehrwährungsdepots mit Gebühren, Dividenden, FX-Effekt, Konzentration und Stresstest. Bewertung ausschließlich mit echten Kursen und manuell gepflegten FX-Kursen; fehlende Daten bleiben sichtbar leer."
+        subtitle="Mehrwährungsdepots mit echten Kursen und manuell gepflegten FX-Kursen. Fehlende Daten bleiben sichtbar; es werden keine Kennzahlen oder Limits erfunden."
       >
         <Button
           onClick={() => {
@@ -545,8 +549,7 @@ export function RiskPage({ p, go }: FeatureProps) {
         <FinEmpty>
           <p>
             Noch kein manuelles Depot vorhanden. Risiko und Konzentration werden
-            ausschließlich aus manuellen Buchungen berechnet (Paper-Konten sind
-            getrennt und nicht Teil des persönlichen Depots).
+            nur aus manuellen Buchungen berechnet (Paper-Konten sind getrennt).
           </p>
           <Button className="primary" onClick={() => go("D13")}>
             Depot im Portfolio anlegen
@@ -556,17 +559,16 @@ export function RiskPage({ p, go }: FeatureProps) {
 
       {base && totalPortfolios > 0 && !hasBookings && (
         <FinNotice tone="warn">
-          Die vorhandenen Depots enthalten noch keine Buchungen. Lege im Portfolio
-          Buchungen an oder importiere eine CSV-Datei; ohne Buchungen gibt es
-          keine Risikoberechnung.
+          Die vorhandenen Depots enthalten noch keine Buchungen. Lege im
+          Portfolio Buchungen an oder importiere eine CSV-Datei.
         </FinNotice>
       )}
 
       {base && totalPortfolios > 0 && (
         <div className="fin-stack">
-          <Panel title="Berechnungsumfang">
-            <div className="fin-grid">
-              <Field label="Basiswährung der Auswertung">
+          <Panel title="Berechnung">
+            <div className="fin-risk-calc">
+              <Field label="Basiswährung">
                 <select
                   value={baseCurrency}
                   onChange={(event) => setBaseCurrency(event.target.value)}
@@ -578,8 +580,10 @@ export function RiskPage({ p, go }: FeatureProps) {
                   ))}
                 </select>
               </Field>
-              <div className="fin-field-block">
-                <span className="fin-field-label">Depots einbeziehen</span>
+              <details className="fin-risk-portfolios">
+                <summary>
+                  Depots ({effectiveIds.length} / {totalPortfolios} ausgewählt)
+                </summary>
                 <div className="fin-check-row">
                   {portfolios.map((item) => (
                     <label key={item.id} className="fin-check-label">
@@ -591,13 +595,11 @@ export function RiskPage({ p, go }: FeatureProps) {
                         }
                       />
                       {item.name} ({item.currency}, {item.bookingCount}{" "}
-                      Buchung(en))
+                      Buchungen)
                     </label>
                   ))}
                 </div>
-              </div>
-            </div>
-            <div className="fin-row fin-wrap">
+              </details>
               <Button
                 className="primary"
                 onClick={() => void loadQuotesAndCompute()}
@@ -611,21 +613,13 @@ export function RiskPage({ p, go }: FeatureProps) {
                     : "Kurse laden & Risiko berechnen"}
               </Button>
               <small>
-                {symbols.length} offene(s) Symbol(e) in {effectiveIds.length}{" "}
-                Depot(s). Kurse kommen aus dem Marktdienst; fehlgeschlagene
-                Kurse werden einzeln ausgewiesen.
+                {symbols.length} offene(s) Symbol(e) · {effectiveIds.length}{" "}
+                Depot(s)
+                {risk
+                  ? ` · berechnet ${fmtClock(risk.computedAt * 1000, p.locale, p.zone)}`
+                  : ""}
               </small>
             </div>
-            {risk && (
-              <small className="fin-hint">
-                Berechnet am{" "}
-                {fmtClock(risk.computedAt * 1000, p.locale, p.zone)} · Kurse
-                empfangen:{" "}
-                {risk.quotesReceived.length
-                  ? risk.quotesReceived.join(", ")
-                  : "keine"}
-              </small>
-            )}
             {quoteIssues.length > 0 && (
               <FinNotice tone="warn">
                 Kurse nicht verfügbar: {quoteIssues.join(" · ")}. Betroffene
@@ -635,285 +629,508 @@ export function RiskPage({ p, go }: FeatureProps) {
             {riskError && <FinNotice tone="danger">{riskError}</FinNotice>}
           </Panel>
 
-          <div className="fin-two-col">
-            <Panel title="FX-Kurse (manuell)">
-              <form className="fin-form fin-fx-form" onSubmit={submitFx}>
-                <div className="fin-grid">
-                  <Field label="Von Währung">
-                    <select
-                      value={fxBase}
-                      onChange={(event) => setFxBase(event.target.value)}
-                    >
-                      {currencies.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="In Währung">
-                    <select
-                      value={fxQuote}
-                      onChange={(event) => setFxQuote(event.target.value)}
-                    >
-                      {currencies.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Kurs (1 Basis = x Ziel)">
-                    <input
-                      required
-                      inputMode="decimal"
-                      value={fxRate}
-                      placeholder="z. B. 1,0850"
-                      onChange={(event) => setFxRate(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Gültig ab (UTC-Datum)">
-                    <input
-                      required
-                      value={fxDate}
-                      placeholder="JJJJ-MM-TT"
-                      onChange={(event) => setFxDate(event.target.value)}
-                    />
-                  </Field>
-                </div>
-                {fxError && <FinNotice tone="danger">{fxError}</FinNotice>}
-                {fxNotice && <FinNotice tone="ok">{fxNotice}</FinNotice>}
-                <div className="fin-row">
-                  <Button type="submit" disabled={fxBusy}>
-                    {fxBusy ? "Wird gespeichert …" : "FX-Kurs speichern"}
-                  </Button>
-                  <small>
-                    Keine automatische Anbieterquelle. Direkte Rate hat Vorrang
-                    vor inverser Rate; je Tag gilt der jüngste Kurs ≤ Datum. Für
-                    die Buchungstag-Umrechnung wird der Kurs am Buchungstag
-                    verwendet.
-                  </small>
-                </div>
-              </form>
-              {fxState.error && (
-                <FinErrorBox message={fxState.error} retry={fxState.reload} />
-              )}
-              {(fxState.data?.rates.length ?? 0) > 0 ? (
-                <div className="fin-table-wrap">
-                  <table className="fin-table">
-                    <thead>
-                      <tr>
-                        <th>Von</th>
-                        <th>In</th>
-                        <th>Kurs</th>
-                        <th>Gültig ab</th>
-                        <th>Quelle</th>
-                        <th>Aktion</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fxState.data?.rates.map((rate) => (
-                        <tr key={`${rate.base}:${rate.quote}:${rate.asOf}`}>
-                          <td>{rate.base}</td>
-                          <td>{rate.quote}</td>
-                          <td>{fmtDecimal(rate.rate, p.locale, 2, 10)}</td>
-                          <td>{rate.asOf}</td>
-                          <td>
-                            <FinBadge tone="info">{rate.source}</FinBadge>
-                          </td>
-                          <td>
-                            <Button
-                              className="fin-small-btn"
-                              onClick={() => void removeFx(rate)}
-                              aria-label={`FX-Kurs ${rate.base} ${rate.quote} ${rate.asOf} löschen`}
-                            >
-                              <Trash2 />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <FinEmpty>
-                  Noch keine FX-Kurse gespeichert. Für Fremdwährungen ohne Kurs
-                  bleiben Umrechnung und FX-Effekt ausgewiesen null.
-                </FinEmpty>
-              )}
-            </Panel>
-
-            <Panel title="Bewertung für das Dashboard">
-              <p className="fin-hint">
-                Das Dashboard liest die zuletzt gespeicherte Tagesbewertung.
-                Sie wird hier aus allen manuellen Depots mit vollständigen
-                Kursen und FX-Kursen berechnet. Tagesergebnis = Differenz zur
-                letzten gespeicherten Bewertung eines früheren Tages (nicht
-                Börsenschlusskurs).
-              </p>
-              <div className="fin-row fin-wrap">
-                <Button
-                  onClick={() => void saveValuation()}
-                  disabled={savingValuation || !allSymbols.length}
-                >
-                  <Save />
-                  {savingValuation
-                    ? "Bewertung wird gespeichert …"
-                    : "Bewertung für das Dashboard speichern"}
-                </Button>
-              </div>
-              {valuationError && (
-                <FinNotice tone="danger">{valuationError}</FinNotice>
-              )}
-              {valuation && (
-                <FinNotice tone="ok">
-                  Bewertung gespeichert:{" "}
-                  {fmtMoney(
-                    valuation.value,
-                    valuation.currency,
-                    p.locale,
-                    p.privacy,
-                  )}{" "}
-                  zum {valuation.asOf}
-                  {valuation.day !== null
-                    ? ` · Tagesergebnis ${fmtSignedMoney(
-                        valuation.day,
-                        valuation.currency,
-                        p.locale,
-                        p.privacy,
-                      )}`
-                    : " · Tagesergebnis noch nicht verfügbar (keine frühere Bewertung)"}
-                  .
-                </FinNotice>
-              )}
-              {!allSymbols.length && (
-                <small className="fin-hint">
-                  Keine offenen Positionen in manuellen Depots; eine Bewertung
-                  mit reinem Guthaben wird derzeit nicht gespeichert.
-                </small>
-              )}
-            </Panel>
+          <div className="fin-subtabs">
+            <FinTabs
+              label="Risikoansichten"
+              active={riskTab}
+              onChange={setRiskTab}
+              items={[
+                { id: "overview", label: "Übersicht" },
+                { id: "positions", label: "Positionen & Erträge" },
+                { id: "data", label: "Daten & FX" },
+              ]}
+            />
           </div>
 
-          {computing && <FinLoading label="Risikoberechnung läuft …" />}
+          {riskTab === "overview" && (
+            <div className="fin-stack">
+              {computing && <FinLoading label="Risikoberechnung läuft …" />}
+              {analytics && (
+                <>
+                  {analytics.missing.length > 0 && (
+                    <FinNotice tone="warn">
+                      <strong>Fehlende Daten:</strong>{" "}
+                      {analytics.missing.join(" ")}
+                    </FinNotice>
+                  )}
+                  {analytics.notes.length > 0 && (
+                    <FinNotice tone="info">
+                      {analytics.notes.map((note) => (
+                        <span key={note} className="fin-note-line">
+                          {note}
+                        </span>
+                      ))}
+                    </FinNotice>
+                  )}
 
-          {analytics && (
-            <>
-              {analytics.missing.length > 0 && (
-                <FinNotice tone="warn">
-                  <strong>Fehlende Daten:</strong> {analytics.missing.join(" ")}
-                </FinNotice>
+                  <div className="fin-metrics fin-metrics-wrap fin-kpi-row">
+                    <div className="fin-metric">
+                      <span>Gesamtwert ({analytics.baseCurrency})</span>
+                      <strong>
+                        {fmtMoney(
+                          analytics.totalValueBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>
+                        {analytics.totalValueBase === null
+                          ? "Kurse oder FX fehlen"
+                          : "Wertpapiere + Guthaben"}
+                      </small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Wertpapiere</span>
+                      <strong>
+                        {fmtMoney(
+                          analytics.marketValueBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>Marktkurse und aktueller FX</small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Liquidität</span>
+                      <strong>
+                        {fmtMoney(
+                          analytics.cashBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>Guthaben je Währung</small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Unrealisiert</span>
+                      <strong>
+                        {fmtSignedMoney(
+                          analytics.unrealizedPnlBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>Preis- und FX-Effekt</small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Realisiert</span>
+                      <strong>
+                        {fmtSignedMoney(
+                          analytics.realizedPnlBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>
+                        {analytics.realizedPnlBase === null
+                          ? "FX zum Buchungstag fehlt"
+                          : "Average Cost inkl. Kaufgebühren"}
+                      </small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Dividenden (netto)</span>
+                      <strong>
+                        {fmtMoney(
+                          analytics.dividendsBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>getrennt von Kursgewinnen</small>
+                    </div>
+                    <div className="fin-metric">
+                      <span>Gebühren gesamt</span>
+                      <strong>
+                        {fmtMoney(
+                          analytics.feesBase,
+                          analytics.baseCurrency,
+                          p.locale,
+                          p.privacy,
+                        )}
+                      </strong>
+                      <small>Kauf, Verkauf, Dividende</small>
+                    </div>
+                  </div>
+
+                  <div className="fin-risk-grid">
+                    <Panel
+                      title="Exposure"
+                      action={<small>Währungen inkl. Guthaben</small>}
+                    >
+                      {analytics.fxExposure.length === 0 ? (
+                        <FinEmpty>Keine Währungspositionen vorhanden.</FinEmpty>
+                      ) : (
+                        <div className="fin-risk-panel-body">
+                          {currencyOption && (
+                            <EChart
+                              option={currencyOption}
+                              height={190}
+                              label="Währungsexposition in Basiswährung"
+                            />
+                          )}
+                          <div className="fin-table-wrap fin-risk-table">
+                            <table className="fin-table">
+                              <thead>
+                                <tr>
+                                  <th>Währung</th>
+                                  <th>Wert {analytics.baseCurrency}</th>
+                                  <th>Anteil</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {analytics.fxExposure.map((row) => (
+                                  <tr key={row.currency}>
+                                    <td>{row.currency}</td>
+                                    <td>
+                                      {fmtMoney(
+                                        row.valueBase,
+                                        analytics.baseCurrency,
+                                        p.locale,
+                                        p.privacy,
+                                      )}
+                                    </td>
+                                    <td>{fmtWeight(row.weight, p.locale)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </Panel>
+
+                    <Panel
+                      title="Limits & Konzentration"
+                      action={<small>keine Limits konfiguriert</small>}
+                    >
+                      {analytics.concentration && analytics.weights ? (
+                        <div className="fin-risk-panel-body">
+                          <div className="fin-summary-grid fin-summary-compact">
+                            <span>HHI (Summe Gewichte²)</span>
+                            <strong>{analytics.concentration.hhi}</strong>
+                            <span>Größter Posten</span>
+                            <strong>
+                              {analytics.concentration.topLabel ?? "—"}{" "}
+                              {analytics.concentration.topWeight !== null
+                                ? `(${fmtWeight(analytics.concentration.topWeight, p.locale)})`
+                                : ""}
+                            </strong>
+                            <span>Offene Positionen</span>
+                            <strong>{analytics.concentration.count}</strong>
+                          </div>
+                          {allocationOption && (
+                            <EChart
+                              option={allocationOption}
+                              height={165}
+                              label="Verteilung des Depots nach Positionen und Liquidität"
+                            />
+                          )}
+                          <div className="fin-table-wrap fin-risk-table">
+                            <table className="fin-table">
+                              <thead>
+                                <tr>
+                                  <th>Posten</th>
+                                  <th>Gewicht</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {analytics.weights.map((entry) => (
+                                  <tr key={entry.key}>
+                                    <td>{entry.label}</td>
+                                    <td>{fmtWeight(entry.weight, p.locale)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          <small className="fin-hint">
+                            Es sind keine Risikolimits oder Schwellenwerte
+                            konfiguriert; angezeigt werden ausschließlich die
+                            berechneten Gewichte und der HHI.
+                          </small>
+                        </div>
+                      ) : (
+                        <FinEmpty>
+                          Gewichte und Konzentration sind erst bei vollständiger
+                          Bewertung (alle Kurse und FX-Kurse) verfügbar.
+                        </FinEmpty>
+                      )}
+                    </Panel>
+
+                    <Panel
+                      title="Stresstest"
+                      action={<small>nachvollziehbar, ohne neue Kurse</small>}
+                    >
+                      <div className="fin-risk-panel-body">
+                        <p className="fin-hint fin-hint-tight">
+                          Schocks in Prozent (z. B. -10 für −10 %). Verkettung
+                          multiplikativ: (1 + Marktschock) × (1 +
+                          Währungsschock). Kein Schock = 0.
+                        </p>
+                        <div className="fin-grid fin-grid-3">
+                          <Field label="Marktschock (%)">
+                            <input
+                              inputMode="decimal"
+                              value={marketShock}
+                              onChange={(event) =>
+                                setMarketShock(event.target.value)
+                              }
+                            />
+                          </Field>
+                          {availableCurrencies.map((currency) => (
+                            <Field
+                              key={currency}
+                              label={`Schock ${currency} (%)`}
+                            >
+                              <input
+                                inputMode="decimal"
+                                value={currencyShocks[currency] ?? ""}
+                                placeholder="0"
+                                onChange={(event) =>
+                                  setCurrencyShocks((current) => ({
+                                    ...current,
+                                    [currency]: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                          ))}
+                        </div>
+                        <div className="fin-row fin-wrap">
+                          <Button
+                            onClick={() => void recompute()}
+                            disabled={computing}
+                          >
+                            <Calculator />
+                            {computing
+                              ? "Berechnung läuft …"
+                              : "Stresstest berechnen"}
+                          </Button>
+                        </div>
+                        {analytics.stress ? (
+                          <>
+                            <div className="fin-summary-grid fin-summary-compact">
+                              <span>Wert vor Schock</span>
+                              <strong>
+                                {fmtMoney(
+                                  analytics.stress.totalValueBase,
+                                  analytics.baseCurrency,
+                                  p.locale,
+                                  p.privacy,
+                                )}
+                              </strong>
+                              <span>Wert nach Schock</span>
+                              <strong>
+                                {fmtMoney(
+                                  analytics.stress.stressedValueBase,
+                                  analytics.baseCurrency,
+                                  p.locale,
+                                  p.privacy,
+                                )}
+                              </strong>
+                              <span>Veränderung</span>
+                              <strong>
+                                {fmtSignedMoney(
+                                  analytics.stress.deltaBase,
+                                  analytics.baseCurrency,
+                                  p.locale,
+                                  p.privacy,
+                                )}{" "}
+                                {analytics.stress.deltaPct !== null
+                                  ? `(${fmtPctValue(analytics.stress.deltaPct, p.locale)})`
+                                  : ""}
+                              </strong>
+                            </div>
+                            {stressOption && (
+                              <EChart
+                                option={stressOption}
+                                height={190}
+                                label="Veränderung je Position und Währung im Stresstest"
+                              />
+                            )}
+                            <div className="fin-table-wrap fin-risk-table">
+                              <table className="fin-table">
+                                <thead>
+                                  <tr>
+                                    <th>Posten</th>
+                                    <th>Währung</th>
+                                    <th>Wert vorher</th>
+                                    <th>Pos.-Schock</th>
+                                    <th>Währ.-Schock</th>
+                                    <th>Wert nachher</th>
+                                    <th>Delta</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {analytics.stress.positions.map((row) => (
+                                    <tr key={`stress-${row.symbol}`}>
+                                      <td>
+                                        <strong>{row.symbol}</strong>
+                                      </td>
+                                      <td>{row.currency}</td>
+                                      <td>
+                                        {fmtMoney(
+                                          row.valueBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtPctValue(
+                                          row.positionShockPct,
+                                          p.locale,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtPctValue(
+                                          row.currencyShockPct,
+                                          p.locale,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtMoney(
+                                          row.stressedValueBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtSignedMoney(
+                                          row.deltaBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                  {analytics.stress.cash.map((row) => (
+                                    <tr key={`stress-cash-${row.currency}`}>
+                                      <td>Guthaben</td>
+                                      <td>{row.currency}</td>
+                                      <td>
+                                        {fmtMoney(
+                                          row.valueBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                      <td>—</td>
+                                      <td>
+                                        {fmtPctValue(
+                                          row.currencyShockPct,
+                                          p.locale,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtMoney(
+                                          row.stressedValueBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                      <td>
+                                        {fmtSignedMoney(
+                                          row.deltaBase,
+                                          analytics.baseCurrency,
+                                          p.locale,
+                                          p.privacy,
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        ) : (
+                          <FinEmpty>
+                            <CircleAlert />
+                            Stresstest nicht berechenbar, solange die Bewertung
+                            unvollständig ist (fehlende Kurse oder FX-Kurse).
+                          </FinEmpty>
+                        )}
+                      </div>
+                    </Panel>
+
+                    <Panel
+                      title="Korrelation"
+                      action={<FinBadge tone="muted">nicht berechnet</FinBadge>}
+                    >
+                      <div className="fin-missing fin-missing-compact">
+                        <CircleAlert />
+                        <div>
+                          <strong>Keine Korrelationsmatrix verfügbar</strong>
+                          <p>
+                            Der Risikolauf verwendet Kurse und FX-Kurse, aber
+                            keine historischen Renditereihen. Für eine
+                            Korrelation fehlen die Kurshistorie je Position und
+                            ein passendes Zeitfenster; es werden keine Werte
+                            geschätzt.
+                          </p>
+                          <p>
+                            {analytics.positions.length < 2
+                              ? "Für eine Korrelation sind außerdem mindestens zwei offene Positionen nötig."
+                              : `${analytics.positions.length} offene Positionen vorhanden; die Renditereihen fehlen.`}
+                          </p>
+                        </div>
+                      </div>
+                    </Panel>
+                  </div>
+                </>
               )}
-              {analytics.notes.length > 0 && (
-                <FinNotice tone="info">
-                  {analytics.notes.map((note) => (
-                    <span key={note} className="fin-note-line">
-                      {note}
-                    </span>
-                  ))}
-                </FinNotice>
+
+              {!analytics && !computing && !loadingQuotes && hasBookings && (
+                <>
+                  <FinEmpty>
+                    <Calculator />
+                    Noch keine Risikoberechnung. „Kurse laden & Risiko
+                    berechnen“ startet Bewertung, Konzentration, FX-Effekt und
+                    Stresstest.
+                  </FinEmpty>
+                  <div className="fin-risk-grid fin-risk-grid-empty">
+                    <Panel title="Exposure">
+                      <FinEmpty>
+                        Nach der Berechnung: Währungsexposition und Anteile.
+                      </FinEmpty>
+                    </Panel>
+                    <Panel title="Limits & Konzentration">
+                      <FinEmpty>
+                        Nach der Berechnung: HHI, Gewichte und größter Posten.
+                        Risikolimits sind nicht konfiguriert.
+                      </FinEmpty>
+                    </Panel>
+                    <Panel title="Stresstest">
+                      <FinEmpty>
+                        Nach der Berechnung: Schocks auf Positionen und
+                        Währungen.
+                      </FinEmpty>
+                    </Panel>
+                    <Panel title="Korrelation">
+                      <FinEmpty>
+                        Keine Renditereihen in der Risikoberechnung; es werden
+                        keine Korrelationen geschätzt.
+                      </FinEmpty>
+                    </Panel>
+                  </div>
+                </>
               )}
+            </div>
+          )}
 
-              <div className="fin-metrics fin-metrics-wrap">
-                <div className="fin-metric">
-                  <span>Gesamtwert ({analytics.baseCurrency})</span>
-                  <strong>
-                    {fmtMoney(
-                      analytics.totalValueBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>
-                    {analytics.totalValueBase === null
-                      ? "Unvollständig: Kurse oder FX fehlen"
-                      : "Wertpapiere + Guthaben"}
-                  </small>
-                </div>
-                <div className="fin-metric">
-                  <span>Wertpapiere</span>
-                  <strong>
-                    {fmtMoney(
-                      analytics.marketValueBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>Zu Marktkursen und aktuellem FX</small>
-                </div>
-                <div className="fin-metric">
-                  <span>Liquidität</span>
-                  <strong>
-                    {fmtMoney(
-                      analytics.cashBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>Guthaben je Währung umgerechnet</small>
-                </div>
-                <div className="fin-metric">
-                  <span>Unrealisiert</span>
-                  <strong>
-                    {fmtSignedMoney(
-                      analytics.unrealizedPnlBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>Preis- und FX-Effekt zusammen</small>
-                </div>
-                <div className="fin-metric">
-                  <span>Realisiert</span>
-                  <strong>
-                    {fmtSignedMoney(
-                      analytics.realizedPnlBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>
-                    {analytics.realizedPnlBase === null
-                      ? "FX-Kurse zum Buchungstag fehlen"
-                      : `In ${analytics.baseCurrency}; Average Cost inkl. Kaufgebühren`}
-                  </small>
-                </div>
-                <div className="fin-metric">
-                  <span>Dividenden (netto)</span>
-                  <strong>
-                    {fmtMoney(
-                      analytics.dividendsBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>
-                    Separat von Kursgewinnen; Gebühr/Steuer abgezogen
-                  </small>
-                </div>
-                <div className="fin-metric">
-                  <span>Gebühren gesamt</span>
-                  <strong>
-                    {fmtMoney(
-                      analytics.feesBase,
-                      analytics.baseCurrency,
-                      p.locale,
-                      p.privacy,
-                    )}
-                  </strong>
-                  <small>
-                    Buchungsgebühren inkl. Kauf-, Verkaufs- und Dividendenkosten
-                  </small>
-                </div>
-              </div>
-
-              <Panel title="Positionen">
+          {riskTab === "positions" && analytics && (
+            <div className="fin-stack">
+              <Panel title={`Positionen (${analytics.positions.length})`}>
                 {analytics.positions.length === 0 ? (
                   <FinEmpty>
                     Keine offenen Positionen in den gewählten Depots.
@@ -1030,9 +1247,7 @@ export function RiskPage({ p, go }: FeatureProps) {
                       Preis-Effekt = (Marktwert lokal − Kostenbasis lokal) ×
                       aktueller FX-Kurs. FX-Effekt = Kostenbasis lokal ×
                       aktueller FX-Kurs − Kostenbasis in Basiswährung zu
-                      Buchungstagskursen. Summe beider Effekte = Unrealisiert in
-                      Basiswährung. Fehlt ein historischer FX-Kurs, bleibt der
-                      FX-Effekt null.
+                      Buchungstagskursen.
                     </small>
                   </div>
                 )}
@@ -1079,8 +1294,8 @@ export function RiskPage({ p, go }: FeatureProps) {
                     </div>
                   )}
                 </Panel>
-                <Panel title="Erträge, Gebühren und realisierte Ergebnisse (lokal)">
-                  <div className="fin-summary-grid">
+                <Panel title="Erträge, Gebühren & realisierte Ergebnisse">
+                  <div className="fin-summary-grid fin-summary-compact">
                     <span>Realisierte Ergebnisse</span>
                     <strong>
                       {analytics.realizedPnl.length
@@ -1144,317 +1359,218 @@ export function RiskPage({ p, go }: FeatureProps) {
                     </strong>
                   </div>
                   <small className="fin-hint">
-                    Alle Werte werden aus gespeicherten Buchungen berechnet
-                    (Average-Cost, Kaufgebühren in der Kostenbasis,
-                    Verkaufsgebühren vom Erlös, Dividenden netto). Keine
-                    steuerliche Aussage.
+                    Aus gespeicherten Buchungen (Average Cost, Kaufgebühren in
+                    der Kostenbasis, Verkaufsgebühren vom Erlös, Dividenden
+                    netto). Keine steuerliche Aussage.
                   </small>
                 </Panel>
               </div>
 
+              {analytics.weights && analytics.weights.length > 0 && (
+                <Panel title="Gewichte">
+                  <div className="fin-table-wrap">
+                    <table className="fin-table">
+                      <thead>
+                        <tr>
+                          <th>Posten</th>
+                          <th>Wert {analytics.baseCurrency}</th>
+                          <th>Gewicht</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {analytics.weights.map((entry) => (
+                          <tr key={entry.key}>
+                            <td>{entry.label}</td>
+                            <td>
+                              {fmtMoney(
+                                entry.valueBase,
+                                analytics.baseCurrency,
+                                p.locale,
+                                p.privacy,
+                              )}
+                            </td>
+                            <td>{fmtWeight(entry.weight, p.locale)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Panel>
+              )}
+            </div>
+          )}
+
+          {riskTab === "positions" && !analytics && (
+            <FinEmpty>
+              Noch keine Risikoberechnung. Zuerst unter „Übersicht“ Kurse laden
+              und Risiko berechnen.
+            </FinEmpty>
+          )}
+
+          {riskTab === "data" && (
+            <div className="fin-stack">
               <div className="fin-two-col">
-                <Panel title="Konzentration und Gewichte">
-                  {analytics.concentration && analytics.weights ? (
-                    <>
-                      <div className="fin-summary-grid">
-                        <span>HHI (Summe Gewichte²)</span>
-                        <strong>{analytics.concentration.hhi}</strong>
-                        <span>Größter Posten</span>
-                        <strong>
-                          {analytics.concentration.topLabel ?? "—"}{" "}
-                          {analytics.concentration.topWeight !== null
-                            ? `(${fmtWeight(analytics.concentration.topWeight, p.locale)})`
-                            : ""}
-                        </strong>
-                        <span>Offene Positionen</span>
-                        <strong>{analytics.concentration.count}</strong>
-                      </div>
-                      {allocationOption && (
-                        <EChart
-                          option={allocationOption}
-                          height={270}
-                          label="Verteilung des Depots nach Positionen und Liquidität"
+                <Panel title="FX-Kurse (manuell)">
+                  <form className="fin-form fin-fx-form" onSubmit={submitFx}>
+                    <div className="fin-grid fin-grid-2">
+                      <Field label="Von Währung">
+                        <select
+                          value={fxBase}
+                          onChange={(event) => setFxBase(event.target.value)}
+                        >
+                          {currencies.map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="In Währung">
+                        <select
+                          value={fxQuote}
+                          onChange={(event) => setFxQuote(event.target.value)}
+                        >
+                          {currencies.map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Kurs (1 Basis = x Ziel)">
+                        <input
+                          required
+                          inputMode="decimal"
+                          value={fxRate}
+                          placeholder="z. B. 1,0850"
+                          onChange={(event) => setFxRate(event.target.value)}
                         />
-                      )}
-                      <div className="fin-table-wrap">
-                        <table className="fin-table">
-                          <thead>
-                            <tr>
-                              <th>Posten</th>
-                              <th>Wert {analytics.baseCurrency}</th>
-                              <th>Gewicht</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {analytics.weights.map((entry) => (
-                              <tr key={entry.key}>
-                                <td>{entry.label}</td>
-                                <td>
-                                  {fmtMoney(
-                                    entry.valueBase,
-                                    analytics.baseCurrency,
-                                    p.locale,
-                                    p.privacy,
-                                  )}
-                                </td>
-                                <td>{fmtWeight(entry.weight, p.locale)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </>
-                  ) : (
-                    <FinEmpty>
-                      Gewichte und Konzentration sind erst bei vollständiger
-                      Bewertung (alle Kurse und FX-Kurse vorhanden) verfügbar.
-                      Fehlende Werte werden nicht durch Nullen ersetzt.
-                    </FinEmpty>
-                  )}
-                </Panel>
-                <Panel title="Währungsexposition">
-                  {analytics.fxExposure.length === 0 ? (
-                    <FinEmpty>Keine Währungspositionen vorhanden.</FinEmpty>
-                  ) : (
-                    <>
-                      {currencyOption && (
-                        <EChart
-                          option={currencyOption}
-                          height={240}
-                          label="Währungsexposition in Basiswährung"
+                      </Field>
+                      <Field label="Gültig ab (UTC-Datum)">
+                        <input
+                          required
+                          value={fxDate}
+                          placeholder="JJJJ-MM-TT"
+                          onChange={(event) => setFxDate(event.target.value)}
                         />
-                      )}
-                      <div className="fin-table-wrap">
-                        <table className="fin-table">
-                          <thead>
-                            <tr>
-                              <th>Währung</th>
-                              <th>Wert {analytics.baseCurrency}</th>
-                              <th>Anteil</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {analytics.fxExposure.map((row) => (
-                              <tr key={row.currency}>
-                                <td>{row.currency}</td>
-                                <td>
-                                  {fmtMoney(
-                                    row.valueBase,
-                                    analytics.baseCurrency,
-                                    p.locale,
-                                    p.privacy,
-                                  )}
-                                </td>
-                                <td>{fmtWeight(row.weight, p.locale)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <small className="fin-hint">
-                        Enthält Wertpapiere und Guthaben je Währung. Fehlende
-                        Kurse/FX führen zu null samt Eintrag unter „Fehlende
-                        Daten“.
-                      </small>
-                    </>
-                  )}
-                </Panel>
-              </div>
-
-              <Panel title="Stresstest (nachvollziehbar)">
-                <p className="fin-hint">
-                  Schocks in Prozent (z. B. -10 für −10 %). Marktschock wirkt
-                  auf alle Positionen, Währungsschocks auf Positionen und
-                  Guthaben der jeweiligen Währung. Verkettung multiplikativ: (1
-                  + Marktschock) × (1 + Währungsschock). Keine Steuer- oder
-                  Dividendenwirkung. Kein Schock = 0.
-                </p>
-                <div className="fin-grid">
-                  <Field label="Marktschock auf Positionen (%)">
-                    <input
-                      inputMode="decimal"
-                      value={marketShock}
-                      onChange={(event) => setMarketShock(event.target.value)}
-                    />
-                  </Field>
-                  {availableCurrencies.map((currency) => (
-                    <Field
-                      key={currency}
-                      label={`Währungsschock ${currency} (%)`}
-                    >
-                      <input
-                        inputMode="decimal"
-                        value={currencyShocks[currency] ?? ""}
-                        placeholder="0"
-                        onChange={(event) =>
-                          setCurrencyShocks((current) => ({
-                            ...current,
-                            [currency]: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                  ))}
-                </div>
-                <div className="fin-row fin-wrap">
-                  <Button onClick={() => void recompute()} disabled={computing}>
-                    <Calculator />
-                    {computing ? "Berechnung läuft …" : "Stresstest berechnen"}
-                  </Button>
-                  <small>
-                    Es werden keine neuen Kurse geladen; verwendet werden die
-                    zuletzt geladenen Kurse und gespeicherten FX-Kurse.
-                  </small>
-                </div>
-                {analytics.stress ? (
-                  <>
-                    <div className="fin-summary-grid">
-                      <span>Wert vor Schock</span>
-                      <strong>
-                        {fmtMoney(
-                          analytics.stress.totalValueBase,
-                          analytics.baseCurrency,
-                          p.locale,
-                          p.privacy,
-                        )}
-                      </strong>
-                      <span>Wert nach Schock</span>
-                      <strong>
-                        {fmtMoney(
-                          analytics.stress.stressedValueBase,
-                          analytics.baseCurrency,
-                          p.locale,
-                          p.privacy,
-                        )}
-                      </strong>
-                      <span>Veränderung</span>
-                      <strong>
-                        {fmtSignedMoney(
-                          analytics.stress.deltaBase,
-                          analytics.baseCurrency,
-                          p.locale,
-                          p.privacy,
-                        )}{" "}
-                        {analytics.stress.deltaPct !== null
-                          ? `(${fmtPctValue(analytics.stress.deltaPct, p.locale)})`
-                          : ""}
-                      </strong>
+                      </Field>
                     </div>
-                    {stressOption && (
-                      <EChart
-                        option={stressOption}
-                        height={250}
-                        label="Veränderung je Position und Währung im Stresstest"
-                      />
-                    )}
+                    {fxError && <FinNotice tone="danger">{fxError}</FinNotice>}
+                    {fxNotice && <FinNotice tone="ok">{fxNotice}</FinNotice>}
+                    <div className="fin-row fin-wrap">
+                      <Button type="submit" disabled={fxBusy}>
+                        {fxBusy ? "Wird gespeichert …" : "FX-Kurs speichern"}
+                      </Button>
+                      <small>
+                        Keine automatische Anbieterquelle. Direkte Rate vor
+                        inverser Rate; je Tag gilt der jüngste Kurs ≤ Datum.
+                      </small>
+                    </div>
+                  </form>
+                  {fxState.error && (
+                    <FinErrorBox
+                      message={fxState.error}
+                      retry={fxState.reload}
+                    />
+                  )}
+                  {(fxState.data?.rates.length ?? 0) > 0 ? (
                     <div className="fin-table-wrap">
                       <table className="fin-table">
                         <thead>
                           <tr>
-                            <th>Posten</th>
-                            <th>Währung</th>
-                            <th>Wert vorher</th>
-                            <th>Positionsschock</th>
-                            <th>Währungsschock</th>
-                            <th>Wert nachher</th>
-                            <th>Delta</th>
+                            <th>Von</th>
+                            <th>In</th>
+                            <th>Kurs</th>
+                            <th>Gültig ab</th>
+                            <th>Quelle</th>
+                            <th>Aktion</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {analytics.stress.positions.map((row) => (
-                            <tr key={`stress-${row.symbol}`}>
+                          {fxState.data?.rates.map((rate) => (
+                            <tr key={`${rate.base}:${rate.quote}:${rate.asOf}`}>
+                              <td>{rate.base}</td>
+                              <td>{rate.quote}</td>
+                              <td>{fmtDecimal(rate.rate, p.locale, 2, 10)}</td>
+                              <td>{rate.asOf}</td>
                               <td>
-                                <strong>{row.symbol}</strong>
-                              </td>
-                              <td>{row.currency}</td>
-                              <td>
-                                {fmtMoney(
-                                  row.valueBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
+                                <FinBadge tone="info">{rate.source}</FinBadge>
                               </td>
                               <td>
-                                {fmtPctValue(row.positionShockPct, p.locale)}
-                              </td>
-                              <td>
-                                {fmtPctValue(row.currencyShockPct, p.locale)}
-                              </td>
-                              <td>
-                                {fmtMoney(
-                                  row.stressedValueBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
-                              </td>
-                              <td>
-                                {fmtSignedMoney(
-                                  row.deltaBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                          {analytics.stress.cash.map((row) => (
-                            <tr key={`stress-cash-${row.currency}`}>
-                              <td>Guthaben</td>
-                              <td>{row.currency}</td>
-                              <td>
-                                {fmtMoney(
-                                  row.valueBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
-                              </td>
-                              <td>—</td>
-                              <td>
-                                {fmtPctValue(row.currencyShockPct, p.locale)}
-                              </td>
-                              <td>
-                                {fmtMoney(
-                                  row.stressedValueBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
-                              </td>
-                              <td>
-                                {fmtSignedMoney(
-                                  row.deltaBase,
-                                  analytics.baseCurrency,
-                                  p.locale,
-                                  p.privacy,
-                                )}
+                                <Button
+                                  className="fin-small-btn"
+                                  onClick={() => void removeFx(rate)}
+                                  aria-label={`FX-Kurs ${rate.base} ${rate.quote} ${rate.asOf} löschen`}
+                                >
+                                  <Trash2 />
+                                </Button>
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                  </>
-                ) : (
-                  <FinEmpty>
-                    <CircleAlert />
-                    Stresstest nicht berechenbar, solange die Bewertung
-                    unvollständig ist (fehlende Kurse oder FX-Kurse).
-                  </FinEmpty>
-                )}
-              </Panel>
-            </>
-          )}
+                  ) : (
+                    <FinEmpty>
+                      Noch keine FX-Kurse gespeichert. Für Fremdwährungen ohne
+                      Kurs bleiben Umrechnung und FX-Effekt ausgewiesen null.
+                    </FinEmpty>
+                  )}
+                </Panel>
 
-          {!analytics && !computing && !loadingQuotes && hasBookings && (
-            <FinEmpty>
-              <Calculator />
-              Noch keine Risikoberechnung. Lade Kurse über den Marktdienst und
-              berechne anschließend Bewertung, Konzentration, FX-Effekt und
-              Stresstest.
-            </FinEmpty>
+                <Panel title="Bewertung für das Dashboard">
+                  <div className="fin-side-section">
+                    <p className="fin-hint">
+                      Das Dashboard liest die zuletzt gespeicherte
+                      Tagesbewertung aus allen manuellen Depots mit
+                      vollständigen Kursen und FX-Kursen. Tagesergebnis =
+                      Differenz zur letzten Bewertung eines früheren Tages.
+                    </p>
+                    <div className="fin-row fin-wrap">
+                      <Button
+                        onClick={() => void saveValuation()}
+                        disabled={savingValuation || !allSymbols.length}
+                      >
+                        <Save />
+                        {savingValuation
+                          ? "Bewertung wird gespeichert …"
+                          : "Bewertung für das Dashboard speichern"}
+                      </Button>
+                    </div>
+                    {valuationError && (
+                      <FinNotice tone="danger">{valuationError}</FinNotice>
+                    )}
+                    {valuation && (
+                      <FinNotice tone="ok">
+                        Bewertung gespeichert:{" "}
+                        {fmtMoney(
+                          valuation.value,
+                          valuation.currency,
+                          p.locale,
+                          p.privacy,
+                        )}{" "}
+                        zum {valuation.asOf}
+                        {valuation.day !== null
+                          ? ` · Tagesergebnis ${fmtSignedMoney(
+                              valuation.day,
+                              valuation.currency,
+                              p.locale,
+                              p.privacy,
+                            )}`
+                          : " · Tagesergebnis noch nicht verfügbar"}
+                        .
+                      </FinNotice>
+                    )}
+                    {!allSymbols.length && (
+                      <small className="fin-hint">
+                        Keine offenen Positionen in manuellen Depots; reines
+                        Guthaben wird derzeit nicht gespeichert.
+                      </small>
+                    )}
+                  </div>
+                </Panel>
+              </div>
+            </div>
           )}
         </div>
       )}

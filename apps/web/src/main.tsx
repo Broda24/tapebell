@@ -9,17 +9,21 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ArrowUpRight,
   Bell,
-  Settings,
-  Maximize,
-  Minimize,
-  Search,
+  ChevronDown,
+  Clock3,
+  Database,
   Eye,
   EyeOff,
-  ChartNoAxesColumn,
-  Monitor,
-  Database,
-  ArrowUpRight,
+  Maximize,
+  Minimize,
+  PanelsTopLeft,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  UserRound,
 } from "lucide-react";
 import {
   defaults,
@@ -29,7 +33,7 @@ import {
   type Screen,
   type Snapshot,
 } from "@tapebell/contracts";
-import { Button, Tool, Modal } from "@tapebell/ui";
+import { Button, Tool, Modal, Signet } from "@tapebell/ui";
 import type { FeatureProps } from "./feature";
 import { ProfilePage } from "./Profile";
 import * as store from "./storage";
@@ -91,26 +95,81 @@ class ModuleBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
-const primary: Screen[] = [
-  "D00",
-  "D01",
-  "D08",
-  "D09",
-  "D13",
-  "D10",
-  "D18",
-  "D15",
+const primary: {
+  id: string;
+  label: string;
+  to: Screen;
+  match: Screen[];
+}[] = [
+  { id: "heute", label: "Heute", to: "D00", match: ["D00"] },
+  {
+    id: "charts",
+    label: "Charts",
+    to: "D01",
+    match: ["D01", "D02", "D03", "D04", "D05"],
+  },
+  {
+    id: "maerkte",
+    label: "Märkte",
+    to: "D08",
+    match: ["D08", "D25", "D26", "D27"],
+  },
+  { id: "screener", label: "Screener", to: "D09", match: ["D09"] },
+  { id: "portfolio", label: "Portfolio", to: "D13", match: ["D13", "D24"] },
+  {
+    id: "orders",
+    label: "Orders",
+    to: "D10",
+    match: ["D10", "D11", "D12", "D14"],
+  },
+  {
+    id: "studio",
+    label: "Studio",
+    to: "D18",
+    match: ["D06", "D07", "D18", "D19", "D28"],
+  },
+  {
+    id: "system",
+    label: "System",
+    to: "D20",
+    match: ["D20", "D21", "D22", "D23"],
+  },
 ];
-const navLabels: Partial<Record<Screen, string>> = {
-  D10: "Orders",
-  D15: "Copilot",
-  D18: "Studio",
-};
+const copilotPages: Screen[] = ["D15", "D16", "D17"];
+function areaFor(page: Screen) {
+  if (copilotPages.includes(page)) return "copilot";
+  return primary.find((item) => item.match.includes(page))?.id;
+}
 function go(route: Screen) {
   location.hash = route;
 }
 function route(fallback: Screen) {
   return screenIds.find((s) => s === location.hash.slice(1)) ?? fallback;
+}
+function usePopover() {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const pointer = (e: PointerEvent) => {
+      if (wrap.current && !wrap.current.contains(e.target as Node))
+        setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", pointer);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", pointer);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return { open, setOpen, wrap, trigger };
 }
 function Clock({ p }: { p: Profile }) {
   const [now, set] = useState(new Date());
@@ -128,55 +187,125 @@ function Clock({ p }: { p: Profile }) {
     </time>
   );
 }
-function Palette({ close, page }: { close: () => void; page: Screen }) {
+function Palette({
+  close,
+  page,
+  navigate,
+}: {
+  close: () => void;
+  page: Screen;
+  navigate: FeatureProps["go"];
+}) {
   const [query, filter] = useState("");
   const [active, setActive] = useState(0);
   const results = useRef<HTMLDivElement>(null);
+  const needle = query.trim();
+  const folded = needle.toLowerCase();
   const matches = screenIds.filter((s) =>
-    `${screens[s]} ${s === "D20" ? "Datenquellen" : s === "D22" ? "Profil" : ""}`.toLowerCase().includes(query.trim().toLowerCase()),
+    `${screens[s]} ${s === "D20" ? "Datenquellen" : s === "D22" ? "Profil" : ""}`
+      .toLowerCase()
+      .includes(folded),
   );
+  const symbol = needle.replace(/^\$/, "").toUpperCase();
+  const symbolCandidate = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/.test(symbol);
+  const actions: {
+    key: string;
+    run: () => void;
+    content: ReactNode;
+    hint: ReactNode;
+  }[] = [
+    ...matches.map((s) => ({
+      key: s,
+      run: () => {
+        close();
+        go(s);
+      },
+      content: s === "D20" ? "Datenquellen" : screens[s],
+      hint:
+        page === s ? (
+          <small>Aktuell</small>
+        ) : (
+          <ArrowUpRight aria-hidden="true" />
+        ),
+    })),
+    ...(symbolCandidate
+      ? [
+          {
+            key: `symbol-${symbol}`,
+            run: () => {
+              close();
+              navigate("D01", symbol);
+            },
+            content: (
+              <span className="result-symbol">
+                <strong>{symbol}</strong> in Charts öffnen
+              </span>
+            ),
+            hint: <ArrowUpRight aria-hidden="true" />,
+          },
+        ]
+      : []),
+  ];
   useEffect(() => {
     results.current?.children[active]?.scrollIntoView({ block: "nearest" });
   }, [active, query]);
-  function pick(s: Screen) {
-    close();
-    go(s);
-  }
   return (
-    <Modal title="Ansicht öffnen" close={close}>
+    <Modal title="Befehl oder Symbol" close={close}>
       <div className="view-search">
-      <Search aria-hidden="true" />
-      <input
-        placeholder="Ansicht suchen …"
-        aria-label="Ansicht suchen"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls="view-results"
-        aria-activedescendant={matches.length ? `view-${active}` : undefined}
-        value={query}
-        onChange={(e) => {
-          filter(e.target.value);
-          setActive(0);
-        }}
-        onKeyDown={(e) => {
-          if (!matches.length || e.nativeEvent.isComposing) return;
-          if (e.key === "Enter") pick(matches[active]);
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-            e.preventDefault();
-            setActive((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
-          }
-        }}
-      />
+        <Search aria-hidden="true" />
+        <input
+          placeholder="Ansicht oder Symbol suchen …"
+          aria-label="Ansicht oder Symbol suchen"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="view-results"
+          aria-activedescendant={actions.length ? `view-${active}` : undefined}
+          value={query}
+          onChange={(e) => {
+            filter(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (!actions.length || e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") actions[active].run();
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive(
+                (i) =>
+                  (i + (e.key === "ArrowDown" ? 1 : -1) + actions.length) %
+                  actions.length,
+              );
+            }
+          }}
+        />
       </div>
-      <div ref={results} id="view-results" className="results" role="listbox" aria-label="Ansichten">
-        {matches.map((s, i) => (
-          <Button key={s} id={`view-${i}`} role="option" tabIndex={-1} aria-selected={active === i} onClick={() => pick(s)}>
-            {s === "D20" ? "Datenquellen" : screens[s]}
-            {page === s ? <small>Aktuell</small> : <ArrowUpRight aria-hidden="true" />}
+      <div
+        ref={results}
+        id="view-results"
+        className="results"
+        role="listbox"
+        aria-label="Ansichten und Symbole"
+      >
+        {actions.map((action, i) => (
+          <Button
+            key={action.key}
+            id={`view-${i}`}
+            role="option"
+            tabIndex={-1}
+            aria-selected={active === i}
+            onClick={action.run}
+          >
+            {action.content}
+            {action.hint}
           </Button>
         ))}
       </div>
-      {!matches.length && <p role="status">Keine passende Ansicht. Versuche einen anderen Suchbegriff.</p>}
+      {!actions.length && (
+        <p role="status">
+          Keine passende Ansicht und kein gültiges Symbol. Versuche einen
+          anderen Suchbegriff.
+        </p>
+      )}
     </Modal>
   );
 }
@@ -196,16 +325,20 @@ function App({ initial }: { initial: Snapshot }) {
   const [full, setFull] = useState(false);
   const [generation, refresh] = useState(0);
   const [chosen, select] = useState("");
+  const [chartRequest, requestChart] = useState<{ symbol: string }>();
   const pending = useRef<{
     target: Screen;
     data: FeatureProps["simulation"];
   } | null>(null);
   const [simulation, setSimulation] = useState<FeatureProps["simulation"]>();
+  const assetMenu = usePopover();
+  const profileMenu = usePopover();
   function applyData(next: Snapshot) {
     dataRef.current = next;
     setData(next);
   }
   function showPage(next: Screen) {
+    if (next !== "D01") requestChart(undefined);
     pageRef.current = next;
     setPage(next);
   }
@@ -221,12 +354,14 @@ function App({ initial }: { initial: Snapshot }) {
     showMenu(false);
   }
   const navigate: FeatureProps["go"] = (target, symbol, data) => {
+    if (target === "D01" && symbol) requestChart({ symbol });
     pending.current = data ? { target, data } : null;
     if (symbol) select(symbol);
     if (location.hash === `#${target}`) applyRoute();
     else go(target);
   };
   const Feature = page === "D22" || page === "D23" ? null : modules[page];
+  const activeArea = areaFor(page);
   useEffect(() => {
     const hash = () => applyRoute();
     const key = (e: KeyboardEvent) => {
@@ -254,6 +389,11 @@ function App({ initial }: { initial: Snapshot }) {
   useEffect(() => {
     document.title = `${screens[page]} · TAPEBELL`;
     document.querySelector("main")?.focus();
+  }, [page]);
+  // Menüs schließen, sobald die Ansicht wechselt.
+  useEffect(() => {
+    assetMenu.setOpen(false);
+    profileMenu.setOpen(false);
   }, [page]);
   useEffect(() => {
     if (notice) {
@@ -337,7 +477,9 @@ function App({ initial }: { initial: Snapshot }) {
     } catch (e) {
       const message =
         e instanceof store.ChangedElsewhere ||
-        (e instanceof Error && (e.message.startsWith("Neuere Serverversion") || e.message === "Noch kein Profil auf dem Server."))
+        (e instanceof Error &&
+          (e.message.startsWith("Neuere Serverversion") ||
+            e.message === "Noch kein Profil auf dem Server."))
           ? e.message
           : "Abgleich fehlgeschlagen. Prüfe die Verbindung zum Profilserver.";
       setSaveError(message);
@@ -359,57 +501,248 @@ function App({ initial }: { initial: Snapshot }) {
       notify("Löschen fehlgeschlagen. Browser-Speicher prüfen.");
     }
   }
+  function toggleFullscreen() {
+    void (
+      full
+        ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen()
+    ).catch(() => notify("Vollbild nicht verfügbar"));
+  }
+  const privacyDisabled = busy || page === "D22" || page === "D23";
   return (
     <div className={p.compact ? "shell compact" : "shell"}>
       <header className="top">
         <Button className="brand" disabled={!p.ready} onClick={() => go("D00")}>
-          <ChartNoAxesColumn />
-          TAPEBELL
+          <Signet size={28} />
+          <span>TAPEBELL</span>
         </Button>
         {p.ready && (
           <>
-            <nav aria-label="Hauptnavigation">
-              {primary.map((s) => (
-                <a
-                  key={s}
-                  href={`#${s}`}
-                  aria-current={page === s ? "page" : undefined}
+            <span className="top-divider" aria-hidden="true" />
+            <div className="top-menu" ref={assetMenu.wrap}>
+              <button
+                type="button"
+                className="asset-switch"
+                ref={assetMenu.trigger}
+                aria-haspopup="true"
+                aria-expanded={assetMenu.open}
+                aria-controls="asset-menu"
+                aria-label="Arbeitsbereich und Instrument wählen"
+                title="Arbeitsbereich und Instrument wählen"
+                onClick={() => assetMenu.setOpen((v) => !v)}
+              >
+                <PanelsTopLeft aria-hidden="true" />
+                <span>Multi-Asset</span>
+                <ChevronDown className="chevron" aria-hidden="true" />
+              </button>
+              {assetMenu.open && (
+                <div
+                  className="menu-pop"
+                  id="asset-menu"
+                  aria-label="Arbeitsbereich und Instrument wählen"
                 >
-                  {navLabels[s] ?? screens[s]}
+                  <p className="menu-label">Instrument</p>
+                  {p.watchlist.length ? (
+                    <div className="menu-scroll">
+                      {p.watchlist.map((sym) => (
+                        <Button
+                          key={sym}
+                          className="menu-item"
+                          onClick={() => {
+                            assetMenu.setOpen(false);
+                            navigate("D01", sym);
+                          }}
+                          aria-label={`${sym} in Charts öffnen`}
+                        >
+                          <span className="menu-symbol">{sym}</span>
+                          <ArrowUpRight
+                            className="menu-arrow"
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <p className="menu-empty">
+                        Keine Symbole in der Watchlist.
+                      </p>
+                      <Button
+                        className="menu-item"
+                        onClick={() => {
+                          assetMenu.setOpen(false);
+                          go("D22");
+                        }}
+                      >
+                        <Settings aria-hidden="true" />
+                        <span>Watchlist pflegen</span>
+                      </Button>
+                    </>
+                  )}
+                  <span className="menu-sep" aria-hidden="true" />
+                  <p className="menu-label">Arbeitsbereich</p>
+                  <Button
+                    className="menu-item"
+                    onClick={() => {
+                      assetMenu.setOpen(false);
+                      go("D01");
+                    }}
+                  >
+                    <span>Charts</span>
+                  </Button>
+                  <Button
+                    className="menu-item"
+                    onClick={() => {
+                      assetMenu.setOpen(false);
+                      go("D02");
+                    }}
+                  >
+                    <span>Multi-Chart</span>
+                  </Button>
+                  <Button
+                    className="menu-item"
+                    onClick={() => {
+                      assetMenu.setOpen(false);
+                      go("D03");
+                    }}
+                  >
+                    <span>Symbolsuche</span>
+                  </Button>
+                </div>
+              )}
+            </div>
+            <span className="top-divider" aria-hidden="true" />
+            <nav aria-label="Hauptnavigation">
+              {primary.map((item) => (
+                <a
+                  key={item.id}
+                  href={`#${item.to}`}
+                  aria-current={activeArea === item.id ? "page" : undefined}
+                >
+                  {item.label}
                 </a>
               ))}
             </nav>
-            <Button className="search" aria-label="Alle Ansichten" aria-haspopup="dialog" title={`Alle Ansichten (Alt + ${p.shortcut.toUpperCase()})`} onClick={() => showMenu(true)}>
-              <Search />
-              <span>Alle Ansichten</span> <kbd>Alt {p.shortcut.toUpperCase()}</kbd>
-            </Button>
-            <Tool label="Alarme" aria-current={page === "D06" ? "page" : undefined} onClick={() => go("D06")}>
-              <Bell />
-            </Tool>
-            <Tool
-              label={p.privacy ? "Beträge zeigen" : "Beträge verbergen"}
-              disabled={busy || page === "D22" || page === "D23"}
-              onClick={() => void commit({ ...p, privacy: !p.privacy })}
-            >
-              {p.privacy ? <EyeOff /> : <Eye />}
-            </Tool>
-            <Tool label="Einstellungen" aria-current={page === "D22" ? "page" : undefined} onClick={() => go("D22")}>
-              <Settings />
-            </Tool>
           </>
         )}
-        <Tool
-          label={full ? "Vollbild verlassen" : "Vollbild"}
-          onClick={() =>
-            void (
-              full
-                ? document.exitFullscreen()
-                : document.documentElement.requestFullscreen()
-            ).catch(() => notify("Vollbild nicht verfügbar"))
-          }
-        >
-          {full ? <Minimize /> : <Maximize />}
-        </Tool>
+        <div className="top-end">
+          {p.ready && (
+            <>
+              <Button
+                className="search"
+                aria-label="Symbol oder Befehl suchen"
+                aria-haspopup="dialog"
+                title={`Symbol oder Befehl (Alt + ${p.shortcut.toUpperCase()})`}
+                onClick={() => showMenu(true)}
+              >
+                <Search aria-hidden="true" />
+                <span>Symbol oder Befehl</span>
+                <kbd>Alt {p.shortcut.toUpperCase()}</kbd>
+              </Button>
+              <span
+                className="paper-pill"
+                title="Paper-Modus · Keine Live-Orders"
+                aria-label="Paper-Modus, keine Live-Orders"
+              >
+                <i className="paper-dot" aria-hidden="true" />
+                Paper
+              </span>
+              <Button
+                className="copilot-btn"
+                aria-current={activeArea === "copilot" ? "page" : undefined}
+                title="KI-Copilot"
+                onClick={() => go("D15")}
+              >
+                <Sparkles aria-hidden="true" />
+                <span>Copilot</span>
+              </Button>
+              <span className="top-divider" aria-hidden="true" />
+              <Tool
+                label="Alarme"
+                aria-current={page === "D06" ? "page" : undefined}
+                onClick={() => go("D06")}
+              >
+                <Bell />
+              </Tool>
+              <div className="top-menu" ref={profileMenu.wrap}>
+                <button
+                  type="button"
+                  className="profile-btn"
+                  ref={profileMenu.trigger}
+                  aria-label="Profil und Einstellungen"
+                  title="Profil und Einstellungen"
+                  aria-haspopup="true"
+                  aria-expanded={profileMenu.open}
+                  aria-controls="profile-menu"
+                  aria-current={page === "D22" ? "page" : undefined}
+                  onClick={() => profileMenu.setOpen((v) => !v)}
+                >
+                  <UserRound aria-hidden="true" />
+                </button>
+                {profileMenu.open && (
+                  <div
+                    className="menu-pop align-end"
+                    id="profile-menu"
+                    aria-label="Profil und Einstellungen"
+                  >
+                    <p className="menu-label">Profil</p>
+                    <Button
+                      className="menu-item"
+                      aria-current={page === "D22" ? "page" : undefined}
+                      onClick={() => {
+                        profileMenu.setOpen(false);
+                        go("D22");
+                      }}
+                    >
+                      <Settings aria-hidden="true" />
+                      <span>Einstellungen</span>
+                    </Button>
+                    <Button
+                      className="menu-item"
+                      disabled={privacyDisabled}
+                      onClick={() => {
+                        profileMenu.setOpen(false);
+                        void commit({ ...p, privacy: !p.privacy });
+                      }}
+                    >
+                      {p.privacy ? (
+                        <EyeOff aria-hidden="true" />
+                      ) : (
+                        <Eye aria-hidden="true" />
+                      )}
+                      <span>
+                        {p.privacy ? "Beträge zeigen" : "Beträge verbergen"}
+                      </span>
+                    </Button>
+                    <span className="menu-sep" aria-hidden="true" />
+                    <Button
+                      className="menu-item"
+                      onClick={() => {
+                        profileMenu.setOpen(false);
+                        toggleFullscreen();
+                      }}
+                    >
+                      {full ? (
+                        <Minimize aria-hidden="true" />
+                      ) : (
+                        <Maximize aria-hidden="true" />
+                      )}
+                      <span>{full ? "Vollbild verlassen" : "Vollbild"}</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+          {!p.ready && (
+            <Tool
+              label={full ? "Vollbild verlassen" : "Vollbild"}
+              onClick={toggleFullscreen}
+            >
+              {full ? <Minimize /> : <Maximize />}
+            </Tool>
+          )}
+        </div>
       </header>
       <main tabIndex={-1} key={page}>
         {!Feature ? (
@@ -431,6 +764,7 @@ function App({ initial }: { initial: Snapshot }) {
                 p={p}
                 page={page}
                 symbol={chosen || p.watchlist[0] || "AAPL"}
+                chartRequest={page === "D01" ? chartRequest : undefined}
                 go={navigate}
                 simulation={simulation}
                 commit={commit}
@@ -439,35 +773,60 @@ function App({ initial }: { initial: Snapshot }) {
           </ModuleBoundary>
         )}
       </main>
-      <footer>
-        <span>
-          <Monitor />
-          Lokal gespeichert
-        </span>
-        {p.ready && page !== "D23" && (
-          <a
-            className="sources-link"
-            href="#D20"
-            title="Datenquellen anzeigen"
+      <footer className="statusbar">
+        <div className="status-group">
+          <span className="status-item status-online">
+            <i className="status-dot" aria-hidden="true" />
+            Lokal gespeichert
+          </span>
+          {p.ready && page !== "D23" && (
+            <>
+              <span className="status-sep" aria-hidden="true" />
+              <a
+                className="sources-link"
+                href="#D20"
+                title="Datenquellen anzeigen"
+              >
+                <Database aria-hidden="true" />
+                Datenquellen
+              </a>
+            </>
+          )}
+          <span className="status-sep" aria-hidden="true" />
+          <span
+            className="paper-status"
+            title="Paper-Modus · Keine Live-Orders"
           >
-            <Database />
-            Datenquellen
+            <ShieldCheck aria-hidden="true" />
+            <b>Nur Simulation</b>
+          </span>
+        </div>
+        <div className="status-group status-end">
+          <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
+            Lizenzen
           </a>
-        )}
-        <b>Nur Simulation</b>
-        <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
-          Lizenzen
-        </a>
-        <a
-          href="https://github.com/Broda24/tapebell/tree/v0.9.5"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Quellcode
-        </a>
-        <Clock p={p} />
+          <span className="status-sep" aria-hidden="true" />
+          <a
+            href="https://github.com/Broda24/tapebell/tree/v0.9.6"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Quellcode
+          </a>
+          <span className="status-sep" aria-hidden="true" />
+          <span className="status-time">
+            <Clock3 aria-hidden="true" />
+            <Clock p={p} />
+          </span>
+        </div>
       </footer>
-        {menu && <Palette page={page} close={() => showMenu(false)} />}
+      {menu && (
+        <Palette
+          page={page}
+          close={() => showMenu(false)}
+          navigate={navigate}
+        />
+      )}
       {notice && (
         <div className="toast" role="status">
           {notice}
@@ -486,8 +845,8 @@ store
       <article className="empty future">
         <h1>Profil nicht verfügbar</h1>
         <p>
-          Prüfe, ob der Browser lokale Daten speichern darf. Vorhandene Daten bleiben
-          erhalten.
+          Prüfe, ob der Browser lokale Daten speichern darf. Vorhandene Daten
+          bleiben erhalten.
         </p>
         <Button onClick={() => location.reload()}>Erneut versuchen</Button>
       </article>,

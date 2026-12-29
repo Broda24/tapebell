@@ -16,6 +16,7 @@ export interface FeatureProps {
   page: Screen;
   p: Profile;
   symbol: string;
+  chartRequest?: { symbol: string };
   simulation?: SimulationContext;
   go: (page: Screen, symbol?: string, simulation?: SimulationContext) => void;
   commit: (profile: Profile) => Promise<boolean>;

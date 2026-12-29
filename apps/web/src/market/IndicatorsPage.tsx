@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, Plus, Search, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Plus, Save, Search, Trash2, X } from "lucide-react";
 import type { InputValue, NativeIndicatorInfo } from "@luxalgo/vela";
-import { Button, Panel, Tool } from "@tapebell/ui";
+import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { ALL_CHART_STYLES, DATA_BOUND_CHART_TYPES } from "./chartTypes";
 import { describeMarketError } from "./client";
@@ -40,6 +40,8 @@ interface IndicatorRow {
   values: Record<string, InputValue>;
 }
 
+type DockTab = "add" | "active" | "style";
+
 /** D04 – Indikatoren und Chartarten auf dem Original-Vela-Chart. */
 export function IndicatorsPage({ p, symbol }: FeatureProps) {
   const navigationSymbol = useNavigationSymbol(symbol, p);
@@ -61,6 +63,9 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
   const [chartSymbol, setChartSymbol] = useState(seedSymbol);
   const [filter, setFilter] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [tab, setTab] = useState<DockTab>("add");
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
@@ -261,31 +266,47 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
 
   return (
     <div className="market-root market-indicators">
-      <div className="market-toolbar">
+      <div className="market-indicators-top">
         <div className="market-row market-grow">
           <h1>Indikatoren</h1>
           <span className="market-symbol-badge">
             {chartSymbol || "Kein Symbol"}
           </span>
           <span className="market-muted market-small">
-            Original Vela™ · {active.length} Indikatoren aktiv
+            {active.length} aktiv
           </span>
         </div>
-        <FeedStatusPill store={store} symbol={chartSymbol || null} p={p} />
+        <div className="market-row market-indicators-top-actions">
+          <FeedStatusPill store={store} symbol={chartSymbol || null} p={p} />
+          <Button
+            className={dockOpen ? "market-dock-toggle active" : "market-dock-toggle"}
+            aria-expanded={dockOpen}
+            onClick={() => setDockOpen((value) => !value)}
+          >
+            <Search />
+            Indikatoren
+          </Button>
+          <Tool
+            label={
+              workspaceOpen
+                ? "Arbeitsbereich schließen"
+                : "Arbeitsbereich & Vorlagen"
+            }
+            aria-expanded={workspaceOpen}
+            onClick={() => setWorkspaceOpen((value) => !value)}
+          >
+            <Save />
+          </Tool>
+        </div>
       </div>
 
       {initError && (
-        <p className="market-error" role="alert">
+        <p className="market-error market-indicators-error" role="alert">
           Chart konnte nicht gestartet werden: {initError}
         </p>
       )}
-      {message && (
-        <div className="market-banner" role="status">
-          <span>{message}</span>
-        </div>
-      )}
 
-      <div className="market-split">
+      <div className="market-indicator-stage">
         <div className="market-chart-frame">
           <div
             className="market-vela market-vela-single"
@@ -293,124 +314,240 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
             aria-label="Vela-Chart mit Indikatoren"
           />
         </div>
-        <aside className="market-side">
-          <Panel title="Chartart">
-            <div className="market-panel-body">
-              <div className="market-style-grid">
-                {ALL_CHART_STYLES.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.description}
-                    className={
-                      style === item.id
-                        ? "market-segment market-segment-active"
-                        : "market-segment"
-                    }
-                    aria-pressed={style === item.id}
-                    onClick={() => chooseStyle(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <p className="market-muted market-small">
-                {ALL_CHART_STYLES.length} Chartarten verfügbar. Die gewählte
-                Chartart wird im Arbeitsbereich gespeichert. Ohne Tick- oder
-                Intrabar-Daten nicht verfügbar:
-              </p>
-              <ul className="market-list market-small market-muted">
-                {DATA_BOUND_CHART_TYPES.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            </div>
-          </Panel>
 
-          <Panel title="Aktive Indikatoren">
-            <div className="market-panel-body">
-              {active.length === 0 && (
-                <p className="market-muted">
-                  Noch keine Indikatoren auf dem Chart.
-                </p>
-              )}
-              {active.map((indicator) => (
-                <div key={indicator.id} className="market-indicator-card">
-                  <div className="market-row market-grow">
-                    <strong>{indicator.title}</strong>
-                    <small className="market-muted">
-                      {indicator.nativeType
-                        ? `Vela nativ · ${indicator.nativeType}`
-                        : `Pine · ${indicator.language ?? "pine"}`}
-                    </small>
-                  </div>
-                  <div className="market-row">
-                    <Tool
-                      label={indicator.visible ? "Ausblenden" : "Einblenden"}
-                      onClick={() => {
-                        const handle = handleById(indicator.id);
-                        if (!handle) return;
-                        handle.setVisible(!handle.visible);
-                        refresh();
-                      }}
-                    >
-                      {indicator.visible ? <Eye /> : <EyeOff />}
-                    </Tool>
-                    <Tool
-                      label={`${indicator.title} entfernen`}
-                      onClick={() => {
-                        handleById(indicator.id)?.remove();
-                        refresh();
-                      }}
-                    >
-                      <Trash2 />
-                    </Tool>
-                    {indicator.inputs.length > 0 && (
-                      <>
-                        <Button
-                          onClick={() => resetIndicatorInputs(indicator)}
-                          title="Alle Parameter auf die Standardwerte des Indikators zurücksetzen"
-                        >
-                          Zurücksetzen
-                        </Button>
-                        <Button
-                          onClick={() => saveIndicatorDefault(indicator)}
-                          title="Aktuelle Parameter als Standard für neue Kopien speichern"
-                        >
-                          Als Standard
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                  {indicator.inputs.length > 0 && (
-                    <div className="market-inputs">
-                      {indicator.inputs.map((input) => {
-                        const value =
-                          indicator.values[input.key] ?? input.defval;
-                        if (input.type === "bool") {
-                          return (
-                            <label key={input.key} className="market-check">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(value)}
-                                onChange={(event) =>
-                                  changeInput(
-                                    indicator.id,
-                                    input,
-                                    event.target.checked,
-                                  )
-                                }
-                              />
-                              {input.title}
-                            </label>
-                          );
+        {message && (
+          <div className="market-indicator-toast" role="status">
+            <span>{message}</span>
+            <Tool label="Meldung schließen" onClick={() => setMessage(null)}>
+              <X />
+            </Tool>
+          </div>
+        )}
+
+        {dockOpen && (
+          <aside
+            className="market-indicator-dock"
+            aria-label="Indikatorenauswahl"
+          >
+            <header className="market-indicator-dock-head">
+              <div
+                className="market-indicator-dock-tabs"
+                role="tablist"
+                aria-label="Indikatoren"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "add"}
+                  className={
+                    tab === "add"
+                      ? "market-dock-tab active"
+                      : "market-dock-tab"
+                  }
+                  onClick={() => setTab("add")}
+                >
+                  Hinzufügen
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "active"}
+                  className={
+                    tab === "active"
+                      ? "market-dock-tab active"
+                      : "market-dock-tab"
+                  }
+                  onClick={() => setTab("active")}
+                >
+                  Aktiv <span>{active.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "style"}
+                  className={
+                    tab === "style"
+                      ? "market-dock-tab active"
+                      : "market-dock-tab"
+                  }
+                  onClick={() => setTab("style")}
+                >
+                  Chartart
+                </button>
+              </div>
+              <Tool
+                label="Indikatorenauswahl schließen"
+                onClick={() => setDockOpen(false)}
+              >
+                <X />
+              </Tool>
+            </header>
+
+            {tab === "add" && (
+              <div className="market-indicator-pane market-indicator-add">
+                <div className="market-mini-search">
+                  <Search />
+                  <input
+                    aria-label="Indikatoren filtern"
+                    placeholder="Suchen"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                  />
+                </div>
+                <div className="market-catalog market-catalog-flat">
+                  {filteredCatalog.length === 0 && (
+                    <p className="market-muted">Keine passenden Indikatoren.</p>
+                  )}
+                  {filteredCatalog.map((item) => (
+                    <div key={item.type} className="market-catalog-row">
+                      <div>
+                        <strong>{item.title}</strong>
+                        <small className="market-muted">
+                          {item.type}
+                          {item.beta ? " · Beta" : ""}
+                          {item.multiInstance ? " · mehrfach" : ""}
+                        </small>
+                      </div>
+                      <Button
+                        disabled={!item.supported || item.present}
+                        title={
+                          !item.supported
+                            ? "Für dieses Symbol nicht unterstützt"
+                            : item.present
+                              ? "Bereits auf dem Chart"
+                              : "Hinzufügen"
                         }
-                        if (input.options && input.options.length > 0) {
+                        onClick={() => addNative(item.type)}
+                      >
+                        <Plus />
+                        {item.present ? "Aktiv" : "Hinzufügen"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <div className="market-indicator-presets">
+                  <Button onClick={() => addScript(EMA_PRESET)}>
+                    <Plus />
+                    EMA 20 (Pine)
+                  </Button>
+                  <Button onClick={() => addScript(RSI_PRESET)}>
+                    <Plus />
+                    RSI 14 (Pine)
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {tab === "active" && (
+              <div className="market-indicator-pane market-indicator-active">
+                {active.length === 0 && (
+                  <p className="market-muted">
+                    Noch keine Indikatoren auf dem Chart.
+                  </p>
+                )}
+                {active.map((indicator) => (
+                  <div key={indicator.id} className="market-indicator-card">
+                    <div className="market-row market-grow">
+                      <strong>{indicator.title}</strong>
+                      <small className="market-muted">
+                        {indicator.nativeType
+                          ? `Vela nativ · ${indicator.nativeType}`
+                          : `Pine · ${indicator.language ?? "pine"}`}
+                      </small>
+                    </div>
+                    <div className="market-row">
+                      <Tool
+                        label={indicator.visible ? "Ausblenden" : "Einblenden"}
+                        onClick={() => {
+                          const handle = handleById(indicator.id);
+                          if (!handle) return;
+                          handle.setVisible(!handle.visible);
+                          refresh();
+                        }}
+                      >
+                        {indicator.visible ? <Eye /> : <EyeOff />}
+                      </Tool>
+                      <Tool
+                        label={`${indicator.title} entfernen`}
+                        onClick={() => {
+                          handleById(indicator.id)?.remove();
+                          refresh();
+                        }}
+                      >
+                        <Trash2 />
+                      </Tool>
+                      {indicator.inputs.length > 0 && (
+                        <>
+                          <Button
+                            onClick={() => resetIndicatorInputs(indicator)}
+                            title="Alle Parameter auf die Standardwerte des Indikators zurücksetzen"
+                          >
+                            Zurücksetzen
+                          </Button>
+                          <Button
+                            onClick={() => saveIndicatorDefault(indicator)}
+                            title="Aktuelle Parameter als Standard für neue Kopien speichern"
+                          >
+                            Als Standard
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    {indicator.inputs.length > 0 && (
+                      <div className="market-inputs">
+                        {indicator.inputs.map((input) => {
+                          const value =
+                            indicator.values[input.key] ?? input.defval;
+                          if (input.type === "bool") {
+                            return (
+                              <label key={input.key} className="market-check">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(value)}
+                                  onChange={(event) =>
+                                    changeInput(
+                                      indicator.id,
+                                      input,
+                                      event.target.checked,
+                                    )
+                                  }
+                                />
+                                {input.title}
+                              </label>
+                            );
+                          }
+                          if (input.options && input.options.length > 0) {
+                            return (
+                              <label key={input.key} className="market-field">
+                                <span>{input.title}</span>
+                                <select
+                                  value={String(value)}
+                                  onChange={(event) =>
+                                    changeInput(
+                                      indicator.id,
+                                      input,
+                                      event.target.value,
+                                    )
+                                  }
+                                >
+                                  {input.options.map((option) => (
+                                    <option key={option} value={option}>
+                                      {option}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            );
+                          }
+                          const numeric =
+                            input.type === "int" || input.type === "float";
                           return (
                             <label key={input.key} className="market-field">
                               <span>{input.title}</span>
-                              <select
+                              <input
+                                type={numeric ? "number" : "text"}
                                 value={String(value)}
+                                step={input.type === "int" ? 1 : "any"}
                                 onChange={(event) =>
                                   changeInput(
                                     indicator.id,
@@ -418,107 +555,67 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                                     event.target.value,
                                   )
                                 }
-                              >
-                                {input.options.map((option) => (
-                                  <option key={option} value={option}>
-                                    {option}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                             </label>
                           );
-                        }
-                        const numeric =
-                          input.type === "int" || input.type === "float";
-                        return (
-                          <label key={input.key} className="market-field">
-                            <span>{input.title}</span>
-                            <input
-                              type={numeric ? "number" : "text"}
-                              value={String(value)}
-                              step={input.type === "int" ? 1 : "any"}
-                              onChange={(event) =>
-                                changeInput(
-                                  indicator.id,
-                                  input,
-                                  event.target.value,
-                                )
-                              }
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
-              <div className="market-row market-wrap">
-                <Button onClick={() => addScript(EMA_PRESET)}>
-                  <Plus />
-                  EMA 20 (Pine)
-                </Button>
-                <Button onClick={() => addScript(RSI_PRESET)}>
-                  <Plus />
-                  RSI 14 (Pine)
-                </Button>
-              </div>
-            </div>
-          </Panel>
-
-          <Panel
-            title={`Indikatoren hinzufügen (${catalog.length})`}
-            action={
-              <div className="market-mini-search">
-                <Search />
-                <input
-                  aria-label="Indikatoren filtern"
-                  placeholder="Suchen"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
-              </div>
-            }
-          >
-            <div className="market-panel-body market-catalog">
-              {filteredCatalog.length === 0 && (
-                <p className="market-muted">Keine passenden Indikatoren.</p>
-              )}
-              {filteredCatalog.map((item) => (
-                <div key={item.type} className="market-catalog-row">
-                  <div>
-                    <strong>{item.title}</strong>
-                    <small className="market-muted">
-                      {item.type}
-                      {item.beta ? " · Beta" : ""}
-                      {item.multiInstance ? " · mehrfach" : ""}
-                    </small>
+                        })}
+                      </div>
+                    )}
                   </div>
-                  <Button
-                    disabled={!item.supported || item.present}
-                    title={
-                      !item.supported
-                        ? "Für dieses Symbol nicht unterstützt"
-                        : item.present
-                          ? "Bereits auf dem Chart"
-                          : "Hinzufügen"
-                    }
-                    onClick={() => addNative(item.type)}
-                  >
-                    <Plus />
-                    {item.present ? "Aktiv" : "Hinzufügen"}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </Panel>
+                ))}
+              </div>
+            )}
 
-          <WorkspaceActions controller={controller} p={p} screenshot={false} />
-        </aside>
+            {tab === "style" && (
+              <div className="market-indicator-pane market-indicator-style">
+                <div className="market-style-grid">
+                  {ALL_CHART_STYLES.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.description}
+                      className={
+                        style === item.id
+                          ? "market-segment market-segment-active"
+                          : "market-segment"
+                      }
+                      aria-pressed={style === item.id}
+                      onClick={() => chooseStyle(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="market-muted market-small">
+                  {ALL_CHART_STYLES.length} Chartarten verfügbar. Ohne Tick-
+                  oder Intrabar-Daten nicht verfügbar:
+                </p>
+                <ul className="market-list market-small market-muted">
+                  {DATA_BOUND_CHART_TYPES.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </aside>
+        )}
+
+        {workspaceOpen && (
+          <div
+            className="market-rail-panel"
+            role="dialog"
+            aria-label="Arbeitsbereich"
+          >
+            <header>
+              <strong>Arbeitsbereich</strong>
+              <Tool label="Schließen" onClick={() => setWorkspaceOpen(false)}>
+                <X />
+              </Tool>
+            </header>
+            <WorkspaceActions controller={controller} p={p} screenshot={false} />
+          </div>
+        )}
       </div>
-      <p className="market-foot market-muted market-small">
-        Indikatorparameter werden im Arbeitsbereich gespeichert und sind über
-        Vorlagen übertragbar. Prüfe eigene Skripte vor der Ausführung.
-      </p>
       <HostSearchModal controller={controller} p={p} />
     </div>
   );

@@ -374,6 +374,7 @@ export function SymbolSearchPanel({
                 <button
                   type="button"
                   className="market-result-main"
+                  title={`${result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt"} · ${result.currency ?? "Währung unbekannt"} · ${assetLabel(result.quoteType ?? result.assetClass)} · Quelle ${result.source}`}
                   onClick={() => onPick?.(result)}
                 >
                   <span className="market-symbol">{result.symbol}</span>
@@ -381,35 +382,32 @@ export function SymbolSearchPanel({
                     {result.name ?? "Name unbekannt"}
                   </span>
                   <span className="market-result-meta">
-                    {result.exchange ??
-                      result.exchangeCode ??
-                      "Handelsplatz unbekannt"}{" "}
-                    · {result.currency ?? "Währung unbekannt"} ·{" "}
-                    {assetLabel(result.quoteType ?? result.assetClass)} · Quelle{" "}
-                    {result.source}
+                    {result.exchange ?? result.exchangeCode ?? "—"}
                   </span>
                 </button>
-                <div className="market-result-actions">
-                  {onAdd && (
-                    <Button
-                      disabled={!addAllowed}
-                      title={
-                        addAllowed
-                          ? "In Watchlist aufnehmen"
-                          : "Bereits in Watchlist oder Liste voll"
-                      }
-                      onClick={() => onAdd(result)}
-                    >
-                      <Plus />
-                      {addLabel}
-                    </Button>
-                  )}
-                  {onOpenChart && (
-                    <Button onClick={() => onOpenChart(result)}>
-                      Im Chart
-                    </Button>
-                  )}
-                </div>
+                {(onAdd || onOpenChart) && (
+                  <div className="market-result-actions">
+                    {onAdd && (
+                      <Button
+                        disabled={!addAllowed}
+                        title={
+                          addAllowed
+                            ? "In Watchlist aufnehmen"
+                            : "Bereits in Watchlist oder Liste voll"
+                        }
+                        onClick={() => onAdd(result)}
+                      >
+                        <Plus />
+                        <span>{addLabel}</span>
+                      </Button>
+                    )}
+                    {onOpenChart && (
+                      <Button onClick={() => onOpenChart(result)}>
+                        Im Chart
+                      </Button>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}

@@ -24,12 +24,16 @@ import {
   Notice,
   PageHeader,
   StatusBadges,
+  auditActionLabel,
   errorMessage,
   formatDateTime,
+  shortHash,
   toolAccessLabel,
+  toolTitle,
   useResource,
   type AssistantSettings,
   type AssistantStatus,
+  type AuditResponse,
   type ClientsResponse,
   type McpClient,
   type McpServer,
@@ -93,6 +97,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
   const status = useResource<AssistantStatus>("assistant/status");
   const clients = useResource<ClientsResponse>("assistant/mcp/clients");
   const servers = useResource<ServersResponse>("assistant/mcp/servers");
+  const audit = useResource<AuditResponse>("assistant/audit?limit=100");
   const [tab, setTab] = useState<"inbound" | "outbound">("inbound");
   const [optInOpen, setOptInOpen] = useState(false);
   const [optInChecked, setOptInChecked] = useState(false);
@@ -130,6 +135,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
     status.reload();
     clients.reload();
     servers.reload();
+    audit.reload();
   }
 
   async function enableMcp(e: FormEvent) {
@@ -507,40 +513,42 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
       )}
 
       {data && !enabled && (
-        <div className="assistant-grid">
-          <section className="assistant-card assistant-optin">
+        <div className="assistant-grid assistant-disabled-grid">
+          <section className="assistant-card assistant-optin assistant-optin-compact">
             <div className="assistant-card-title">
               <span className="assistant-icon">
                 <Server />
               </span>
               <div>
-                <h2>MCP ist standardmäßig deaktiviert</h2>
+                <h2>MCP ist deaktiviert</h2>
                 <p>
-                  Ohne Aktivierung ist der Endpunkt {endpoint} für alle Tokens
-                  gesperrt; es werden keine ausgehenden Verbindungen aufgebaut.
+                  Opt-in erforderlich. Ohne Aktivierung ist der Endpunkt{" "}
+                  {endpoint} für alle Tokens gesperrt; es werden keine
+                  ausgehenden Verbindungen aufgebaut.
                 </p>
               </div>
             </div>
-            <ul className="assistant-list">
+            <ul className="assistant-list assistant-list-compact">
               <li>
                 Eingehend: Clients erhalten nur mit eigenem Token und
                 ausdrücklichem Werkzeugrecht Zugriff.
               </li>
               <li>
-                Ausgehend: nur erlaubte HTTPS-Server mit serverseitig
-                zugeordnetem Secret. Werkzeuge sind zunächst gesperrt;
-                Schreibwerkzeuge bleiben dauerhaft gesperrt.
+                Ausgehend: nur erlaubte HTTPS-Server mit serverseitigem Secret;
+                Schreibwerkzeuge bleiben gesperrt.
               </li>
               <li>
-                Papier-Orderentwürfe sind auch über MCP nur Vorschläge. Jede
-                Übergabe braucht eine Einzelfreigabe in den Freigaben; nichts
-                wird automatisch ausgeführt.
-              </li>
-              <li>
-                Tageskontingent: {data.mcp.dailyLimit} MCP-Werkzeugaufrufe. Bei
-                Erschöpfung klarer Fehler statt kostenpflichtigem Wechsel.
+                Papier-Orderentwürfe sind Vorschläge; Übergabe nur nach
+                Einzelfreigabe. Keine Orderausführung.
               </li>
             </ul>
+            <details className="assistant-details">
+              <summary>Kontingent und Details</summary>
+              <p>
+                Tageskontingent: {data.mcp.dailyLimit} MCP-Werkzeugaufrufe. Bei
+                Erschöpfung klarer Fehler statt kostenpflichtigem Wechsel.
+              </p>
+            </details>
             <div className="assistant-actions">
               <Button
                 className="primary"
@@ -560,22 +568,19 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
             </div>
           </section>
           <aside className="assistant-side">
-            <section className="assistant-card">
-              <h2>Getrennte Richtungen</h2>
+            <details className="assistant-card assistant-details-card" open>
+              <summary>Getrennte Richtungen und Zugangsdaten</summary>
               <p>
                 Eingehende Clients und ausgehende Server werden getrennt
                 konfiguriert, getrennt freigegeben und getrennt widerrufen.
                 Rechteentzug wirkt sofort für neue Aufrufe.
               </p>
-            </section>
-            <section className="assistant-card">
-              <h2>Zugangsdaten</h2>
               <p>
                 Externe Secrets bleiben auf dem Server und werden der exakten
                 Ziel-URL zugeordnet. Im Browser werden weder Secret-Namen noch
                 Secrets gewählt oder gespeichert.
               </p>
-            </section>
+            </details>
           </aside>
         </div>
       )}
@@ -656,16 +661,19 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                     {` ${data.mcp.remaining} verbleibend`}
                   </dd>
                 </dl>
-                <div className="assistant-pine-head">
-                  <strong>Verbindungsbeispiel</strong>
-                  <Button onClick={() => void copyText(snippet, "snippet")}>
-                    {copied === "snippet" ? <Check /> : <Copy />}
-                    {copied === "snippet" ? "Kopiert" : "Beispiel kopieren"}
-                  </Button>
-                </div>
-                <pre className="assistant-code assistant-snippet">
-                  {snippet}
-                </pre>
+                <details className="assistant-details assistant-snippet-details">
+                  <summary>Verbindungsbeispiel und Header</summary>
+                  <div className="assistant-pine-head">
+                    <strong>Verbindungsbeispiel</strong>
+                    <Button onClick={() => void copyText(snippet, "snippet")}>
+                      {copied === "snippet" ? <Check /> : <Copy />}
+                      {copied === "snippet" ? "Kopiert" : "Beispiel kopieren"}
+                    </Button>
+                  </div>
+                  <pre className="assistant-code assistant-snippet">
+                    {snippet}
+                  </pre>
+                </details>
                 <Notice tone="info">
                   Nur freigegebene Werkzeuge werden gelistet und ausgeführt.
                   Content-Type und Accept müssen JSON und text/event-stream
@@ -712,103 +720,115 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                     </p>
                   </div>
                 )}
-                {clients.data?.items.map((client) => (
-                  <article
-                    key={client.id}
-                    className={`assistant-card assistant-mcp-client${client.active ? "" : " assistant-muted"}`}
-                  >
-                    <header className="assistant-approval-head">
-                      <div className="assistant-badges">
-                        <Badge tone={client.active ? "ok" : "neutral"}>
-                          {client.active ? "Aktiv" : "Widerrufen"}
-                        </Badge>
-                        <strong>{client.name}</strong>
-                        <code>{client.tokenPrefix}…</code>
-                      </div>
-                      {client.active && (
-                        <Button
-                          disabled={isBusy}
-                          onClick={() => setRevokeClientTarget(client)}
-                        >
-                          <Unplug />
-                          Widerrufen
-                        </Button>
-                      )}
-                    </header>
-                    <small>
-                      Erstellt {formatDateTime(client.createdAt, p)} · Zuletzt
-                      verwendet{" "}
-                      {client.lastUsedAt
-                        ? formatDateTime(client.lastUsedAt, p)
-                        : "noch nie"}
-                      {client.revokedAt
-                        ? ` · Widerrufen ${formatDateTime(client.revokedAt, p)}`
-                        : ""}
-                    </small>
-                    {client.active ? (
-                      <div className="assistant-permission-list">
-                        <h3>Werkzeugrechte dieses Clients</h3>
-                        {data.tools.map((tool) => {
-                          const granted = client.permissions.includes(
-                            tool.name,
-                          );
-                          const draft = tool.access === "draft";
-                          return (
-                            <div
-                              key={tool.name}
-                              className="assistant-permission-row assistant-permission-compact"
-                            >
-                              <div>
-                                <div className="assistant-badges">
-                                  <strong>{tool.title}</strong>
-                                  <code>{tool.name}</code>
-                                  <Badge tone={draft ? "warn" : "neutral"}>
-                                    {toolAccessLabel(tool)}
-                                  </Badge>
-                                  <Badge tone={granted ? "ok" : "neutral"}>
-                                    {granted ? "Erteilt" : "Nicht erteilt"}
-                                  </Badge>
+                {clients.data?.items.map((client) => {
+                  const grantedCount = data.tools.filter((tool) =>
+                    client.permissions.includes(tool.name),
+                  ).length;
+                  return (
+                    <article
+                      key={client.id}
+                      className={`assistant-card assistant-mcp-client${client.active ? "" : " assistant-muted"}`}
+                    >
+                      <header className="assistant-approval-head">
+                        <div className="assistant-badges">
+                          <Badge tone={client.active ? "ok" : "neutral"}>
+                            {client.active ? "Aktiv" : "Widerrufen"}
+                          </Badge>
+                          <strong>{client.name}</strong>
+                          <code>{client.tokenPrefix}…</code>
+                        </div>
+                        {client.active && (
+                          <Button
+                            disabled={isBusy}
+                            onClick={() => setRevokeClientTarget(client)}
+                          >
+                            <Unplug />
+                            Widerrufen
+                          </Button>
+                        )}
+                      </header>
+                      <small>
+                        Erstellt {formatDateTime(client.createdAt, p)} · Zuletzt
+                        verwendet{" "}
+                        {client.lastUsedAt
+                          ? formatDateTime(client.lastUsedAt, p)
+                          : "noch nie"}
+                        {client.revokedAt
+                          ? ` · Widerrufen ${formatDateTime(client.revokedAt, p)}`
+                          : ""}
+                      </small>
+                      {client.active ? (
+                        <details className="assistant-details assistant-client-rights">
+                          <summary>
+                            Werkzeugrechte dieses Clients ({grantedCount} von{" "}
+                            {data.tools.length} erteilt)
+                          </summary>
+                          <div className="assistant-permission-list">
+                            <h3>Werkzeugrechte dieses Clients</h3>
+                            {data.tools.map((tool) => {
+                              const granted = client.permissions.includes(
+                                tool.name,
+                              );
+                              const draft = tool.access === "draft";
+                              return (
+                                <div
+                                  key={tool.name}
+                                  className="assistant-permission-row assistant-permission-compact"
+                                >
+                                  <div>
+                                    <div className="assistant-badges">
+                                      <strong>{tool.title}</strong>
+                                      <code>{tool.name}</code>
+                                      <Badge tone={draft ? "warn" : "neutral"}>
+                                        {toolAccessLabel(tool)}
+                                      </Badge>
+                                      <Badge tone={granted ? "ok" : "neutral"}>
+                                        {granted ? "Erteilt" : "Nicht erteilt"}
+                                      </Badge>
+                                    </div>
+                                    <p>{tool.description}</p>
+                                  </div>
+                                  <Button
+                                    className={granted ? "" : "primary"}
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void toggleClientPermission(
+                                        client,
+                                        tool.name,
+                                        !granted,
+                                      )
+                                    }
+                                  >
+                                    {granted ? <ShieldOff /> : <ShieldCheck />}
+                                    {granted
+                                      ? draft
+                                        ? "Vorschlag entziehen"
+                                        : "Leserecht entziehen"
+                                      : draft
+                                        ? "Vorschlag erlauben"
+                                        : "Leserecht erteilen"}
+                                  </Button>
                                 </div>
-                                <p>{tool.description}</p>
-                              </div>
-                              <Button
-                                className={granted ? "" : "primary"}
-                                disabled={isBusy}
-                                onClick={() =>
-                                  void toggleClientPermission(
-                                    client,
-                                    tool.name,
-                                    !granted,
-                                  )
-                                }
-                              >
-                                {granted ? <ShieldOff /> : <ShieldCheck />}
-                                {granted
-                                  ? draft
-                                    ? "Vorschlag entziehen"
-                                    : "Leserecht entziehen"
-                                  : draft
-                                    ? "Vorschlag erlauben"
-                                    : "Leserecht erteilen"}
-                              </Button>
-                            </div>
-                          );
-                        })}
-                        <small>
-                          Ein Vorschlagsrecht erlaubt nur offene
-                          Freigabevorschläge. Die Übergabe an die Orderprüfung
-                          braucht eine Einzelfreigabe; eine direkte Order- oder
-                          Simulationsausführung gibt es nicht.
-                        </small>
-                      </div>
-                    ) : (
-                      <p>
-                        Dieser Client ist widerrufen. Token und Rechte sind
-                        ungültig; die Historie bleibt im Audit erhalten.
-                      </p>
-                    )}
-                  </article>
-                ))}
+                              );
+                            })}
+                            <small>
+                              Ein Vorschlagsrecht erlaubt nur offene
+                              Freigabevorschläge. Die Übergabe an die
+                              Orderprüfung braucht eine Einzelfreigabe; eine
+                              direkte Order- oder Simulationsausführung gibt es
+                              nicht.
+                            </small>
+                          </div>
+                        </details>
+                      ) : (
+                        <p>
+                          Dieser Client ist widerrufen. Token und Rechte sind
+                          ungültig; die Historie bleibt im Audit erhalten.
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
               </section>
 
               <section className="assistant-card">
@@ -1107,6 +1127,105 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
               })}
             </section>
           )}
+
+          <section
+            className="assistant-card assistant-mcp-audit"
+            aria-label="Auditprotokoll"
+          >
+            <div className="assistant-section-head">
+              <div>
+                <h2>Auditprotokoll</h2>
+                <small>
+                  Append-only, neueste 100 Ereignisse zu MCP-Clients,
+                  Serverrechten und Aufrufen. Keine Tokens, Secrets, Prompts
+                  oder Argumente.
+                </small>
+              </div>
+              <Button onClick={audit.reload} disabled={audit.loading}>
+                <RefreshCw />
+                Aktualisieren
+              </Button>
+            </div>
+            {audit.loading && !audit.data && (
+              <LoadingLine label="Auditprotokoll wird geladen …" />
+            )}
+            {audit.error && (
+              <ErrorPanel message={audit.error} onRetry={audit.reload} />
+            )}
+            {audit.data && !audit.data.items.length && (
+              <div className="assistant-empty">
+                <p>Noch keine Auditereignisse vorhanden.</p>
+              </div>
+            )}
+            {audit.data && audit.data.items.length > 0 && (
+              <div className="assistant-table-wrap">
+                <table className="assistant-table">
+                  <thead>
+                    <tr>
+                      <th>Zeit</th>
+                      <th>Aktion</th>
+                      <th>Entscheidung</th>
+                      <th>Akteur</th>
+                      <th>Werkzeug / Vorschlag</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {audit.data.items.map((event) => (
+                      <tr key={event.id}>
+                        <td>{formatDateTime(event.createdAt, p)}</td>
+                        <td>{auditActionLabel(event.action)}</td>
+                        <td>
+                          <Badge
+                            tone={
+                              [
+                                "denied",
+                                "error",
+                                "rejected",
+                                "tool_error",
+                              ].includes(event.decision)
+                                ? "danger"
+                                : [
+                                      "success",
+                                      "approved",
+                                      "granted",
+                                      "consumed",
+                                    ].includes(event.decision)
+                                  ? "ok"
+                                  : event.decision === "pending"
+                                    ? "warn"
+                                    : "neutral"
+                            }
+                          >
+                            {event.decision}
+                          </Badge>
+                        </td>
+                        <td>
+                          {event.actor === "ai"
+                            ? "KI-Copilot"
+                            : event.actor.startsWith("mcp:")
+                              ? "MCP-Client"
+                              : "Eigentümer"}
+                        </td>
+                        <td>
+                          {event.tool ? toolTitle(data.tools, event.tool) : "—"}
+                          {event.approvalId && (
+                            <small>
+                              {" "}
+                              · Vorschlag {shortHash(event.approvalId)}
+                            </small>
+                          )}
+                        </td>
+                        <td>
+                          <code>{JSON.stringify(event.detail)}</code>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </>
       )}
 

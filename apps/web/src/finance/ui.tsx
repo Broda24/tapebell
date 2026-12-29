@@ -80,3 +80,32 @@ export function FinNotice({
     </div>
   );
 }
+
+export function FinTabs<T extends string>({
+  label,
+  items,
+  active,
+  onChange,
+}: {
+  label: string;
+  items: Array<{ id: T; label: string }>;
+  active: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div className="fin-tabs" role="tablist" aria-label={label}>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="tab"
+          aria-selected={active === item.id}
+          className={active === item.id ? "fin-tab-active" : ""}
+          onClick={() => onChange(item.id)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}

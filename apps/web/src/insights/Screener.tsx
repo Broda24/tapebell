@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, ListFilter, Plus, Save, Trash2 } from "lucide-react";
+import {
+  ArrowUpRight,
+  ListFilter,
+  Pencil,
+  Plus,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type FeatureProps } from "../feature";
 import { Sparkline } from "./charts";
@@ -10,6 +18,7 @@ import {
   fmtDate,
   fmtNumber,
   fmtSignedPercent,
+  displayError,
   messageOf,
   openChart,
   operatorLabel,
@@ -36,6 +45,7 @@ import {
   ErrorNote,
   EmptyState,
   GapList,
+  InsightsTabs,
   Loading,
   PanelHeader,
   SourceList,
@@ -117,6 +127,22 @@ const FIELD_DEFS: {
 
 const FIELD_MAP = new Map(FIELD_DEFS.map((def) => [def.field, def]));
 const OPERATORS: ScreenerOperator[] = ["gt", "gte", "lt", "lte", "eq", "neq"];
+
+function conditionChipText(
+  condition: ScreenerCondition,
+  locale: string,
+): string {
+  const def = FIELD_MAP.get(condition.field);
+  const label = def?.label ?? condition.field;
+  const numeric = Number(condition.value);
+  const value =
+    typeof condition.value === "boolean"
+      ? condition.value
+        ? "ja"
+        : "nein"
+      : `${fmtNumber(numeric, locale, Number.isInteger(numeric) ? 0 : 2)}${def?.unit && def.unit !== "Währung" ? ` ${def.unit}` : ""}`;
+  return `${label} ${operatorLabel(condition.operator)} ${value}`;
+}
 
 function defaultRule(): ScreenerRule {
   return {
@@ -396,18 +422,14 @@ function ScreenerResults({
             Universum.
           </p>
         )}
-        {error && (
+        {(error || (result?.status === "failed" && result.error)) && (
           <ErrorNote
-            message={error}
+            message={
+              error ??
+              `Lauf nach ${result?.coverage.batches ?? 0} Batches fehlgeschlagen: ${result?.error ?? ""}`
+            }
             onRetry={onRetry}
-            stale={Boolean(result)}
-          />
-        )}
-        {result?.status === "failed" && result.error && (
-          <ErrorNote
-            message={`Lauf nach ${result.coverage.batches} Batches fehlgeschlagen: ${result.error}`}
-            onRetry={onRetry}
-            stale={result.partial}
+            stale={Boolean(result?.partial)}
           />
         )}
         {result?.status === "cancelled" && (
@@ -617,6 +639,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
   const [deleting, setDeleting] = useState(false);
   const [formMessage, setFormMessage] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
   const runSeq = useRef(0);
   const runAbortRef = useRef<AbortController | null>(null);
   const pineClientRef = useRef<PineFilterClient | null>(null);
@@ -753,6 +776,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
     setActiveRevision(screen.revision);
     setFormError(null);
     setFormMessage("");
+    setEditorOpen(false);
     void runRule(next);
   }
 
@@ -765,6 +789,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
     setFormError(null);
     setRunError(null);
     setFormMessage("");
+    setEditorOpen(true);
   }
 
   function patchCondition(index: number, patch: Partial<ScreenerCondition>) {
@@ -856,6 +881,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       setRunError(problem);
       return;
     }
+    setEditorOpen(false);
     await runRule(rule);
   }
 
@@ -912,7 +938,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
           "Der Server hat die Regel abgelehnt. Bitte Bedingungen, Pine-Skript, Bestätigung, Sortierung und Limit prüfen.",
         );
       } else {
-        setFormError(`Speichern fehlgeschlagen: ${message}`);
+        setFormError(`Speichern fehlgeschlagen: ${displayError(message)}`);
       }
     } finally {
       setSaving(false);
@@ -938,7 +964,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       setFormError(
         message.includes("(409)")
           ? "Löschen wegen Konflikt abgelehnt: Der Screen wurde inzwischen geändert. Liste wurde neu geladen."
-          : `Löschen fehlgeschlagen: ${message}`,
+          : `Löschen fehlgeschlagen: ${displayError(message)}`,
       );
       if (message.includes("(409)") || message.includes("(404)"))
         screensResource.reload();
@@ -968,71 +994,56 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       ? validatePineFilterSourceClient(pineUi.source)
       : null;
 
+  const activeScreen = savedScreens.find((screen) => screen.id === activeId);
+
   return (
     <div className="insights-root insights-page insights-screener">
-      <header className="insights-page-head">
-        <div>
+      <InsightsTabs page="D09" go={go} />
+      <header className="insights-page-head insights-compact-head">
+        <div className="insights-headline">
           <h1>Screener</h1>
-          <p>
-            Watchlist oder Marktuniversum mit Bedingungen und optional einem
-            eigenen geprüften Pine-Filter durchsuchen. Regeln werden gespeichert;
-            Datenlücken bleiben je Abschnitt sichtbar.
-          </p>
+          <span className="insights-head-meta">
+            Regeln auf Watchlist oder Marktuniversum anwenden
+          </span>
         </div>
         <div className="insights-page-actions">
+          {activeScreen ? (
+            <Badge tone="info">Revision {activeScreen.revision}</Badge>
+          ) : (
+            <Badge tone="neutral">Neue Regel</Badge>
+          )}
           <Button type="button" onClick={() => go("D08")}>
             Märkte <ArrowUpRight aria-hidden="true" />
-          </Button>
-          <Button type="button" onClick={() => go("D00")}>
-            Dashboard <ArrowUpRight aria-hidden="true" />
           </Button>
         </div>
       </header>
 
       <div className="insights-screener-layout">
-        <section
-          className="insights-card insights-screener-builder"
-          aria-label="Regel bearbeiten"
+        <aside
+          className="insights-card insights-saved-screens"
+          aria-label="Gespeicherte Strategien"
         >
           <PanelHeader
-            title="Regel"
-            subtitle="Bedingungen, optionaler Pine-Filter, Universum und Sortierung"
+            title="Strategien"
+            subtitle={`${savedScreens.length} gespeichert`}
             actions={
-              activeId ? (
-                <Badge tone="info">Revision {activeRevision}</Badge>
-              ) : (
-                <Badge tone="neutral">Neu</Badge>
-              )
+              <Button
+                type="button"
+                className="insights-small-btn"
+                onClick={startNew}
+              >
+                <Plus aria-hidden="true" /> Neu
+              </Button>
             }
           />
-          <div className="insights-card-body insights-form">
-            <label className="insights-field">
-              <span>Gespeicherter Screen</span>
-              <select
-                value={activeId ?? ""}
-                onChange={(event) => {
-                  const id = event.target.value;
-                  if (!id) {
-                    startNew();
-                    return;
-                  }
-                  const found = savedScreens.find((screen) => screen.id === id);
-                  if (found) loadScreen(found);
-                }}
-                aria-label="Gespeicherten Screen wählen"
-              >
-                <option value="">— Neue Regel —</option>
-                {savedScreens.map((screen) => (
-                  <option key={screen.id} value={screen.id}>
-                    {screen.name} (Rev. {screen.revision})
-                    {screen.rule.pine ? " · Pine" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className="insights-card-body insights-saved-list">
+            {screensResource.loading && !screensResource.data && (
+              <Loading label="Screens werden geladen …" />
+            )}
             {screensResource.error && (
               <p className="insights-inline-gap" role="note">
-                Gespeicherte Screens nicht verfügbar: {screensResource.error}{" "}
+                Gespeicherte Screens nicht verfügbar:{" "}
+                {displayError(screensResource.error)}{" "}
                 <Button
                   type="button"
                   className="insights-small-btn"
@@ -1042,402 +1053,124 @@ export function InsightsScreener({ p, go }: FeatureProps) {
                 </Button>
               </p>
             )}
-            {savedScreens.length === 0 &&
-              !screensResource.loading &&
-              !screensResource.error && (
-                <p className="insights-fineprint">
-                  Noch keine gespeicherten Screens. Speichere die erste Regel,
-                  damit das Dashboard Chancen daraus ableiten kann.
-                </p>
+            {!screensResource.loading &&
+              !screensResource.error &&
+              savedScreens.length === 0 && (
+                <EmptyState
+                  icon={<ListFilter aria-hidden="true" />}
+                  title="Noch keine Strategien."
+                >
+                  Speichere eine Regel, damit sie hier erscheint und im
+                  Dashboard Chancen liefert.
+                </EmptyState>
               )}
+            {savedScreens.length > 0 && (
+              <ul className="insights-saved-ul">
+                {savedScreens.map((screen) => {
+                  const rule = screen.rule;
+                  const active = screen.id === activeId;
+                  return (
+                    <li key={screen.id}>
+                      <button
+                        type="button"
+                        className={
+                          active
+                            ? "insights-saved-item insights-saved-item-active"
+                            : "insights-saved-item"
+                        }
+                        onClick={() => loadScreen(screen)}
+                        aria-current={active ? "true" : undefined}
+                      >
+                        <span className="insights-saved-name">
+                          {screen.name}
+                        </span>
+                        <span className="insights-saved-meta">
+                          {rule.universe === "market" ? "Markt" : "Watchlist"}{" "}
+                          ·{" "}
+                          {rule.pine
+                            ? "Pine-Filter"
+                            : `${rule.conditions.length} Bedingung${rule.conditions.length === 1 ? "" : "en"}`}{" "}
+                          · Rev. {screen.revision}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </aside>
 
-            <label className="insights-field">
-              <span>Name</span>
-              <input
-                type="text"
-                value={name}
-                maxLength={80}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="z. B. Ausbruch mit Volumen"
-              />
-            </label>
-
-            <div className="insights-form-grid">
-              <label className="insights-field">
-                <span>Universum</span>
-                <select
-                  value={draft.universe}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      universe: event.target.value as ScreenerRule["universe"],
-                    })
-                  }
+        <div className="insights-screener-main">
+          <section
+            className="insights-card insights-screener-chips"
+            aria-label="Aktive Filter"
+          >
+            <div className="insights-chip-row">
+              <span className="insights-chip-label">Filter</span>
+              <Badge tone="info">
+                {draft.universe === "market" ? "Marktuniversum" : "Watchlist"}
+              </Badge>
+              <Badge tone="neutral">
+                {draft.match === "all" ? "alle Bedingungen" : "mindestens eine"}
+              </Badge>
+              {draft.conditions.map((condition, index) => (
+                <span
+                  className="insights-filter-chip"
+                  key={`${index}-${condition.field}`}
                 >
-                  <option value="watchlist">
-                    Watchlist ({p.watchlist.length} Symbole)
-                  </option>
-                  <option value="market">
-                    Marktuniversum (alle Titel, paginiert)
-                  </option>
-                </select>
-              </label>
-              <label className="insights-field">
-                <span>Verknüpfung</span>
-                <select
-                  value={draft.match}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      match: event.target.value as ScreenerRule["match"],
-                    })
-                  }
-                >
-                  <option value="all">Alle Bedingungen (UND)</option>
-                  <option value="any">Mindestens eine (ODER)</option>
-                </select>
-              </label>
-            </div>
-
-            <fieldset className="insights-conditions">
-              <legend>
-                Bedingungen ({draft.conditions.length}/8
-                {pineUi.enabled ? " · mit Pine optional" : ""})
-              </legend>
-              {draft.conditions.map((condition, index) => {
-                const def = FIELD_MAP.get(condition.field);
-                const booleanField = def?.kind === "boolean";
-                return (
-                  <div
-                    className="insights-condition-row"
-                    key={`${index}-${condition.field}`}
+                  {conditionChipText(condition, profile.locale)}
+                  <button
+                    type="button"
+                    aria-label={`${conditionChipText(condition, profile.locale)} entfernen`}
+                    disabled={
+                      draft.conditions.length <= 1 && !pineUi.enabled
+                    }
+                    onClick={() => removeCondition(index)}
                   >
-                    <label className="insights-field">
-                      <span className="insights-sr">Feld {index + 1}</span>
-                      <select
-                        value={condition.field}
-                        onChange={(event) =>
-                          patchCondition(index, {
-                            field: event.target.value as ScreenerField,
-                          })
-                        }
-                        aria-label={`Feld der Bedingung ${index + 1}`}
-                      >
-                        {FIELD_DEFS.map((option) => (
-                          <option key={option.field} value={option.field}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="insights-field insights-condition-op">
-                      <span className="insights-sr">Operator {index + 1}</span>
-                      <select
-                        value={condition.operator}
-                        onChange={(event) =>
-                          patchCondition(index, {
-                            operator: event.target.value as ScreenerOperator,
-                          })
-                        }
-                        aria-label={`Operator der Bedingung ${index + 1}`}
-                      >
-                        {(booleanField
-                          ? (["eq", "neq"] as ScreenerOperator[])
-                          : OPERATORS
-                        ).map((op) => (
-                          <option key={op} value={op}>
-                            {operatorLabel(op)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {booleanField ? (
-                      <label className="insights-field">
-                        <span className="insights-sr">Wert {index + 1}</span>
-                        <select
-                          value={condition.value === true ? "true" : "false"}
-                          onChange={(event) =>
-                            patchCondition(index, {
-                              value: event.target.value === "true",
-                            })
-                          }
-                          aria-label={`Wert der Bedingung ${index + 1}`}
-                        >
-                          <option value="true">ja</option>
-                          <option value="false">nein</option>
-                        </select>
-                      </label>
-                    ) : (
-                      <label className="insights-field">
-                        <span className="insights-sr">Wert {index + 1}</span>
-                        <input
-                          type="number"
-                          step="any"
-                          inputMode="decimal"
-                          value={
-                            Number.isFinite(Number(condition.value))
-                              ? Number(condition.value)
-                              : ""
-                          }
-                          onChange={(event) =>
-                            patchCondition(index, {
-                              value:
-                                event.target.value === ""
-                                  ? Number.NaN
-                                  : Number(event.target.value),
-                            })
-                          }
-                          aria-label={`Wert der Bedingung ${index + 1}`}
-                        />
-                      </label>
-                    )}
-                    <Tool
-                      label={`Bedingung ${index + 1} entfernen`}
-                      disabled={draft.conditions.length <= 1 && !pineUi.enabled}
-                      onClick={() => removeCondition(index)}
-                    >
-                      <Trash2 aria-hidden="true" />
-                    </Tool>
-                  </div>
-                );
-              })}
+                    <X aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              {pineUi.enabled && (
+                <span className="insights-filter-chip insights-filter-chip-pine">
+                  Pine
+                  {pineUi.plot ? ` „${pineUi.plot}“` : ""}{" "}
+                  {operatorLabel(pineUi.operator)}{" "}
+                  {fmtNumber(pineUi.value, profile.locale, 2)}
+                  {!pineUi.attested ? " · unbestätigt" : ""}
+                </span>
+              )}
+              <button
+                type="button"
+                className="insights-chip-add"
+                disabled={draft.conditions.length >= 8}
+                onClick={() => {
+                  addCondition();
+                  setEditorOpen(true);
+                }}
+              >
+                <Plus aria-hidden="true" /> Filter
+              </button>
+              <span className="insights-chip-spacer" />
+              <span className="insights-chip-sort">
+                Sortierung:{" "}
+                {FIELD_MAP.get(draft.sort.field)?.label ?? draft.sort.field}{" "}
+                {draft.sort.direction === "desc" ? "↓" : "↑"} · Limit{" "}
+                {Number.isFinite(draft.limit) ? draft.limit : "—"}
+              </span>
               <Button
                 type="button"
                 className="insights-small-btn"
-                disabled={draft.conditions.length >= 8}
-                onClick={addCondition}
+                onClick={() => setEditorOpen((value) => !value)}
+                aria-expanded={editorOpen}
               >
-                <Plus aria-hidden="true" /> Bedingung hinzufügen
+                <Pencil aria-hidden="true" />{" "}
+                {editorOpen ? "Editor schließen" : "Filter bearbeiten"}
               </Button>
-              <p className="insights-fineprint">
-                Prozentwerte als Zahl eingeben (z. B. 2 für 2 %). Das
-                20-Tage-Hoch und das Volumenverhältnis vergleichen mit den 20
-                abgeschlossenen Handelstagen vor der letzten Bar.
-              </p>
-            </fieldset>
-
-            <fieldset className="insights-pine-box">
-              <legend>Eigener Pine-Filter</legend>
-              <label className="insights-check">
-                <input
-                  type="checkbox"
-                  checked={pineUi.enabled}
-                  onChange={(event) => togglePine(event.target.checked)}
-                />
-                <span>Pine-Filter aktivieren (optional)</span>
-              </label>
-              {pineUi.enabled && (
-                <>
-                  <label className="insights-field">
-                    <span>Vorlage oder eigenes Skript</span>
-                    <select
-                      value={pineUi.presetId || "custom"}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        if (value === "custom") {
-                          setPineUi({ ...pineUi, presetId: "custom" });
-                          return;
-                        }
-                        const preset = PINE_FILTER_PRESETS.find(
-                          (item) => item.id === value,
-                        );
-                        if (preset) applyPreset(preset);
-                      }}
-                      aria-label="Pine-Filter-Vorlage wählen"
-                    >
-                      <option value="custom">Eigenes Skript</option>
-                      {PINE_FILTER_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <p className="insights-fineprint">
-                    {PINE_FILTER_PRESETS.find(
-                      (preset) => preset.id === pineUi.presetId,
-                    )?.description ??
-                      "Eigenes indicator()-Skript mit plot(); keine imports, kein request.*, keine Alerts, kein Netzwerk."}
-                  </p>
-                  <label className="insights-field">
-                    <span>Pine-Quelltext (eigenes, geprüftes Skript)</span>
-                    <textarea
-                      className="insights-pine-source"
-                      value={pineUi.source}
-                      rows={9}
-                      spellCheck={false}
-                      autoComplete="off"
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        setPineUi({
-                          ...pineUi,
-                          source: next,
-                          presetId: presetIdForSource(next),
-                          attested: false,
-                        });
-                      }}
-                      aria-label="Pine-Filter-Quelltext"
-                    />
-                  </label>
-                  <div className="insights-form-grid insights-form-grid-3">
-                    <label className="insights-field">
-                      <span>Plot-Titel (optional)</span>
-                      <input
-                        type="text"
-                        value={pineUi.plot}
-                        maxLength={PINE_FILTER_LIMITS.maxPlotLength}
-                        placeholder="z. B. Signal"
-                        onChange={(event) =>
-                          setPineUi({ ...pineUi, plot: event.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="insights-field">
-                      <span>Ausgabe</span>
-                      <select
-                        value={pineUi.operator}
-                        onChange={(event) =>
-                          setPineUi({
-                            ...pineUi,
-                            operator: event.target.value as ScreenerOperator,
-                          })
-                        }
-                      >
-                        {OPERATORS.map((op) => (
-                          <option key={op} value={op}>
-                            {operatorLabel(op)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="insights-field">
-                      <span>Schwelle</span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={
-                          Number.isFinite(pineUi.value) ? pineUi.value : ""
-                        }
-                        onChange={(event) =>
-                          setPineUi({
-                            ...pineUi,
-                            value:
-                              event.target.value === ""
-                                ? Number.NaN
-                                : Number(event.target.value),
-                          })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label className="insights-check insights-pine-attest">
-                    <input
-                      type="checkbox"
-                      checked={pineUi.attested}
-                      onChange={(event) =>
-                        setPineUi({
-                          ...pineUi,
-                          attested: event.target.checked,
-                        })
-                      }
-                    />
-                    <span>
-                      Ich bestätige: Das Skript ist mein eigenes oder von mir
-                      geprüft; keine fremden oder ungeprüften KI-Skripte, keine
-                      Zugriffe auf andere Symbole/Timeframes.
-                    </span>
-                  </label>
-                  {pineSourceProblem && (
-                    <p className="insights-inline-gap" role="alert">
-                      {pineSourceProblem}
-                    </p>
-                  )}
-                  <p className="insights-fineprint">
-                    Der Filter wird je Kandidat auf Tagesbars berechnet. Der
-                    letzte Wert des gewählten Plots wird gegen die Schwelle
-                    geprüft. Timeout oder „Abbrechen“ beendet die Berechnung
-                    sofort; Fehler, fehlende Bars und Timeouts erscheinen als
-                    Datenlücken.
-                  </p>
-                </>
-              )}
-            </fieldset>
-
-            <div className="insights-form-grid insights-form-grid-3">
-              <label className="insights-field">
-                <span>Sortierung</span>
-                <select
-                  value={draft.sort.field}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      sort: {
-                        ...draft.sort,
-                        field: event.target.value as ScreenerField,
-                      },
-                    })
-                  }
-                >
-                  {FIELD_DEFS.map((option) => (
-                    <option key={option.field} value={option.field}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="insights-field">
-                <span>Richtung</span>
-                <select
-                  value={draft.sort.direction}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      sort: {
-                        ...draft.sort,
-                        direction: event.target.value as "asc" | "desc",
-                      },
-                    })
-                  }
-                >
-                  <option value="desc">absteigend</option>
-                  <option value="asc">aufsteigend</option>
-                </select>
-              </label>
-              <label className="insights-field">
-                <span>Limit</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  step={1}
-                  value={Number.isFinite(draft.limit) ? draft.limit : ""}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      limit:
-                        event.target.value === ""
-                          ? Number.NaN
-                          : Math.trunc(Number(event.target.value)),
-                    })
-                  }
-                />
-              </label>
-            </div>
-
-            {formError && (
-              <p className="insights-inline-gap" role="alert">
-                {formError}
-              </p>
-            )}
-            {formMessage && (
-              <p className="insights-inline-ok" role="status">
-                {formMessage}
-              </p>
-            )}
-            <div className="insights-item-actions">
               <Button
                 type="button"
-                className="primary"
+                className="primary insights-small-btn"
                 disabled={running}
                 onClick={() => void execute()}
               >
@@ -1446,67 +1179,498 @@ export function InsightsScreener({ p, go }: FeatureProps) {
               {running && (
                 <Button
                   type="button"
-                  className="insights-danger-quiet"
+                  className="insights-small-btn insights-danger-quiet"
                   onClick={cancelRun}
                 >
                   Abbrechen
                 </Button>
               )}
-              <Button
-                type="button"
-                disabled={saving}
-                onClick={() => void saveScreen()}
-              >
-                <Save aria-hidden="true" />{" "}
-                {saving
-                  ? "Wird gespeichert …"
-                  : activeId
-                    ? "Änderung speichern"
-                    : "Regel speichern"}
-              </Button>
-              {activeId && (
-                <Button
-                  type="button"
-                  className="insights-danger-quiet"
-                  disabled={deleting || saving}
-                  onClick={() => void deleteScreen()}
-                >
-                  <Trash2 aria-hidden="true" />{" "}
-                  {deleting ? "Wird gelöscht …" : "Löschen"}
-                </Button>
-              )}
-              <Button
-                type="button"
-                disabled={saving || deleting}
-                onClick={startNew}
-              >
-                Neue Regel
-              </Button>
             </div>
-            <p className="insights-fineprint">
-              Vollmarkt: Das Universum wird in kleinen Abschnitten gelesen.
-              Nach 5 Minuten stoppt der Lauf mit Zwischenstand und
-              ausdrücklichem „Fortsetzen“; „Abbrechen“ stoppt sofort. Das
-              Dashboard zeigt Pine-Regeln nur auf ausdrückliche Anforderung für
-              die Watchlist.
-            </p>
-          </div>
-        </section>
+            {formError && (
+              <p className="insights-inline-gap insights-chip-message" role="alert">
+                {displayError(formError)}
+              </p>
+            )}
+            {formMessage && (
+              <p className="insights-inline-ok insights-chip-message" role="status">
+                {formMessage}
+              </p>
+            )}
+          </section>
 
-        <ScreenerResults
-          result={runResult}
-          running={running}
-          progress={progress}
-          error={runError}
-          staleDraft={staleDraft}
-          profile={profile}
-          go={go}
-          watchlistLength={p.watchlist.length}
-          universumConfigured={universumConfigured}
-          onRetry={() => void execute()}
-          onCancel={cancelRun}
-          onResume={resumeRun}
-        />
+          {editorOpen && (
+            <section
+              className="insights-card insights-screener-builder"
+              aria-label="Regel bearbeiten"
+            >
+              <PanelHeader
+                title="Regel bearbeiten"
+                subtitle={activeScreen ? activeScreen.name : name || "Neue Regel"}
+                actions={
+                  activeId ? (
+                    <Badge tone="info">Revision {activeRevision}</Badge>
+                  ) : (
+                    <Badge tone="neutral">Neu</Badge>
+                  )
+                }
+              />
+              <div className="insights-card-body insights-form">
+                <div className="insights-form-grid insights-form-grid-3">
+                  <label className="insights-field">
+                    <span>Name</span>
+                    <input
+                      type="text"
+                      value={name}
+                      maxLength={80}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="z. B. Ausbruch mit Volumen"
+                    />
+                  </label>
+                  <label className="insights-field">
+                    <span>Universum</span>
+                    <select
+                      value={draft.universe}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          universe: event.target
+                            .value as ScreenerRule["universe"],
+                        })
+                      }
+                    >
+                      <option value="watchlist">
+                        Watchlist ({p.watchlist.length} Symbole)
+                      </option>
+                      <option value="market">
+                        Marktuniversum (alle Titel, paginiert)
+                      </option>
+                    </select>
+                  </label>
+                  <label className="insights-field">
+                    <span>Verknüpfung</span>
+                    <select
+                      value={draft.match}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          match: event.target.value as ScreenerRule["match"],
+                        })
+                      }
+                    >
+                      <option value="all">Alle Bedingungen (UND)</option>
+                      <option value="any">Mindestens eine (ODER)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <fieldset className="insights-conditions">
+                  <legend>
+                    Bedingungen ({draft.conditions.length}/8
+                    {pineUi.enabled ? " · mit Pine optional" : ""})
+                  </legend>
+                  {draft.conditions.map((condition, index) => {
+                    const def = FIELD_MAP.get(condition.field);
+                    const booleanField = def?.kind === "boolean";
+                    return (
+                      <div
+                        className="insights-condition-row"
+                        key={`${index}-${condition.field}`}
+                      >
+                        <label className="insights-field">
+                          <span className="insights-sr">
+                            Feld {index + 1}
+                          </span>
+                          <select
+                            value={condition.field}
+                            onChange={(event) =>
+                              patchCondition(index, {
+                                field: event.target.value as ScreenerField,
+                              })
+                            }
+                            aria-label={`Feld der Bedingung ${index + 1}`}
+                          >
+                            {FIELD_DEFS.map((option) => (
+                              <option key={option.field} value={option.field}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="insights-field insights-condition-op">
+                          <span className="insights-sr">
+                            Operator {index + 1}
+                          </span>
+                          <select
+                            value={condition.operator}
+                            onChange={(event) =>
+                              patchCondition(index, {
+                                operator: event.target
+                                  .value as ScreenerOperator,
+                              })
+                            }
+                            aria-label={`Operator der Bedingung ${index + 1}`}
+                          >
+                            {(booleanField
+                              ? (["eq", "neq"] as ScreenerOperator[])
+                              : OPERATORS
+                            ).map((op) => (
+                              <option key={op} value={op}>
+                                {operatorLabel(op)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {booleanField ? (
+                          <label className="insights-field">
+                            <span className="insights-sr">
+                              Wert {index + 1}
+                            </span>
+                            <select
+                              value={
+                                condition.value === true ? "true" : "false"
+                              }
+                              onChange={(event) =>
+                                patchCondition(index, {
+                                  value: event.target.value === "true",
+                                })
+                              }
+                              aria-label={`Wert der Bedingung ${index + 1}`}
+                            >
+                              <option value="true">ja</option>
+                              <option value="false">nein</option>
+                            </select>
+                          </label>
+                        ) : (
+                          <label className="insights-field">
+                            <span className="insights-sr">
+                              Wert {index + 1}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              inputMode="decimal"
+                              value={
+                                Number.isFinite(Number(condition.value))
+                                  ? Number(condition.value)
+                                  : ""
+                              }
+                              onChange={(event) =>
+                                patchCondition(index, {
+                                  value:
+                                    event.target.value === ""
+                                      ? Number.NaN
+                                      : Number(event.target.value),
+                                })
+                              }
+                              aria-label={`Wert der Bedingung ${index + 1}`}
+                            />
+                          </label>
+                        )}
+                        <Tool
+                          label={`Bedingung ${index + 1} entfernen`}
+                          disabled={
+                            draft.conditions.length <= 1 && !pineUi.enabled
+                          }
+                          onClick={() => removeCondition(index)}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </Tool>
+                      </div>
+                    );
+                  })}
+                  <div className="insights-btn-row">
+                    <Button
+                      type="button"
+                      className="insights-small-btn"
+                      disabled={draft.conditions.length >= 8}
+                      onClick={addCondition}
+                    >
+                      <Plus aria-hidden="true" /> Bedingung hinzufügen
+                    </Button>
+                  </div>
+                  <p className="insights-fineprint">
+                    Prozentwerte als Zahl eingeben (z. B. 2 für 2 %).
+                  </p>
+                </fieldset>
+
+                <fieldset className="insights-pine-box">
+                  <legend>Eigener Pine-Filter</legend>
+                  <label className="insights-check">
+                    <input
+                      type="checkbox"
+                      checked={pineUi.enabled}
+                      onChange={(event) =>
+                        togglePine(event.target.checked)
+                      }
+                    />
+                    <span>Pine-Filter aktivieren (optional)</span>
+                  </label>
+                  {pineUi.enabled && (
+                    <>
+                      <label className="insights-field">
+                        <span>Vorlage oder eigenes Skript</span>
+                        <select
+                          value={pineUi.presetId || "custom"}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            if (value === "custom") {
+                              setPineUi({ ...pineUi, presetId: "custom" });
+                              return;
+                            }
+                            const preset = PINE_FILTER_PRESETS.find(
+                              (item) => item.id === value,
+                            );
+                            if (preset) applyPreset(preset);
+                          }}
+                          aria-label="Pine-Filter-Vorlage wählen"
+                        >
+                          <option value="custom">Eigenes Skript</option>
+                          {PINE_FILTER_PRESETS.map((preset) => (
+                            <option key={preset.id} value={preset.id}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="insights-fineprint">
+                        {PINE_FILTER_PRESETS.find(
+                          (preset) => preset.id === pineUi.presetId,
+                        )?.description ??
+                          "Eigenes indicator()-Skript mit plot(); keine imports, kein request.*, keine Alerts, kein Netzwerk."}
+                      </p>
+                      <label className="insights-field">
+                        <span>Pine-Quelltext (eigenes, geprüftes Skript)</span>
+                        <textarea
+                          className="insights-pine-source"
+                          value={pineUi.source}
+                          rows={9}
+                          spellCheck={false}
+                          autoComplete="off"
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setPineUi({
+                              ...pineUi,
+                              source: next,
+                              presetId: presetIdForSource(next),
+                              attested: false,
+                            });
+                          }}
+                          aria-label="Pine-Filter-Quelltext"
+                        />
+                      </label>
+                      <div className="insights-form-grid insights-form-grid-3">
+                        <label className="insights-field">
+                          <span>Plot-Titel (optional)</span>
+                          <input
+                            type="text"
+                            value={pineUi.plot}
+                            maxLength={PINE_FILTER_LIMITS.maxPlotLength}
+                            placeholder="z. B. Signal"
+                            onChange={(event) =>
+                              setPineUi({
+                                ...pineUi,
+                                plot: event.target.value,
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="insights-field">
+                          <span>Ausgabe</span>
+                          <select
+                            value={pineUi.operator}
+                            onChange={(event) =>
+                              setPineUi({
+                                ...pineUi,
+                                operator: event.target
+                                  .value as ScreenerOperator,
+                              })
+                            }
+                          >
+                            {OPERATORS.map((op) => (
+                              <option key={op} value={op}>
+                                {operatorLabel(op)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="insights-field">
+                          <span>Schwelle</span>
+                          <input
+                            type="number"
+                            step="any"
+                            value={
+                              Number.isFinite(pineUi.value)
+                                ? pineUi.value
+                                : ""
+                            }
+                            onChange={(event) =>
+                              setPineUi({
+                                ...pineUi,
+                                value:
+                                  event.target.value === ""
+                                    ? Number.NaN
+                                    : Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <label className="insights-check insights-pine-attest">
+                        <input
+                          type="checkbox"
+                          checked={pineUi.attested}
+                          onChange={(event) =>
+                            setPineUi({
+                              ...pineUi,
+                              attested: event.target.checked,
+                            })
+                          }
+                        />
+                        <span>
+                          Ich bestätige: Das Skript ist mein eigenes oder von
+                          mir geprüft; keine fremden oder ungeprüften
+                          KI-Skripte, keine Zugriffe auf andere
+                          Symbole/Timeframes.
+                        </span>
+                      </label>
+                      {pineSourceProblem && (
+                        <p className="insights-inline-gap" role="alert">
+                          {pineSourceProblem}
+                        </p>
+                      )}
+                      <p className="insights-fineprint">
+                        Berechnung je Kandidat auf Tagesbars; Fehler und
+                        Timeouts erscheinen als Datenlücken.
+                      </p>
+                    </>
+                  )}
+                </fieldset>
+
+                <div className="insights-form-grid insights-form-grid-3">
+                  <label className="insights-field">
+                    <span>Sortierung</span>
+                    <select
+                      value={draft.sort.field}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          sort: {
+                            ...draft.sort,
+                            field: event.target.value as ScreenerField,
+                          },
+                        })
+                      }
+                    >
+                      {FIELD_DEFS.map((option) => (
+                        <option key={option.field} value={option.field}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="insights-field">
+                    <span>Richtung</span>
+                    <select
+                      value={draft.sort.direction}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          sort: {
+                            ...draft.sort,
+                            direction: event.target.value as "asc" | "desc",
+                          },
+                        })
+                      }
+                    >
+                      <option value="desc">absteigend</option>
+                      <option value="asc">aufsteigend</option>
+                    </select>
+                  </label>
+                  <label className="insights-field">
+                    <span>Limit</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      step={1}
+                      value={Number.isFinite(draft.limit) ? draft.limit : ""}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          limit:
+                            event.target.value === ""
+                              ? Number.NaN
+                              : Math.trunc(Number(event.target.value)),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="insights-item-actions">
+                  <Button
+                    type="button"
+                    className="primary"
+                    disabled={running}
+                    onClick={() => void execute()}
+                  >
+                    {running ? "Läuft …" : "Ausführen"}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveScreen()}
+                  >
+                    <Save aria-hidden="true" />{" "}
+                    {saving
+                      ? "Wird gespeichert …"
+                      : activeId
+                        ? "Änderung speichern"
+                        : "Regel speichern"}
+                  </Button>
+                  {activeId && (
+                    <Button
+                      type="button"
+                      className="insights-danger-quiet"
+                      disabled={deleting || saving}
+                      onClick={() => void deleteScreen()}
+                    >
+                      <Trash2 aria-hidden="true" />{" "}
+                      {deleting ? "Wird gelöscht …" : "Löschen"}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={saving || deleting}
+                    onClick={startNew}
+                  >
+                    Neue Regel
+                  </Button>
+                </div>
+                <p className="insights-fineprint">
+                  Vollmarkt wird in Abschnitten gelesen; nach 5 Minuten stoppt
+                  der Lauf mit ausdrücklichem „Fortsetzen“. Pine-Regeln gelten
+                  nur im Screener.
+                </p>
+              </div>
+            </section>
+          )}
+
+          <ScreenerResults
+            result={runResult}
+            running={running}
+            progress={progress}
+            error={runError}
+            staleDraft={staleDraft}
+            profile={profile}
+            go={go}
+            watchlistLength={p.watchlist.length}
+            universumConfigured={universumConfigured}
+            onRetry={() => void execute()}
+            onCancel={cancelRun}
+            onResume={resumeRun}
+          />
+        </div>
       </div>
     </div>
   );

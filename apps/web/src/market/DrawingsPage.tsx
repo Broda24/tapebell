@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SerializedDrawing } from "@luxalgo/vela";
 import { drawingTypes } from "@luxalgo/vela/plugin";
-import { Eye, EyeOff, Lock, LockOpen, Trash2 } from "lucide-react";
-import { Button, Panel, Tool } from "@tapebell/ui";
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  LockOpen,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { describeMarketError, formatNumber, formatTime } from "./client";
 import { FeedStatusPill, WorkspaceActions } from "./components";
@@ -27,6 +36,7 @@ interface ToolInfo {
 const SNAP_ORDER = ["off", "weak", "strong"] as const;
 type SnapMode = (typeof SNAP_ORDER)[number];
 type DrawMode = "measure" | "eraser" | null;
+type SideTab = "tree" | "tools";
 
 /** D05 – Zeichnungen: Vela-Werkzeuge, Modi, Undo/Redo und Objektbaum über die SDK-API. */
 export function DrawingsPage({ p, symbol }: FeatureProps) {
@@ -56,6 +66,8 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
   const [drawMode, setDrawMode] = useState<DrawMode>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [sideTab, setSideTab] = useState<SideTab>("tree");
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const refreshRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -283,7 +295,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
 
   return (
     <div className="market-root market-drawings">
-      <div className="market-toolbar">
+      <div className="market-toolbar market-drawings-toolbar">
         <div className="market-row market-grow">
           <h1>Zeichnungen</h1>
           <span className="market-symbol-badge">
@@ -293,7 +305,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
             className={tool === "fibretracement" ? "primary" : ""}
             onClick={() => arm("fibretracement")}
           >
-            Fibonacci zeichnen
+            Fibonacci
           </Button>
           <Button
             className={tool === "trendline" ? "primary" : ""}
@@ -323,30 +335,46 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
             Alles löschen
           </Button>
         </div>
-        <FeedStatusPill store={store} symbol={chartSymbol || null} p={p} />
+        <div className="market-row">
+          <FeedStatusPill store={store} symbol={chartSymbol || null} p={p} />
+          <Tool
+            label={
+              workspaceOpen
+                ? "Arbeitsbereich schließen"
+                : "Arbeitsbereich & Vorlagen"
+            }
+            aria-expanded={workspaceOpen}
+            onClick={() => setWorkspaceOpen((value) => !value)}
+          >
+            <Save />
+          </Tool>
+        </div>
       </div>
 
       {initError && (
-        <p className="market-error" role="alert">
+        <p className="market-error market-drawings-error" role="alert">
           Chart konnte nicht gestartet werden: {initError}
         </p>
       )}
       {message && (
-        <div className="market-banner" role="status">
+        <div className="market-banner market-drawings-message" role="status">
           <span>{message}</span>
+          <Tool label="Meldung schließen" onClick={() => setMessage(null)}>
+            <X />
+          </Tool>
         </div>
       )}
       {(tool || drawMode) && (
-        <p className="market-muted market-small">
+        <p className="market-muted market-small market-drawings-hint">
           {tool
-            ? `Aktives Werkzeug: ${toolLabel(tool)}. Anker durch Klicks auf den Chart setzen; Escape beendet das Werkzeug.`
+            ? `Aktives Werkzeug: ${toolLabel(tool)}. Escape beendet das Werkzeug.`
             : drawMode === "measure"
               ? "Messmodus aktiv: Start- und Endpunkt im Chart wählen; Escape beendet die Messung."
               : "Radierer aktiv: Zeichnung anklicken oder über mehrere ziehen; Escape beendet den Modus."}
         </p>
       )}
 
-      <div className="market-split">
+      <div className="market-split market-drawings-split">
         <div className="market-chart-frame">
           <div
             className="market-vela market-vela-single"
@@ -354,10 +382,144 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
             aria-label="Vela-Chart mit Zeichenwerkzeugen"
           />
         </div>
-        <aside className="market-side">
-          <Panel title={`Werkzeuge (${toolCatalog.length})`}>
-            <div className="market-panel-body">
-              <div className="market-row market-wrap">
+        <aside
+          className="market-side market-drawings-side"
+          aria-label="Objektbaum und Werkzeuge"
+        >
+          <div className="market-drawings-side-head">
+            <div
+              className="market-drawings-side-tabs"
+              role="tablist"
+              aria-label="Zeichnungen"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sideTab === "tree"}
+                className={
+                  sideTab === "tree"
+                    ? "market-drawings-tab active"
+                    : "market-drawings-tab"
+                }
+                onClick={() => setSideTab("tree")}
+              >
+                Objektbaum <span>{drawings.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sideTab === "tools"}
+                className={
+                  sideTab === "tools"
+                    ? "market-drawings-tab active"
+                    : "market-drawings-tab"
+                }
+                onClick={() => setSideTab("tools")}
+              >
+                Werkzeuge <span>{toolCatalog.length}</span>
+              </button>
+            </div>
+            <Tool label="Liste aus dem Chart neu lesen" onClick={refresh}>
+              <RefreshCw />
+            </Tool>
+          </div>
+
+          {sideTab === "tree" ? (
+            <div className="market-drawings-side-body">
+              {selectedDrawing && (
+                <div className="market-row market-wrap market-tree-actions">
+                  <Button onClick={duplicateSelected}>Duplizieren</Button>
+                  <Button onClick={() => reorderSelected("front")}>
+                    Nach vorn
+                  </Button>
+                  <Button onClick={() => reorderSelected("back")}>
+                    Nach hinten
+                  </Button>
+                </div>
+              )}
+              {drawings.length === 0 && (
+                <p className="market-muted market-small">
+                  Noch keine Zeichnungen. Wähle ein Werkzeug und setze Anker im
+                  Chart.
+                </p>
+              )}
+              <ul className="market-tree">
+                {drawings.map((drawing) => {
+                  const locked = Boolean(drawing.locked);
+                  const visible = drawing.visible !== false;
+                  const first = drawing.anchors[0];
+                  const second = drawing.anchors[1];
+                  return (
+                    <li
+                      key={drawing.id}
+                      data-drawing-id={drawing.id}
+                      className={
+                        selectedId === drawing.id
+                          ? "market-tree-row market-tree-row-selected"
+                          : "market-tree-row"
+                      }
+                    >
+                      <div className="market-tree-main">
+                        <button
+                          type="button"
+                          className="market-tree-title"
+                          onClick={() => {
+                            setSelectedId(drawing.id);
+                            try {
+                              ws?.chart.drawings.select([drawing.id]);
+                            } catch {
+                              // Selection is renderer-gated; the row stays inspectable.
+                            }
+                          }}
+                        >
+                          {toolLabel(drawing.type)}
+                        </button>
+                        <small className="market-muted">
+                          {visible ? "sichtbar" : "ausgeblendet"} ·{" "}
+                          {locked ? "gesperrt" : "bearbeitbar"}
+                        </small>
+                        {selectedId === drawing.id && first && (
+                          <small className="market-mono market-tree-anchors">
+                            {formatTime(first.time, p.zone, p.locale)} @{" "}
+                            {formatNumber(first.price, 4)}
+                            {second
+                              ? ` → ${formatTime(second.time, p.zone, p.locale)} @ ${formatNumber(second.price, 4)}`
+                              : ""}
+                          </small>
+                        )}
+                      </div>
+                      <div className="market-row">
+                        <Tool
+                          label={locked ? "Entsperren" : "Sperren"}
+                          onClick={() => toggleLock(drawing)}
+                        >
+                          {locked ? <Lock /> : <LockOpen />}
+                        </Tool>
+                        <Tool
+                          label={
+                            visible
+                              ? "Im Objektbaum ausblenden"
+                              : "Wiederherstellen"
+                          }
+                          onClick={() => toggleVisible(drawing)}
+                        >
+                          {visible ? <Eye /> : <EyeOff />}
+                        </Tool>
+                        <Tool
+                          label={`${toolLabel(drawing.type)} löschen`}
+                          onClick={() => remove(drawing)}
+                        >
+                          <Trash2 />
+                        </Tool>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : (
+            <div className="market-drawings-side-body tools">
+              <div className="market-row market-wrap market-drawings-modes">
                 <Button
                   className={!tool && !drawMode ? "primary" : ""}
                   onClick={() => {
@@ -396,15 +558,13 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                   onClick={toggleStay}
                   title="Werkzeug nach dem Zeichnen aktiv lassen"
                 >
-                  {stayMode
-                    ? "Zeichenmodus bleibt an"
-                    : "Zeichenmodus bleibt aus"}
+                  {stayMode ? "Bleibt an" : "Bleibt aus"}
                 </Button>
               </div>
               <div className="market-row market-wrap">
                 <input
                   aria-label="Vela-Werkzeuge filtern"
-                  placeholder="Werkzeug suchen (z. B. Fib, Kanal, Text)"
+                  placeholder="Werkzeug suchen"
                   value={toolFilter}
                   onChange={(event) => setToolFilter(event.target.value)}
                 />
@@ -443,146 +603,30 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                 ))}
                 {filteredTools.length === 0 && (
                   <p className="market-muted market-small">
-                    Keine passenden Vela-Werkzeuge.
+                    Keine passenden Werkzeuge.
                   </p>
                 )}
               </div>
-              <p className="market-muted market-small">
-                Katalog aus <span className="market-mono">drawingTypes()</span>:{" "}
-                {toolCatalog.length} Werkzeuge ={" "}
-                {toolCatalog.length - CUSTOM_DRAWING_TOOLS.length}{" "}
-                Originalwerkzeuge von Vela™ (inkl. Werkzeuge außerhalb der
-                Standardleiste) + {CUSTOM_DRAWING_TOOLS.length}{" "}
-                TAPEBELL-Werkzeuge (Risikozone (%) und Kursziel) aus{" "}
-                <span className="market-mono">defineDrawing()</span>. Die native
-                Vela-Leiste bleibt verfügbar; die Gruppe TAPEBELL erscheint dort
-                ebenfalls.
-              </p>
             </div>
-          </Panel>
-
-          <Panel
-            title={`Objektbaum (${drawings.length})`}
-            action={
-              <Button onClick={refresh} title="Liste aus dem Chart neu lesen">
-                Aktualisieren
-              </Button>
-            }
-          >
-            <div className="market-panel-body">
-              {selectedDrawing && (
-                <div className="market-row market-wrap">
-                  <Button onClick={duplicateSelected}>
-                    Auswahl duplizieren
-                  </Button>
-                  <Button onClick={() => reorderSelected("front")}>
-                    Nach vorn
-                  </Button>
-                  <Button onClick={() => reorderSelected("back")}>
-                    Nach hinten
-                  </Button>
-                </div>
-              )}
-              {drawings.length === 0 && (
-                <p className="market-muted">
-                  Noch keine Zeichnungen. Wähle links in der Werkzeugleiste
-                  oder oben ein Werkzeug und setze Anker im Chart.
-                </p>
-              )}
-              <ul className="market-tree">
-                {drawings.map((drawing) => {
-                  const locked = Boolean(drawing.locked);
-                  const visible = drawing.visible !== false;
-                  const first = drawing.anchors[0];
-                  const second = drawing.anchors[1];
-                  return (
-                    <li
-                      key={drawing.id}
-                      className={
-                        selectedId === drawing.id
-                          ? "market-tree-row market-tree-row-selected"
-                          : "market-tree-row"
-                      }
-                    >
-                      <div className="market-tree-main">
-                        <button
-                          type="button"
-                          className="market-tree-title"
-                          onClick={() => {
-                            setSelectedId(drawing.id);
-                            try {
-                              ws?.chart.drawings.select([drawing.id]);
-                            } catch {
-                              // Selection is renderer-gated; the row stays inspectable.
-                            }
-                          }}
-                        >
-                          {toolLabel(drawing.type)}
-                        </button>
-                        <small className="market-muted">
-                          {visible ? "sichtbar" : "ausgeblendet"} ·{" "}
-                          {locked ? "gesperrt" : "bearbeitbar"} · ID{" "}
-                          {drawing.id.slice(0, 8)}
-                        </small>
-                        {first && (
-                          <small className="market-mono">
-                            Anker: {formatTime(first.time, p.zone, p.locale)} @{" "}
-                            {formatNumber(first.price, 4)}
-                            {second
-                              ? ` → ${formatTime(second.time, p.zone, p.locale)} @ ${formatNumber(second.price, 4)}`
-                              : ""}
-                          </small>
-                        )}
-                      </div>
-                      <div className="market-row">
-                        <Tool
-                          label={locked ? "Entsperren" : "Sperren"}
-                          onClick={() => toggleLock(drawing)}
-                        >
-                          {locked ? <Lock /> : <LockOpen />}
-                        </Tool>
-                        <Tool
-                          label={
-                            visible
-                              ? "Im Objektbaum ausblenden"
-                              : "Wiederherstellen"
-                          }
-                          onClick={() => toggleVisible(drawing)}
-                        >
-                          {visible ? <Eye /> : <EyeOff />}
-                        </Tool>
-                        <Tool
-                          label={`${toolLabel(drawing.type)} löschen`}
-                          onClick={() => remove(drawing)}
-                        >
-                          <Trash2 />
-                        </Tool>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="market-muted market-small">
-                Anker werden als Zeit/Preis in Datenkoordinaten gespeichert und
-                bleiben nach Zoom, Intervallwechsel und Reload erhalten. Die
-                Liste ist mit dem nativen Objektbaum (Leiste oben)
-                synchron; Gruppen, gespeicherte Stile und Einstellungen werden
-                über die Dialoge und den Workspace-Zustand verwahrt.
-                Risikozone und Kursziel speichern zusätzlich ihre Props
-                (Beschriftung, Rahmen, Füllung) im Zeichnungsobjekt; eigene
-                Stile/Vorlagen der Werkzeuge liegen im Workspace und werden über
-                „Vorlage speichern“ mitgesichert.
-              </p>
-            </div>
-          </Panel>
-          <WorkspaceActions controller={controller} p={p} screenshot={false} />
+          )}
         </aside>
       </div>
-      <p className="market-foot market-muted market-small">
-        Vela™ liefert 79 Zeichenwerkzeuge; dazu kommen zwei TAPEBELL-Werkzeuge
-        (Risikozone und Kursziel). Screenshot Studio und Session-Statistiken
-        findest du im Chart-Arbeitsbereich.
-      </p>
+
+      {workspaceOpen && (
+        <div
+          className="market-rail-panel"
+          role="dialog"
+          aria-label="Arbeitsbereich"
+        >
+          <header>
+            <strong>Arbeitsbereich</strong>
+            <Tool label="Schließen" onClick={() => setWorkspaceOpen(false)}>
+              <X />
+            </Tool>
+          </header>
+          <WorkspaceActions controller={controller} p={p} screenshot={false} />
+        </div>
+      )}
       <HostSearchModal controller={controller} p={p} />
     </div>
   );
