@@ -46,6 +46,7 @@ import {
 } from "./components";
 import { ChartPanel, type ChartPanelId } from "./ChartPanels";
 import { changeDock } from "./chartDock";
+import { chartTarget, confirmedTicker } from "./chartContext";
 import { HostSearchModal } from "./HostSearch";
 import {
   addSearchResultToWatchlist,
@@ -98,12 +99,13 @@ export function ChartsPage({
   const handoffResult = sameVisit ? arrival : null;
   const handoff = handoffResult?.handoff ?? null;
   const consumedNavigation = useNavigationSymbol(symbol, p);
+  const [previousSymbol] = useState(consumedNavigation || symbol);
   // An invalid handoff never falls back to the shell's navigation symbol for
   // this arrival; the status explains why nothing was switched.
   const navigationSymbol =
     handoffResult?.status === "invalid"
       ? ""
-      : (chartRequest?.symbol ?? consumedNavigation);
+      : chartTarget(chartRequest?.symbol, previousSymbol);
   const explicitSymbol = handoff?.symbol ?? navigationSymbol;
   const seedSymbol = explicitSymbol || p.watchlist[0] || "";
   const seedTimeframe = handoff?.interval || "D";
@@ -134,6 +136,7 @@ export function ChartsPage({
     saveNow,
   } = controller;
   const [selected, setSelected] = useState(seedSymbol);
+  const [confirmed, setConfirmed] = useState("");
   const [selectedTimeframe, setSelectedTimeframe] = useState(
     handoff?.interval ?? "",
   );
@@ -422,8 +425,8 @@ export function ChartsPage({
   };
 
   useEffect(() => {
-    if (selected) onActiveSymbol?.(selected);
-  }, [selected, onActiveSymbol]);
+    if (ready && confirmed && selected === confirmed) onActiveSymbol?.(confirmed);
+  }, [ready, confirmed, selected, onActiveSymbol]);
 
   useEffect(() => {
     if (!ws) return;
@@ -443,7 +446,16 @@ export function ChartsPage({
       for (const off of chartOffs) off();
       chartOffs = [];
       try {
-        chartOffs.push(ws.chart.on("market:changed", refresh));
+        const chart = ws.chart;
+        chartOffs.push(chart.on("load:end", ({ symbol, bars }) => {
+          if (disposed || chart !== ws.chart) return;
+          const ticker = confirmedTicker(
+            bareSymbol(symbol), bareSymbol(chart.market.symbol ?? ""), bars,
+          );
+          if (ticker) setConfirmed(ticker);
+          refresh();
+        }));
+        chartOffs.push(chart.on("market:changed", refresh));
         chartOffs.push(ws.chart.on("data:unavailable", refresh));
       } catch {
         // Chart not ready yet.
@@ -942,7 +954,7 @@ export function ChartsPage({
                 onClose={() => togglePanel("close")}
                 onPanel={(panel) => togglePanel(panel ?? "close")}
                 p={p}
-                symbol={selected}
+                symbol={railPanel === "alerts" ? confirmed : selected}
                 interval={selectedTimeframe || "D"}
                 controller={controller}
                 commit={commit}

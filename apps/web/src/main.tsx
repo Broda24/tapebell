@@ -528,7 +528,6 @@ function App({ initial }: { initial: Snapshot }) {
   const [saveError, setSaveError] = useState("");
   const [full, setFull] = useState(false);
   const [generation, refresh] = useState(0);
-  const [chosen, select] = useState("");
   const [activeSymbol, setActiveSymbol] = useState("");
   const [chartRequest, requestChart] = useState<{ symbol: string }>();
   const pending = useRef<{
@@ -575,8 +574,7 @@ function App({ initial }: { initial: Snapshot }) {
         : rawTarget;
     if (target === "D01" && symbol) requestChart({ symbol });
     pending.current = data ? { target, data } : null;
-    if (symbol) {
-      select(symbol);
+    if (symbol && target !== "D01") {
       setActiveSymbol(symbol.toUpperCase());
     }
     const href = routeFor(target);
@@ -718,7 +716,7 @@ function App({ initial }: { initial: Snapshot }) {
     if (!confirm("Lokales Profil und Watchlist endgültig löschen?")) return;
     try {
       await store.clear();
-      select("");
+      setActiveSymbol("");
       applyData({ revision: 0, profile: defaults });
       setSaveError("");
       showPage("D23");
@@ -981,7 +979,7 @@ function App({ initial }: { initial: Snapshot }) {
               <Feature
                 p={p}
                 page={page}
-                symbol={chosen || p.watchlist[0] || "AAPL"}
+                symbol={activeSymbol || (page === "D01" ? "" : p.watchlist[0] || "AAPL")}
                 chartRequest={page === "D01" ? chartRequest : undefined}
                 go={navigate}
                 simulation={simulation}
@@ -1039,7 +1037,7 @@ function App({ initial }: { initial: Snapshot }) {
           page={page}
           close={() => showMenu(false)}
           navigate={navigate}
-          currentSymbol={activeSymbol || chosen || p.watchlist[0] || ""}
+          currentSymbol={activeSymbol || p.watchlist[0] || ""}
           profileReady={p.ready}
         />
       )}

@@ -203,7 +203,8 @@ function AlertsPanel({
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formNotice, setFormNotice] = useState<string | null>(null);
-  const symbolSafe = symbol.trim().toUpperCase();
+  const [draftSymbol, setDraftSymbol] = useState("");
+  const symbolSafe = draftSymbol || symbol.trim().toUpperCase();
 
   async function createAlert() {
     setFormError(null);
@@ -237,6 +238,7 @@ function AlertsPanel({
       const response = await pineAlertsApi.save({ rule });
       setFormNotice(`Alarm gespeichert (Stand ${response.alert.revision}).`);
       setThreshold("");
+      setDraftSymbol("");
       resource.reload();
       showNotice("Preisalarm gespeichert.");
     } catch (error) {
@@ -293,13 +295,19 @@ function AlertsPanel({
         onRetry={resource.reload}
       >
         <div className="market-rail-form">
+          {draftSymbol && draftSymbol !== symbol && (
+            <p role="status">Dieser Entwurf gilt weiterhin für {draftSymbol}.</p>
+          )}
           <label className="market-inline-field">
             <span>Schwelle ({symbolSafe || "Kein Symbol"})</span>
             <input
               inputMode="decimal"
               value={threshold}
               placeholder="z. B. 180,00"
-              onChange={(event) => setThreshold(event.target.value)}
+              onChange={(event) => {
+                setDraftSymbol(event.target.value ? symbolSafe : "");
+                setThreshold(event.target.value);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !busy) void createAlert();
               }}
@@ -310,9 +318,10 @@ function AlertsPanel({
               <span>Richtung</span>
               <select
                 value={crossing}
-                onChange={(event) =>
-                  setCrossing(event.target.value as "above" | "below")
-                }
+                onChange={(event) => {
+                  setDraftSymbol(symbolSafe);
+                  setCrossing(event.target.value as "above" | "below");
+                }}
               >
                 <option value="above">über</option>
                 <option value="below">unter</option>
@@ -322,9 +331,10 @@ function AlertsPanel({
               <span>Auslöser</span>
               <select
                 value={mode}
-                onChange={(event) =>
-                  setMode(event.target.value as "cross" | "level")
-                }
+                onChange={(event) => {
+                  setDraftSymbol(symbolSafe);
+                  setMode(event.target.value as "cross" | "level");
+                }}
               >
                 <option value="cross">kreuzt</option>
                 <option value="level">ist</option>
