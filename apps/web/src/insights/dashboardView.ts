@@ -6,6 +6,18 @@ export function watchTargets(symbols: string[], quotes: WatchlistRow[] = []) {
   return symbols.map((symbol) => ({ symbol, row: rows.get(symbol) }));
 }
 
+export function watchSummary(targets: ReturnType<typeof watchTargets>) {
+  const first = targets[0]?.row;
+  const currency = first?.currency?.trim().toUpperCase();
+  return {
+    currency: currency && targets.every(({ row }) =>
+      row?.currency?.trim().toUpperCase() === currency) ? currency : null,
+    common: first?.source && first.time && targets.every(({ row }) =>
+      row?.source === first.source && row.time === first.time &&
+      row.feed === first.feed && row.delayed === first.delayed) ? first : null,
+  };
+}
+
 const benchmarkEtfs = new Set(["SPY", "QQQ", "DIA", "IWM"]);
 
 export function benchmarkInfo({ symbol, label, currency }: IndexQuote) {

@@ -39,7 +39,7 @@ import {
   type LocaleProfile,
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
-import { benchmarkInfo, tradingStatus, watchTargets } from "./dashboardView";
+import { benchmarkInfo, tradingStatus, watchSummary, watchTargets } from "./dashboardView";
 import type {
   CalendarResponse,
   DashboardData,
@@ -697,6 +697,17 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     () => watchTargets(p.watchlist, dash?.watchlist),
     [p.watchlist, dash],
   );
+  const [detailSymbol, setDetailSymbol] = useState("");
+  const { currency: watchCurrency, common } = watchSummary(watchRows);
+  const detail = watchRows.find(({ symbol }) => symbol === detailSymbol);
+  function watchSource(row: (typeof watchRows)[number]["row"]) {
+    return [
+      sourceLabel(row?.source),
+      row?.feed,
+      row?.time ? fmtDate(row.time, localeProfile) : "Stand unbekannt",
+      row?.delayed ? "verzögert" : null,
+    ].filter(Boolean).join(" · ");
+  }
 
   async function addSymbol(raw: string): Promise<boolean> {
     const value = raw.trim().toUpperCase();
@@ -1483,9 +1494,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             className="dh-watchlist"
             source={
               <span>
-                {dash?.watchlist.length
-                  ? `${shortSource(dash.watchlist[0]?.source)} · ${dash.watchlist[0]?.time ? fmtTime(dash.watchlist[0].time, localeProfile) : "ohne Zeit"}`
-                  : "Kurse aus der konfigurierten Marktroute"}
+                {detail
+                  ? `${detail.symbol} · ${watchSource(detail.row)}`
+                  : common ? watchSource(common) : "Quelle und Stand: Symbol fokussieren"}
               </span>
             }
             subtitle={
@@ -1541,9 +1552,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       <th scope="col">Verlauf</th>
                       <th scope="col">
                         Kurs
-                        {dash?.watchlist.find((row) => row.currency)?.currency
-                          ? ` · ${dash.watchlist.find((row) => row.currency)!.currency}`
-                          : ""}
+                        {watchCurrency ? ` · ${watchCurrency}` : ""}
                       </th>
                       <th scope="col">Heute</th>
                       <th scope="col">
@@ -1554,10 +1563,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   <tbody>
                     {watchRows.map(({ symbol, row }) => {
                       const change = row?.changePercent ?? null;
+                      const source = watchSource(row);
                       return (
                         <tr
                           key={symbol}
                           className="dh-watch-row"
+                          onFocus={() => setDetailSymbol(symbol)}
+                          onBlur={() => setDetailSymbol("")}
                           onClick={() => openSymbol(symbol, row)}
                         >
                           <td>
@@ -1574,7 +1586,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                                   openSymbol(symbol, row);
                                 }
                               }}
-                              title={`${symbol} im Chart öffnen${row?.time ? ` · Stand ${fmtDate(row.time, localeProfile)}` : ""}${row?.delayed ? " · verzögert" : ""}`}
+                              aria-description={source}
+                              title={`${symbol} im Chart öffnen · ${source}`}
                             >
                               {symbol}
                             </button>
@@ -1588,9 +1601,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                             />
                           </td>
                           <td className="dh-num">
-                            {row?.price !== null && row?.price !== undefined
-                              ? fmtNumber(row.price, p.locale, 2)
-                              : "—"}
+                            {row?.price != null ? (
+                              <>
+                                {fmtNumber(row.price, p.locale, 2)}
+                                {!watchCurrency && (row.currency?.trim()
+                                  ? ` ${row.currency.trim().toUpperCase()}`
+                                  : <span aria-label="Währung unbekannt" title="Währung unbekannt"> —</span>)}
+                              </>
+                            ) : "—"}
                           </td>
                           <td className={`dh-num ${toneClass(change)}`}>
                             {fmtSignedPercent(change, p.locale)}
