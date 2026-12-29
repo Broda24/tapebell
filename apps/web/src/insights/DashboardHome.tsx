@@ -39,6 +39,7 @@ import {
   type LocaleProfile,
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
+import { watchTargets } from "./dashboardView";
 import type {
   CalendarResponse,
   DashboardData,
@@ -49,7 +50,6 @@ import type {
   OpportunitiesResponse,
   OptionActivityResponse,
   PerformanceResponse,
-  WatchlistRow,
 } from "./types";
 import "./dashboardHome.css";
 
@@ -707,9 +707,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     return map;
   }, [dash, flatCells]);
 
-  const rowBySymbol = useMemo(
-    () => new Map((dash?.watchlist ?? []).map((row) => [row.symbol, row])),
-    [dash],
+  const watchRows = useMemo(
+    () => watchTargets(p.watchlist, dash?.watchlist),
+    [p.watchlist, dash],
   );
 
   async function addSymbol(raw: string): Promise<boolean> {
@@ -1235,10 +1235,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     </div>
   );
 
-  const loadingDashboard =
-    dashboardResource.loading && !dash ? (
-      <Loading label="Dashboard-Daten werden geladen …" />
-    ) : null;
+  const failures = [
+    { name: "Dashboard", resource: dashboardResource },
+    { name: "Markt", resource: marketResource },
+    { name: "Depot", resource: financeResource },
+  ].filter(({ resource }) => resource.error);
 
   return (
     <div className="insights-root dh-root">
@@ -1298,32 +1299,24 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         </div>
       </header>
 
-      {(dashboardResource.error || marketResource.error || financeResource.error) && (
-        <div className="dh-error-row">
-          {dashboardResource.error && (
-            <ErrorNote
-              message={friendlyError(dashboardResource.error)}
-              onRetry={dashboardResource.reload}
-              stale={Boolean(dash)}
-            />
-          )}
-          {marketResource.error && (
-            <ErrorNote
-              message={friendlyError(marketResource.error)}
-              onRetry={marketResource.reload}
-              stale={Boolean(market)}
-            />
-          )}
-          {financeResource.error && !dash?.portfolio && (
-            <ErrorNote
-              message={friendlyError(financeResource.error)}
-              onRetry={financeResource.reload}
-            />
-          )}
-        </div>
-      )}
-
-      {loadingDashboard}
+      <div className="dh-load-status">
+        {failures.length ? (
+          <div role="alert">
+            {failures.map(({ name, resource }) => (
+              <div key={name}>
+                <button type="button" className="dh-link" onClick={resource.reload}>
+                  {name} erneut laden
+                </button>
+                {resource.data ? "Letzter Stand. " : ""}{friendlyError(resource.error)}
+              </div>
+            ))}
+          </div>
+        ) : dashboardResource.loading ? (
+          <Loading label="Dashboard-Daten werden geladen …" />
+        ) : dash && (
+          <span role="status">Dashboard erstellt um {fmtTime(dash.generatedAt, localeProfile)}</span>
+        )}
+      </div>
 
       {visibility.metrics && (
         <section className="dh-metrics" aria-label="Depotwert und Marktbreite">
@@ -1567,8 +1560,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {p.watchlist.map((symbol) => {
-                      const row: WatchlistRow | undefined = rowBySymbol.get(symbol);
+                    {watchRows.map(({ symbol, row }) => {
                       const change = row?.changePercent ?? null;
                       return (
                         <tr
