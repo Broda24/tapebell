@@ -39,7 +39,7 @@ import {
   type LocaleProfile,
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
-import { benchmarkInfo, watchTargets } from "./dashboardView";
+import { benchmarkInfo, tradingStatus, watchTargets } from "./dashboardView";
 import type {
   CalendarResponse,
   DashboardData,
@@ -381,14 +381,6 @@ function GapEmpty({
       )}
     </Empty>
   );
-}
-
-function sessionHeadline(session: DashboardData["session"] | undefined, market: string): string {
-  const state = session?.state ?? "closed";
-  if (state === "open") return market === "USA" ? "US-Handel geöffnet" : `${market}-Handel geöffnet`;
-  if (state === "pre") return "Vorbörse";
-  if (state === "post") return "Nachbörse";
-  return market === "USA" ? "US-Handel geschlossen" : `${market}-Handel geschlossen`;
 }
 
 function moversCurrency(cells: MarketCell[]): string {
@@ -837,11 +829,16 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const advancePct =
     breadthTotal > 0 ? (breadth!.advancers / breadthTotal) * 100 : null;
 
-  const session = market?.session ?? dash?.session;
-  const sessionState = sessionHeadline(session, p.market);
+  const session = tradingStatus(
+    p.market,
+    marketResource.loading || dashboardResource.loading,
+    marketResource.error ? undefined : market?.session,
+    dashboardResource.error ? undefined : dash?.session,
+  );
+  const sessionState = session.headline;
   const sessionClose =
-    session?.nextClose !== null && session?.nextClose !== undefined
-      ? `${fmtTime(session.nextClose, localeProfile)} ${zoneShort(session.nextClose, p)}`
+    session.close !== null
+      ? `${fmtTime(session.close, localeProfile)} ${zoneShort(session.close, p)}`
       : null;
 
   const sectors = market?.sectors ?? [];
@@ -1241,15 +1238,15 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         <div className="dh-top-title">
           <h1>Dashboard</h1>
           <span className="dh-date">{longDate(Date.now(), p)}</span>
-          <span className="dh-session" title={session?.source ?? "Marktsitzung"}>
+          <span className="dh-session" role="status" title={session.source ?? "Marktsitzung"}>
             <i
-              className={`dh-session-dot dh-session-${session?.state ?? "closed"}`}
+              className={`dh-session-dot dh-session-${session.state}`}
               aria-hidden="true"
             />
             {sessionState}
           </span>
           {sessionClose && (
-            <span className="dh-close">Schluss {sessionClose}</span>
+            <span className="dh-close">{session.early ? "Verkürzter Schluss" : "Schluss"} {sessionClose}</span>
           )}
         </div>
         <div className="dh-top-actions">

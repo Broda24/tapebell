@@ -1,4 +1,4 @@
-import type { IndexQuote, WatchlistRow } from "./types";
+import type { IndexQuote, VenueSession, WatchlistRow } from "./types";
 
 // Quote responses can be partial or arrive out of order. Only profile edits move targets.
 export function watchTargets(symbols: string[], quotes: WatchlistRow[] = []) {
@@ -17,5 +17,34 @@ export function benchmarkInfo({ symbol, label, currency }: IndexQuote) {
   return {
     label: etf ? `${title} ETF` : title,
     unit: index ? "Punkte" : currency,
+  };
+}
+
+export function tradingStatus(
+  market: string,
+  loading: boolean,
+  ...sessions: (VenueSession | undefined)[]
+) {
+  const session = sessions
+    .filter((item): item is VenueSession => Boolean(item?.source?.trim()))
+    .sort((a, b) => b.asOf - a.asOf)[0];
+  const venue = market === "USA" ? "US" : market;
+  const headlines = {
+    open: `${venue}-Handel geöffnet`,
+    pre: "Vorbörse",
+    post: "Nachbörse",
+    closed: `${venue}-Handel geschlossen`,
+  };
+  if (!session || !Object.hasOwn(headlines, session.state)) {
+    return {
+      state: "unknown", headline: loading ? "Handelsstatus wird geladen" : "Status unbekannt",
+      close: null, early: false, source: undefined,
+    };
+  }
+  const showClose = (session.state === "open" || session.state === "pre") &&
+    session.nextClose !== null && session.nextClose > session.asOf;
+  return {
+    state: session.state, headline: headlines[session.state],
+    close: showClose ? session.nextClose : null, early: session.earlyClose, source: session.source,
   };
 }
