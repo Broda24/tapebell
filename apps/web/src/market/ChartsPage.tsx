@@ -1,5 +1,7 @@
 import {
   useEffect,
+  useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -43,6 +45,7 @@ import {
   WatchlistEditor,
 } from "./components";
 import { ChartPanel, type ChartPanelId } from "./ChartPanels";
+import { changeDock } from "./chartDock";
 import { HostSearchModal } from "./HostSearch";
 import {
   addSearchResultToWatchlist,
@@ -144,8 +147,23 @@ export function ChartsPage({
   const selectedFeed = useTickerFeed(store, selected || null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [railPanel, setRailPanel] = useState<ChartPanelId | null>(null);
+  const [{ watchlist, panel: railPanel }, togglePanel] = useReducer(changeDock, {
+    watchlist: true,
+    panel: null,
+  });
+  const sidebarOpen = watchlist || Boolean(railPanel);
+  const watchVisible = watchlist && !railPanel;
+  const dockTrigger = useRef<HTMLButtonElement | null>(null);
+  const watchPane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (railPanel || !dockTrigger.current) return;
+    if (watchVisible && dockTrigger.current.dataset.watchlist) {
+      watchPane.current?.querySelector("select")?.focus();
+    } else {
+      dockTrigger.current.focus();
+      dockTrigger.current = null;
+    }
+  }, [railPanel, watchVisible]);
   const [manageOpen, setManageOpen] = useState(false);
   const [searchIntent, setSearchIntent] = useState<SearchIntent>("open");
   const [historyNonce, setHistoryNonce] = useState(0);
@@ -391,10 +409,7 @@ export function ChartsPage({
           year: "numeric",
         }).format(new Date(value))
       : "—";
-  const togglePanel = (panel: ChartPanelId) =>
-    setRailPanel((current) => (current === panel ? null : panel));
   const handleScreenshot = () => {
-    setRailPanel(null);
     setStudioOpen(true);
   };
   const handleLocalSave = () => {
@@ -620,7 +635,8 @@ export function ChartsPage({
   type RailTool = {
     label: string;
     icon: ReactNode;
-    onClick: () => void;
+    onClick?: () => void;
+    dock?: ChartPanelId | "watchlist";
     active?: boolean;
     disabled?: boolean;
   };
@@ -629,10 +645,10 @@ export function ChartsPage({
       label: "Chart",
       tools: [
         {
-          label: sidebarOpen ? "Watchlist ausblenden" : "Watchlist einblenden",
-          icon: sidebarOpen ? <PanelRightClose /> : <PanelRightOpen />,
-          active: sidebarOpen,
-          onClick: () => setSidebarOpen((value) => !value),
+          label: watchVisible ? "Watchlist ausblenden" : "Watchlist einblenden",
+          icon: watchVisible ? <PanelRightClose /> : <PanelRightOpen />,
+          active: watchVisible,
+          dock: "watchlist",
         },
         {
           label: "Symbolsuche",
@@ -644,19 +660,19 @@ export function ChartsPage({
           label: "Alarme",
           icon: <Bell />,
           active: railPanel === "alerts",
-          onClick: () => togglePanel("alerts"),
+          dock: "alerts",
         },
         {
           label: "Objekte",
           icon: <Layers />,
           active: railPanel === "objects",
-          onClick: () => togglePanel("objects"),
+          dock: "objects",
         },
         {
           label: "Layout",
           icon: <LayoutGrid />,
           active: railPanel === "layout",
-          onClick: () => togglePanel("layout"),
+          dock: "layout",
         },
       ],
     },
@@ -667,19 +683,19 @@ export function ChartsPage({
           label: "Kalender",
           icon: <CalendarDays />,
           active: railPanel === "calendar",
-          onClick: () => togglePanel("calendar"),
+          dock: "calendar",
         },
         {
           label: "Notizen",
           icon: <NotebookText />,
           active: railPanel === "notes",
-          onClick: () => togglePanel("notes"),
+          dock: "notes",
         },
         {
           label: "Chat",
           icon: <MessageSquare />,
           active: railPanel === "chat",
-          onClick: () => togglePanel("chat"),
+          dock: "chat",
         },
         {
           label: "Statistik",
@@ -704,13 +720,13 @@ export function ChartsPage({
           label: "Verbindungen",
           icon: <Plug />,
           active: railPanel === "connections",
-          onClick: () => togglePanel("connections"),
+          dock: "connections",
         },
         {
           label: "Schnelleinstellungen",
           icon: <SettingsIcon />,
           active: railPanel === "settings",
-          onClick: () => togglePanel("settings"),
+          dock: "settings",
         },
         {
           label: "Speichern",
@@ -722,7 +738,7 @@ export function ChartsPage({
           label: "Hilfe",
           icon: <CircleHelp />,
           active: railPanel === "help",
-          onClick: () => togglePanel("help"),
+          dock: "help",
         },
       ],
     },
@@ -990,7 +1006,15 @@ export function ChartsPage({
             </div>
           </div>
           <div className="market-side-body">
-            {sidebarOpen && (
+            <div
+              ref={watchPane}
+              className="market-dock-watch"
+              hidden={!watchVisible}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && dockTrigger.current?.dataset.watchlist)
+                  togglePanel("watchlist");
+              }}
+            >
               <ChartSidebar
                 p={p}
                 selected={selected}
@@ -1001,6 +1025,22 @@ export function ChartsPage({
                 go={go}
                 showNotice={showNotice}
                 feed={selectedFeed}
+              />
+            </div>
+            {railPanel && (
+              <ChartPanel
+                key={railPanel}
+                panel={railPanel}
+                onClose={() => togglePanel("close")}
+                onPanel={(panel) => togglePanel(panel ?? "close")}
+                p={p}
+                symbol={selected}
+                interval={selectedTimeframe || "D"}
+                controller={controller}
+                commit={commit}
+                go={go}
+                showNotice={showNotice}
+                onScreenshotStudio={handleScreenshot}
               />
             )}
             <nav className="market-tool-rail" aria-label="Werkzeuge">
@@ -1013,11 +1053,17 @@ export function ChartsPage({
                 >
                   {group.tools.map((tool) => (
                     <Tool
-                      key={tool.label}
+                      key={tool.dock ?? tool.label}
                       label={tool.label}
+                      data-watchlist={tool.dock === "watchlist" || undefined}
                       aria-pressed={tool.active}
                       disabled={tool.disabled}
-                      onClick={tool.onClick}
+                      onClick={(event) => {
+                        if (tool.dock) {
+                          dockTrigger.current = event.currentTarget;
+                          togglePanel(tool.dock);
+                        } else tool.onClick?.();
+                      }}
                     >
                       {tool.icon}
                     </Tool>
@@ -1028,21 +1074,6 @@ export function ChartsPage({
           </div>
         </aside>
 
-        {railPanel && (
-          <ChartPanel
-            panel={railPanel}
-            onClose={() => setRailPanel(null)}
-            onPanel={setRailPanel}
-            p={p}
-            symbol={selected}
-            interval={selectedTimeframe || "D"}
-            controller={controller}
-            commit={commit}
-            go={go}
-            showNotice={showNotice}
-            onScreenshotStudio={handleScreenshot}
-          />
-        )}
       </div>
       {manageOpen && (
         <Modal

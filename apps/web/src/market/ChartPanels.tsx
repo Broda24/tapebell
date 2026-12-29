@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import type { Profile } from "@tapebell/contracts";
 import { Button, Tool } from "@tapebell/ui";
@@ -1810,9 +1812,14 @@ export function ChartPanel({
     settings: "Schnelleinstellungen",
     help: "Hilfe & Shortcuts",
   };
+  const region = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    region.current?.focus({ preventScroll: true });
+  }, [panel]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !event.defaultPrevented &&
+          !document.querySelector("dialog[open], [aria-modal=true]")) onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -1881,18 +1888,19 @@ export function ChartPanel({
     }
   }, [panel, props]);
   return (
-    <aside
+    <section
+      ref={region}
+      tabIndex={-1}
       className="market-rail-panel market-chart-panel"
-      role="dialog"
       aria-label={titles[panel]}
     >
       <header>
         <strong>{titles[panel]}</strong>
         <Tool label="Panel schließen" onClick={onClose}>
-          ×
+          <X />
         </Tool>
       </header>
       {content}
-    </aside>
+    </section>
   );
 }

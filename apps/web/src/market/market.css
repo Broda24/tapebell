@@ -2584,6 +2584,37 @@
   box-shadow: 0 12px 50px #0007;
 }
 
+.market-dock-watch:not([hidden]) {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+.market-side-body > .market-chart-panel {
+  position: static;
+  z-index: auto;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  outline-offset: -2px;
+}
+
+.market-chart-panel > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.market-chart-panel .market-row {
+  flex-wrap: wrap;
+}
+
 .market-rail-panel > header {
   display: flex;
   align-items: center;
