@@ -210,8 +210,7 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
           <h1>Märkte</h1>
           <p>
             Sektor-Heatmap, Marktbreite und Marktstimmung mit Universum,
-            Abdeckung, Session und Vergleichszeit. D08 zeigt den breiten
-            Marktvergleich; D00 bleibt das persönliche Dashboard.
+            Abdeckung, Session und Vergleichszeit. Die Ansicht zeigt den breiten Marktvergleich; das Dashboard bleibt die persönliche Übersicht.
           </p>
         </div>
         <div className="insights-page-actions">
@@ -268,14 +267,14 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
               </strong>
               <small>
                 {!data.universe.totalKnown
-                  ? `${data.universe.loaded} Titel in der Heatmap geladen (Gesamtzahl unbekannt; D09 prüft paginiert)`
+                  ? `${data.universe.loaded} Titel in der Heatmap geladen (Gesamtzahl unbekannt; der Screener prüft vollständig)`
                   : data.universe.loaded < data.universe.total
                     ? `${data.universe.loaded} von ${data.universe.total} Titeln in der Heatmap geladen`
                     : `${data.universe.total} Titel konfiguriert`}{" "}
                 · {data.universe.covered} bewertet · {missingUniverse} ohne
                 vollständige Daten
                 {notLoadedUniverse > 0
-                  ? ` · ${notLoadedUniverse} weitere Titel nicht in der Heatmap (D09 prüft das Gesamtuniversum paginiert)`
+                  ? ` · ${notLoadedUniverse} weitere Titel nicht in der Heatmap (der Screener prüft das Gesamtuniversum vollständig)`
                   : ""}{" "}
                 · Quelle {data.universe.source}
               </small>
@@ -318,8 +317,8 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
                 {data.watchlistCoverage.total -
                   data.watchlistCoverage.inUniverse >
                 0
-                  ? `${data.watchlistCoverage.total - data.watchlistCoverage.inUniverse} Watchlist-Symbole fehlen im Universum; D09 prüft Watchlist und Markt getrennt.`
-                  : "Dieselbe Regel kann in D09 auf Watchlist oder Marktuniversum laufen."}
+                  ? `${data.watchlistCoverage.total - data.watchlistCoverage.inUniverse} Watchlist-Symbole fehlen im Universum; der Screener prüft Watchlist und Markt getrennt.`
+                  : "Dieselbe Regel kann im Screener auf Watchlist oder Marktuniversum laufen."}
               </small>
             </div>
           </section>
@@ -370,7 +369,7 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
                 <article className="insights-card insights-index-card">
                   <h2>Marktindizes</h2>
                   <p>
-                    Keine Indexsymbole konfiguriert (INSIGHTS_INDEX_SYMBOLS).
+                    Keine Indexsymbole konfiguriert.
                   </p>
                 </article>
               )}
@@ -529,7 +528,7 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
           >
             <PanelHeader
               title="Sektor-Heatmap"
-              subtitle={`${data.sectors.length} Gruppen · Zeitraum ${data.comparison.label} · Klick auf eine Kachel öffnet D01`}
+              subtitle={`${data.sectors.length} Gruppen · Zeitraum ${data.comparison.label} · Klick auf eine Kachel öffnet den Chart`}
               actions={
                 <span className="insights-heat-legend">
                   <span className="insights-heat-key insights-heat-up">
@@ -552,10 +551,8 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
                 icon={<ChartColumn aria-hidden="true" />}
                 title="Kein Marktuniversum für die Heatmap konfiguriert."
               >
-                Hinterlege <code>INSIGHTS_UNIVERSE</code> (kommagetrennte
-                Symbole) oder <code>INSIGHTS_UNIVERSE_URL</code> sowie optional{" "}
-                <code>INSIGHTS_SECTORS</code>. Ohne Universum zeigt D08 nur
-                Indizes und Stimmung; es werden keine Beispielsektoren erzeugt.
+                Ohne konfiguriertes Universum zeigt die Ansicht nur Indizes und
+                Stimmung; es werden keine Beispielsektoren erzeugt.
               </EmptyState>
             ) : (
               <>

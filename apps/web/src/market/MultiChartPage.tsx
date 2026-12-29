@@ -3,6 +3,7 @@ import type { CellSeed } from "@luxalgo/vela/workspace";
 import { Button } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { FeedStatusPill, WorkspaceActions } from "./components";
+import { HostSearchModal } from "./HostSearch";
 import { bareSymbol, velaSymbol } from "./provider";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
 
@@ -242,8 +243,8 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
           <div className="market-chart-overlay">
             <h2>Keine Symbole für den Multi-Chart</h2>
             <p className="market-muted">
-              Füge Instrumente über die Symbolsuche (D03) zur Watchlist hinzu
-              oder öffne ein Symbol von dort im Chart. Leere Zellen bleiben ohne
+              Füge Instrumente über die Symbolsuche zur Watchlist hinzu oder
+              öffne ein Symbol von dort im Chart. Leere Zellen bleiben ohne
               Kursdaten.
             </p>
           </div>
@@ -256,11 +257,10 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
         templates={false}
         screenshot
       />
+      <HostSearchModal controller={controller} p={p} />
       <p className="market-foot market-muted market-small">
-        Layout, Zellenzustand, Zeichnungen und Kopplung werden im Workspace
-        „grid“ lokal und optional auf dem Server gespeichert. Der
-        Layout-Dropdown der Vela-Leiste bleibt verfügbar (auch für eigene Raster
-        wie 3×2).
+        Layout, Zellenzustand, Zeichnungen und Kopplung werden lokal und
+        optional auf dem Server gespeichert.
       </p>
     </div>
   );

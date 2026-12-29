@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import type { Context } from "../context";
 import {
   AI_TIMEOUT_MS,
@@ -10,6 +12,7 @@ import {
   MAX_CONTEXT_BYTES,
   MAX_PROMPT_CHARS,
   nowSeconds,
+  parseAiApiUrl,
   readConfig,
   refundQuota,
   reserveQuota,
@@ -26,6 +29,8 @@ import {
   onlyKeys,
   readJsonObject,
 } from "./http";
+import { publicAddressLookup } from "./network";
+import { resolveAssistantProvider, withProviderConfig } from "./provider";
 import {
   isValidInterval,
   SYMBOL_PATTERN,
@@ -203,7 +208,7 @@ function systemPrompt(
   ];
   if (mode === "pine") {
     lines.push(
-      'Modus "pine": Liefere in "answer" eine kurze Erklärung und in "pine" einen vollständigen, eigenständigen Pine-v6-Entwurf als String (ohne Code-Fences). Der Entwurf ist ungeprüft, wird hier nicht ausgeführt und ersetzt keine Prüfung in D18.',
+      'Modus "pine": Liefere in "answer" eine kurze Erklärung und in "pine" einen vollständigen, eigenständigen Pine-v6-Entwurf als String (ohne Code-Fences). Der Entwurf ist ungeprüft, wird hier nicht ausgeführt und ersetzt keine Prüfung im Pine-Studio.',
     );
   } else {
     lines.push(
@@ -378,79 +383,135 @@ type AiProviderFailureReason =
 type AiProviderResult =
   { ok: true; text: string } | { ok: false; reason: AiProviderFailureReason };
 
-function cancelBody(response: Response): void {
-  void response.body?.cancel().catch(() => undefined);
-}
-
-async function readBoundedProviderBody(
-  response: Response,
+function readBoundedProviderBody(
+  response: IncomingMessage,
   maxBytes: number,
   signal: AbortSignal,
 ): Promise<
   | { ok: true; text: string }
   | { ok: false; reason: "response_too_large" | "timeout" | "provider_error" }
 > {
-  const declared = response.headers.get("Content-Length");
-  if (declared !== null) {
+  const declared = response.headers["content-length"];
+  if (typeof declared === "string") {
     const length = Number(declared);
     if (Number.isFinite(length) && length > maxBytes) {
-      cancelBody(response);
-      return { ok: false, reason: "response_too_large" };
+      response.destroy();
+      return Promise.resolve({ ok: false, reason: "response_too_large" });
     }
   }
-  if (!response.body) return { ok: true, text: "" };
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  let total = 0;
-  let text = "";
-  try {
-    if (signal.aborted) {
-      await reader.cancel().catch(() => undefined);
-      return { ok: false, reason: "timeout" };
-    }
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (signal.aborted) return { ok: false, reason: "timeout" };
-      if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return { ok: false, reason: "response_too_large" };
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    if (signal.aborted) return { ok: false, reason: "timeout" };
-    text += decoder.decode();
-    return { ok: true, text };
-  } catch {
-    return {
-      ok: false,
-      reason: signal.aborted ? "timeout" : "provider_error",
+  return new Promise((resolve) => {
+    const decoder = new TextDecoder();
+    let total = 0;
+    let text = "";
+    let settled = false;
+    const finish = (
+      result:
+        | { ok: true; text: string }
+        | {
+            ok: false;
+            reason: "response_too_large" | "timeout" | "provider_error";
+          },
+    ) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve(result);
     };
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    try {
-      reader.releaseLock();
-    } catch {
-      // Der Reader kann nach cancel bereits freigegeben sein.
+    const onAbort = () => {
+      response.destroy();
+      finish({ ok: false, reason: "timeout" });
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
     }
-  }
+    signal.addEventListener("abort", onAbort, { once: true });
+    response.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      if (chunk.byteLength === 0) return;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        response.destroy();
+        finish({ ok: false, reason: "response_too_large" });
+        return;
+      }
+      text += decoder.decode(chunk, { stream: true });
+    });
+    response.on("end", () => {
+      if (settled) return;
+      if (signal.aborted) {
+        finish({ ok: false, reason: "timeout" });
+        return;
+      }
+      text += decoder.decode();
+      finish({ ok: true, text });
+    });
+    response.on("aborted", () => {
+      finish({
+        ok: false,
+        reason: signal.aborted ? "timeout" : "provider_error",
+      });
+    });
+    response.on("error", () => {
+      finish({
+        ok: false,
+        reason: signal.aborted ? "timeout" : "provider_error",
+      });
+    });
+    response.on("close", () => {
+      if (!settled && !response.complete) {
+        finish({
+          ok: false,
+          reason: signal.aborted ? "timeout" : "provider_error",
+        });
+      }
+    });
+  });
+}
+
+function requestProvider(
+  target: URL,
+  payload: string,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const request = httpsRequest(
+      target,
+      {
+        method: "POST",
+        agent: false,
+        servername: target.hostname,
+        lookup: publicAddressLookup,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "Content-Length": String(Buffer.byteLength(payload, "utf8")),
+        },
+        signal,
+      },
+      (response) => resolve(response),
+    );
+    request.on("error", reject);
+    request.end(payload);
+  });
 }
 
 async function callAiProvider(
   cfg: Config,
   messages: { role: "system" | "user"; content: string }[],
 ): Promise<AiProviderResult> {
-  const apiUrl = cfg.aiApiUrl;
   const apiKey = cfg.aiApiKey;
   const model = cfg.aiModel;
-  if (!apiUrl || !apiKey || !model)
-    return { ok: false, reason: "provider_error" };
+  if (!apiKey || !model) return { ok: false, reason: "provider_error" };
+  const checkedUrl = parseAiApiUrl(cfg.aiApiUrl ?? undefined);
+  if (!checkedUrl) return { ok: false, reason: "provider_error" };
+  const target = new URL(checkedUrl);
   const payload = JSON.stringify({
     model,
     messages,
@@ -464,36 +525,32 @@ async function callAiProvider(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
   try {
-    let response: Response;
+    let response: IncomingMessage;
     try {
-      response = await fetch(apiUrl, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: payload,
-        redirect: "error",
-        signal: controller.signal,
-      });
+      response = await requestProvider(
+        target,
+        payload,
+        apiKey,
+        controller.signal,
+      );
     } catch {
       return {
         ok: false,
         reason: controller.signal.aborted ? "timeout" : "provider_error",
       };
     }
-    if (!response.ok) {
-      cancelBody(response);
+    const status = response.statusCode ?? 0;
+    if (status < 200 || status >= 300) {
+      response.destroy();
       return { ok: false, reason: "provider_error" };
     }
-    const contentType = response.headers
-      .get("Content-Type")
-      ?.split(";")[0]
-      ?.trim()
-      .toLowerCase();
+    const declaredType = response.headers["content-type"];
+    const contentType =
+      typeof declaredType === "string"
+        ? declaredType.split(";")[0]?.trim().toLowerCase()
+        : undefined;
     if (contentType !== "application/json") {
-      cancelBody(response);
+      response.destroy();
       return { ok: false, reason: "provider_error" };
     }
     const read = await readBoundedProviderBody(
@@ -547,7 +604,7 @@ export async function handleChat(
   ctx: Context,
   owner: string,
 ): Promise<Response> {
-  const cfg: Config = readConfig(ctx.env);
+  const baseCfg: Config = readConfig(ctx.env);
   const now = nowSeconds();
   const body = await readJsonObject(ctx.request, MAX_CHAT_BODY_BYTES);
   const input = validateChatBody(body);
@@ -557,6 +614,8 @@ export async function handleChat(
     .first<{ ai_enabled: number }>();
   if (!settings || settings.ai_enabled !== 1)
     throw new HttpError(403, "ai_disabled", "forbidden");
+  const provider = await resolveAssistantProvider(ctx, owner);
+  const cfg: Config = withProviderConfig(baseCfg, provider);
   if (!cfg.aiApiUrl || !cfg.aiApiKey || !cfg.aiModel)
     throw new HttpError(503, "ai_unavailable", "unavailable");
 

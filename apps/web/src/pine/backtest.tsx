@@ -279,7 +279,7 @@ function ReportMeta({
   return (
     <dl className="pine-meta-list">
       <div>
-        <dt>Berichtshash (SHA-256)</dt>
+        <dt>Berichtsprüfsumme</dt>
         <dd>
           <code>{report.reportHash}</code>
         </dd>
@@ -287,7 +287,7 @@ function ReportMeta({
       <div>
         <dt>Skript</dt>
         <dd>
-          Version {report.script.version} · Hash{" "}
+          Version {report.script.version} · Prüfsumme{" "}
           <code>{report.script.hash.slice(0, 16)}…</code>
           {report.script.title ? ` · ${report.script.title}` : ""}
         </dd>
@@ -310,7 +310,7 @@ function ReportMeta({
         </dd>
       </div>
       <div>
-        <dt>Bars-Hash</dt>
+        <dt>Daten-Prüfsumme</dt>
         <dd>
           <code>{report.data.barsHash}</code>
         </dd>
@@ -329,15 +329,15 @@ function ReportMeta({
       <div>
         <dt>Eingaben</dt>
         <dd>
-          <code>{JSON.stringify(report.parameters.inputs)}</code> · Hash{" "}
+          <code>{JSON.stringify(report.parameters.inputs)}</code> · Prüfsumme{" "}
           <code>{report.parameters.inputsHash.slice(0, 16)}…</code>
         </dd>
       </div>
       <div>
         <dt>Engine</dt>
         <dd>
-          PineTS {report.engine.pinets} · Vela {report.engine.vela} ·
-          Vela-PineTS {report.engine.velaPinets} · {report.engine.runtime} ·
+          Pine {report.engine.pinets} · Vela {report.engine.vela} ·
+          Vela-Pine {report.engine.velaPinets} · {report.engine.runtime} ·
           Lookahead aus · request.security auf eDate/Primärschluss beschnitten
         </dd>
       </div>
@@ -411,7 +411,7 @@ function CompareTable({
             </tr>
           ))}
           <tr>
-            <td>Berichtshash</td>
+            <td>Berichtsprüfsumme</td>
             <td>
               <code>{base.reportHash.slice(0, 12)}…</code>
             </td>
@@ -542,7 +542,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
         if (preferred) void loadScript(preferred.id);
         else
           setScriptError(
-            "Keine gespeicherten Skripte. Lege zuerst in D18 Pine Studio eine Strategie an.",
+            "Keine gespeicherten Skripte. Lege zuerst im Pine Studio eine Strategie an.",
           );
       } catch (err) {
         if (!controller.signal.aborted && mountedRef.current)
@@ -772,13 +772,13 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
         <div>
           <h1>Backtests</h1>
           <p>
-            Reproduzierbare Strategie-Läufe mit Datenstand, Skript-Hash,
+            Reproduzierbare Strategie-Läufe mit Datenstand, Skript-Prüfsumme,
             Gebühren, Slippage und Ausführungsmodell.
           </p>
         </div>
         <div className="pine-head-tags">
-          <span className="pine-tag">PineTS 0.13.2</span>
-          <span className="pine-tag">Web Worker</span>
+          <span className="pine-tag">Pine</span>
+          <span className="pine-tag">Berechnung</span>
           <span className="pine-tag">Kein Lookahead</span>
         </div>
       </header>
@@ -948,8 +948,8 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
           </div>
           <p className="pine-muted pine-small">
             Gleiche Bars, gleiches Skript und gleiche Parameter ergeben
-            denselben Berichtshash. Der Datenabruf wird als Momentaufnahme mit
-            Bars-Hash festgehalten.
+            denselben Berichtsprüfsumme. Der Datenabruf wird als Momentaufnahme mit
+            Daten-Prüfsumme festgehalten.
           </p>
         </aside>
 
@@ -973,7 +973,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                   }
                 >
                   <Download />
-                  JSON exportieren
+                  Exportieren
                 </Button>
                 {!openReport && report && (
                   <Button onClick={() => void saveReport()} disabled={saving}>
@@ -1074,7 +1074,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                       · Slippage {variantReport.parameters.slippageTicks} Ticks
                       · Ausführung{" "}
                       {executionLabel(variantReport.parameters.executionModel)}{" "}
-                      · Berichtshash{" "}
+                      · Berichtsprüfsumme{" "}
                       <code>{variantReport.reportHash.slice(0, 16)}…</code> ·{" "}
                       <button
                         type="button"
@@ -1086,7 +1086,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                           )
                         }
                       >
-                        Variante als JSON exportieren
+                        Variante als Exportieren
                       </button>
                     </p>
                   </>
@@ -1115,8 +1115,8 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                   <strong>Reproduzierbarkeit &amp; Grenzen</strong>
                   <ul className="pine-notes">
                     <li>
-                      Der Berichtshash umfasst Engine-Versionen, Skript-Hash,
-                      Daten-Hash, Parameter und Ergebnis – nicht den
+                      Der Berichtsprüfsumme umfasst Engine-Versionen, Skript-Prüfsumme,
+                      Daten-Prüfsumme, Parameter und Ergebnis – nicht den
                       Abrufzeitpunkt.
                     </li>
                     <li>
@@ -1131,12 +1131,12 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                     </li>
                     <li>
                       Gebühren und Slippage werden über
-                      PineTS-Strategieeigenschaften gesetzt; Ausführung
+                      Pine-Strategieeigenschaften gesetzt; Ausführung
                       „Signal-Schlusskurs“ entspricht process_orders_on_close.
                     </li>
                     <li>
                       Gespeicherte Berichte werden nicht automatisch neu
-                      gerechnet; der Server prüft Skript-Hash und Struktur,
+                      gerechnet; der Server prüft Skript-Prüfsumme und Struktur,
                       nicht das Ergebnis.
                     </li>
                   </ul>
@@ -1162,8 +1162,8 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
           <div className="pine-saved-list">
             {!saved.length && !savedError && (
               <p className="pine-muted">
-                Noch keine gespeicherten Berichte. „Bericht speichern“ legt ihn
-                in PostgreSQL ab.
+                Noch keine gespeicherten Berichte. „Bericht speichern“ sichert ihn
+                im Profil.
               </p>
             )}
             {saved.map((entry) => (
@@ -1181,16 +1181,16 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                   {formatDateTime(entry.createdAt * 1000, p.locale, p.zone)}
                 </span>
                 <span>
-                  Netto {formatNumber(entry.netProfit, 2, p.locale)} · Hash{" "}
+                  Netto {formatNumber(entry.netProfit, 2, p.locale)} · Prüfsumme{" "}
                   {entry.reportHash.slice(0, 10)}…
                 </span>
               </button>
             ))}
           </div>
           <p className="pine-muted pine-small">
-            PostgreSQL speichert den vollständigen Bericht samt Hash. Ein
-            erneuter Lauf mit identischen Daten und Parametern muss denselben
-            Hash liefern; die Ablage kann das Ergebnis nicht selbst nachrechnen.
+            Gespeichert wird der vollständige Bericht samt Prüfsumme. Ein erneuter
+            Lauf mit identischen Daten und Parametern muss dieselbe Prüfsumme
+            liefern; die Ablage kann das Ergebnis nicht selbst nachrechnen.
           </p>
         </aside>
       </div>
@@ -1285,7 +1285,7 @@ function ParamFields({
         </select>
       </label>
       <label className="pine-field pine-span-2">
-        <span>Eingabewerte (JSON, Titel → Wert)</span>
+        <span>Eingabewerte (Titel → Wert)</span>
         <textarea
           value={form.inputsJson}
           onChange={(event) => patch({ inputsJson: event.target.value })}
@@ -1293,7 +1293,7 @@ function ParamFields({
           rows={2}
           spellCheck={false}
           placeholder='{"Schnelle Laenge": 10}'
-          aria-label={`${prefix} Eingabewerte JSON`}
+          aria-label={`${prefix} Eingabewerte`}
         />
       </label>
     </div>

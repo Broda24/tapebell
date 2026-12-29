@@ -231,8 +231,8 @@ export function OrdersPage({ p, go }: FeatureProps) {
   return (
     <div className="fin">
       <FinPageHead
-        title="Paper-Orders"
-        subtitle="D10 · Orderverwaltung, Positionen, Status und Journal der internen Paper-Simulation. Keine Broker-Anbindung, kein Live-Handel."
+        title="Orders"
+        subtitle="Orderverwaltung, Positionen, Status und Journal der Paper-Simulation. Keine Broker-Anbindung, kein Live-Handel."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />

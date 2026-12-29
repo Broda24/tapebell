@@ -1,3 +1,4 @@
+import type { AssistantProviderStatus } from "../assistant/provider";
 import type { Context } from "../context";
 import { envValue } from "./http";
 import type { AlpacaCredentialStatus } from "./secrets";
@@ -224,6 +225,7 @@ export function configurationPaths(
   ctx: Context,
   alpaca: AlpacaCredentialStatus,
   settings: MarketSettings,
+  assistantProvider?: AssistantProviderStatus,
 ): ConfigurationPathEntry[] {
   const required = "required" as const;
   const optional = "optional" as const;
@@ -234,7 +236,7 @@ export function configurationPaths(
     label: "Alpaca Marktdaten",
     module: "market · finance · insights",
     purpose:
-      "US-Aktien und ETFs: Bars, Quotes, Time & Sales (D12), Marktuniversum und News-Fallback. Nur Datenendpunkte, keine Order-API.",
+      "US-Aktien und ETFs: Bars, Quotes, Time & Sales, Marktuniversum und News-Fallback. Nur Datenendpunkte, keine Order-API.",
     editableInD20: true,
     status: alpaca.configured
       ? "configured"
@@ -242,14 +244,14 @@ export function configurationPaths(
         ? "partial"
         : "not_configured",
     statusDetail: alpaca.configured
-      ? `Aktiv über ${alpaca.source === "stored" ? "verschlüsselt gespeicherten D20-Zugang" : "ENV-Fallback"} · Feed ${settings.alpacaFeed}.`
+      ? `Aktiv über ${alpaca.source === "stored" ? "verschlüsselt gespeicherten Zugang" : "ENV-Fallback"} · Feed ${settings.alpacaFeed}.`
       : alpaca.stored && !alpaca.storedReadable
-        ? "Gespeicherter Zugang vorhanden, aber mit dem aktuellen Masterkey nicht entschlüsselbar; Schlüssel in D20 ersetzen oder löschen."
+        ? "Gespeicherter Zugang vorhanden, aber mit dem aktuellen Masterkey nicht entschlüsselbar; Schlüssel in den Datenquellen ersetzen oder löschen."
         : alpaca.stored || alpaca.envAvailable
           ? "Zugangsdaten vorhanden, aber die Alpaca-Konfiguration ist ungültig (z. B. ALPACA_DATA_URL muss https://data.alpaca.markets sein)."
           : alpaca.envPartial
             ? "ENV-Fallback unvollständig: ALPACA_API_KEY und ALPACA_API_SECRET müssen gemeinsam gesetzt sein."
-            : "Weder verschlüsselt in D20 gespeichert noch vollständig per ENV gesetzt.",
+            : "Weder verschlüsselt in den Datenquellen gespeichert noch vollständig per ENV gesetzt.",
     env: [
       envVar(ctx, "ALPACA_API_KEY", required, true),
       envVar(ctx, "ALPACA_API_SECRET", required, true),
@@ -295,7 +297,7 @@ export function configurationPaths(
   const universeInline = present(ctx, "INSIGHTS_UNIVERSE");
   entries.push({
     id: "insights-universe",
-    label: "Insights Marktuniversum (D08/D09)",
+    label: "Insights Marktuniversum",
     module: "insights",
     purpose:
       "Vollmarkt-Universum für Screener und Heatmap. Feste HTTPS-Quelle (URL) oder Inline-Symbolliste; ohne Quelle bleibt die Abdeckung begrenzt.",
@@ -318,7 +320,7 @@ export function configurationPaths(
   const newsUrl = present(ctx, "INSIGHTS_NEWS_URL");
   entries.push({
     id: "insights-news",
-    label: "Insights News (D00/D08)",
+    label: "Insights News",
     module: "insights",
     purpose:
       "Nachrichtenquelle als feste HTTPS-JSON-Adresse mit optionalem Bearer-Token; ohne dedizierte URL greift ggf. der Alpaca-Fallback, sofern Alpaca konfiguriert ist.",
@@ -338,7 +340,7 @@ export function configurationPaths(
   const calendarUrl = present(ctx, "INSIGHTS_CALENDAR_URL");
   entries.push({
     id: "insights-calendar",
-    label: "Insights Makrokalender (D25)",
+    label: "Insights Makrokalender",
     module: "insights",
     purpose:
       "Makro- und Zentralbanktermine als feste HTTPS-Quelle. Der Python-Companion liefert kind=calendar nicht; ohne URL bleibt der Kalender eine Lücke.",
@@ -358,7 +360,7 @@ export function configurationPaths(
   const yieldUrl = present(ctx, "INSIGHTS_YIELD_CURVE_URL");
   entries.push({
     id: "insights-yields",
-    label: "Insights Zinskurve (D25)",
+    label: "Insights Zinskurve",
     module: "insights",
     purpose:
       "Zinskurve als feste HTTPS-Quelle. Der Python-Companion liefert kind=yields nicht; ohne URL bleibt die Kurve eine Lücke.",
@@ -378,7 +380,7 @@ export function configurationPaths(
   const l2Url = present(ctx, "FINANCE_L2_FEED_URL");
   entries.push({
     id: "finance-l2",
-    label: "Finanzen Level-2-Tiefe (D12)",
+    label: "Finanzen Level-2-Tiefe",
     module: "finance",
     purpose:
       "Optionale Markttiefe als feste HTTPS-Adresse ohne lokale/private Ziele; ohne URL bleibt die Tiefe nicht konfiguriert.",
@@ -401,21 +403,34 @@ export function configurationPaths(
   const aiKey = present(ctx, "ASSISTANT_API_KEY");
   const aiModel = present(ctx, "ASSISTANT_AI_MODEL");
   const aiCount = [aiUrl, aiKey, aiModel].filter(Boolean).length;
+  const aiSaved =
+    assistantProvider?.configured === true &&
+    assistantProvider.source === "saved";
+  const aiEnv =
+    assistantProvider?.configured === true &&
+    assistantProvider.source === "environment";
   entries.push({
     id: "assistant-ai",
-    label: "KI-Endpunkt (D15/D16)",
+    label: "KI-Endpunkt",
     module: "assistant",
     purpose:
-      "OpenAI-kompatible Chat-Completions-URL, API-Key und Modell-ID. Aktivierung und Tagesbudgets bleiben im KI-Modul; ohne vollständige Angaben bleibt KI nicht verfügbar.",
+      "OpenAI-kompatible Chat-Completions-URL, API-Key und Modell-ID. Konfiguration in der KI-Ansicht oder per Server-ENV; Aktivierung und Tagesbudgets bleiben im KI-Modul, ohne vollständige Angaben bleibt KI nicht verfügbar.",
     editableInD20: false,
     status:
-      aiCount === 3 ? "configured" : aiCount > 0 ? "partial" : "not_configured",
-    statusDetail:
-      aiCount === 3
-        ? "ASSISTANT_API_URL, ASSISTANT_API_KEY und ASSISTANT_AI_MODEL sind gesetzt."
+      aiSaved || aiEnv
+        ? "configured"
         : aiCount > 0
-          ? "KI-Konfiguration unvollständig; benötigt ASSISTANT_API_URL, ASSISTANT_API_KEY und ASSISTANT_AI_MODEL."
-          : "Kein KI-Endpunkt konfiguriert. Weitere Grenzen und MCP-Regeln stehen in docs/assistant.md.",
+          ? "partial"
+          : "not_configured",
+    statusDetail: aiSaved
+      ? `Aktiv über verschlüsselt gespeicherten KI-Endpunkt (Modell ${assistantProvider.model}). ENV-Variablen bleiben Fallback nach dem Löschen.`
+      : aiEnv
+        ? `Aktiv über ENV-Fallback (ASSISTANT_API_URL, ASSISTANT_API_KEY und ASSISTANT_AI_MODEL; Modell ${assistantProvider.model}).`
+        : aiCount === 3
+          ? "ASSISTANT_API_URL, ASSISTANT_API_KEY und ASSISTANT_AI_MODEL sind gesetzt, aber die KI-Konfiguration ist ungültig (HTTPS und zulässiger Host prüfen)."
+          : aiCount > 0
+            ? "KI-Konfiguration unvollständig; benötigt ASSISTANT_API_URL, ASSISTANT_API_KEY und ASSISTANT_AI_MODEL oder einen gespeicherten KI-Endpunkt."
+            : "Kein KI-Endpunkt konfiguriert. Konfiguration in der KI-Ansicht oder per ENV; weitere Grenzen und MCP-Regeln stehen in docs/assistant.md.",
     env: [
       envVar(ctx, "ASSISTANT_API_URL", required, false),
       envVar(ctx, "ASSISTANT_API_KEY", required, true),
@@ -431,7 +446,7 @@ export function configurationPaths(
   const mcpTargets = present(ctx, "ASSISTANT_MCP_OUTBOUND_TARGETS");
   entries.push({
     id: "assistant-mcp",
-    label: "MCP-Client und Freigaben (D16/D17)",
+    label: "MCP-Client und Freigaben",
     module: "assistant",
     purpose:
       "Ausgehende MCP-Ziele nur über Host-Allowlist und exakte URL-zu-Secret-Zuordnung; Freigaben und Audit liegen im Assistant-Modul.",
@@ -466,7 +481,7 @@ export function configurationPaths(
   const webhookHosts = present(ctx, "PINE_WEBHOOK_HOSTS");
   entries.push({
     id: "pine-webhooks",
-    label: "Pine-Alarme und Webhooks (D06/D07)",
+    label: "Pine-Alarme und Webhooks",
     module: "pine",
     purpose:
       "Dauerhafte serverseitige Alarmprüfung im App-Container; Webhook-Ziele nur mit Host-Allowlist und Signaturschlüssel im Alarmprozess.",

@@ -19,6 +19,7 @@ import {
   ChartNoAxesColumn,
   Monitor,
   Database,
+  ArrowUpRight,
 } from "lucide-react";
 import {
   defaults,
@@ -81,7 +82,7 @@ class ModuleBoundary extends Component<{ children: ReactNode }> {
     return this.state.failed ? (
       <article className="empty future" role="alert">
         <h1>Ansicht nicht verfügbar</h1>
-        <p>Beim Laden dieses Moduls ist ein Fehler aufgetreten.</p>
+        <p>Die Ansicht konnte nicht geladen werden.</p>
         <Button onClick={() => location.reload()}>Erneut laden</Button>
       </article>
     ) : (
@@ -100,6 +101,11 @@ const primary: Screen[] = [
   "D18",
   "D15",
 ];
+const navLabels: Partial<Record<Screen, string>> = {
+  D10: "Orders",
+  D15: "Copilot",
+  D18: "Studio",
+};
 function go(route: Screen) {
   location.hash = route;
 }
@@ -122,35 +128,55 @@ function Clock({ p }: { p: Profile }) {
     </time>
   );
 }
-function Palette({ close }: { close: () => void }) {
+function Palette({ close, page }: { close: () => void; page: Screen }) {
   const [query, filter] = useState("");
+  const [active, setActive] = useState(0);
+  const results = useRef<HTMLDivElement>(null);
   const matches = screenIds.filter((s) =>
-    `${s} ${screens[s]}`.toLowerCase().includes(query.trim().toLowerCase()),
+    `${screens[s]} ${s === "D20" ? "Datenquellen" : s === "D22" ? "Profil" : ""}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
+  useEffect(() => {
+    results.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, query]);
   function pick(s: Screen) {
     close();
     go(s);
   }
   return (
     <Modal title="Ansicht öffnen" close={close}>
+      <div className="view-search">
+      <Search aria-hidden="true" />
       <input
-        placeholder="Name oder D-Nummer"
+        placeholder="Ansicht suchen …"
         aria-label="Ansicht suchen"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="view-results"
+        aria-activedescendant={matches.length ? `view-${active}` : undefined}
         value={query}
-        onChange={(e) => filter(e.target.value)}
+        onChange={(e) => {
+          filter(e.target.value);
+          setActive(0);
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && matches.length) pick(matches[0]);
+          if (!matches.length || e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") pick(matches[active]);
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+          }
         }}
       />
-      <div className="results">
-        {matches.map((s) => (
-          <Button key={s} onClick={() => pick(s)}>
-            {screens[s]}
-            <small>{s}</small>
+      </div>
+      <div ref={results} id="view-results" className="results" role="listbox" aria-label="Ansichten">
+        {matches.map((s, i) => (
+          <Button key={s} id={`view-${i}`} role="option" tabIndex={-1} aria-selected={active === i} onClick={() => pick(s)}>
+            {s === "D20" ? "Datenquellen" : screens[s]}
+            {page === s ? <small>Aktuell</small> : <ArrowUpRight aria-hidden="true" />}
           </Button>
         ))}
-        {!matches.length && <p>Keine passende Ansicht.</p>}
       </div>
+      {!matches.length && <p role="status">Keine passende Ansicht. Versuche einen anderen Suchbegriff.</p>}
     </Modal>
   );
 }
@@ -207,6 +233,7 @@ function App({ initial }: { initial: Snapshot }) {
       const current = dataRef.current.profile;
       if (
         current.ready &&
+        !document.querySelector("dialog[open]") &&
         e.altKey &&
         e.key.toLowerCase() === current.shortcut
       ) {
@@ -293,7 +320,7 @@ function App({ initial }: { initial: Snapshot }) {
     if (
       !confirm(
         upload
-          ? "Gespeichertes Profil und Watchlist an die eigene Profil-API senden?"
+          ? "Gespeichertes Profil und Watchlist an den Profilserver senden?"
           : "Lokales Profil und Watchlist durch den Serverstand ersetzen?",
       )
     )
@@ -309,7 +336,10 @@ function App({ initial }: { initial: Snapshot }) {
       notify("Profil abgeglichen");
     } catch (e) {
       const message =
-        e instanceof Error ? e.message : "Abgleich fehlgeschlagen";
+        e instanceof store.ChangedElsewhere ||
+        (e instanceof Error && (e.message.startsWith("Neuere Serverversion") || e.message === "Noch kein Profil auf dem Server."))
+          ? e.message
+          : "Abgleich fehlgeschlagen. Prüfe die Verbindung zum Profilserver.";
       setSaveError(message);
       notify(message);
     } finally {
@@ -338,22 +368,22 @@ function App({ initial }: { initial: Snapshot }) {
         </Button>
         {p.ready && (
           <>
-            <nav>
+            <nav aria-label="Hauptnavigation">
               {primary.map((s) => (
                 <a
                   key={s}
                   href={`#${s}`}
                   aria-current={page === s ? "page" : undefined}
                 >
-                  {screens[s]}
+                  {navLabels[s] ?? screens[s]}
                 </a>
               ))}
             </nav>
-            <Button className="search" onClick={() => showMenu(true)}>
+            <Button className="search" aria-label="Alle Ansichten" aria-haspopup="dialog" title={`Alle Ansichten (Alt + ${p.shortcut.toUpperCase()})`} onClick={() => showMenu(true)}>
               <Search />
-              Alle Ansichten <kbd>Alt {p.shortcut.toUpperCase()}</kbd>
+              <span>Alle Ansichten</span> <kbd>Alt {p.shortcut.toUpperCase()}</kbd>
             </Button>
-            <Tool label="Alarme" onClick={() => go("D06")}>
+            <Tool label="Alarme" aria-current={page === "D06" ? "page" : undefined} onClick={() => go("D06")}>
               <Bell />
             </Tool>
             <Tool
@@ -363,7 +393,7 @@ function App({ initial }: { initial: Snapshot }) {
             >
               {p.privacy ? <EyeOff /> : <Eye />}
             </Tool>
-            <Tool label="Einstellungen" onClick={() => go("D22")}>
+            <Tool label="Einstellungen" aria-current={page === "D22" ? "page" : undefined} onClick={() => go("D22")}>
               <Settings />
             </Tool>
           </>
@@ -412,25 +442,24 @@ function App({ initial }: { initial: Snapshot }) {
       <footer>
         <span>
           <Monitor />
-          Lokaler Speicher
+          Lokal gespeichert
         </span>
         {p.ready && page !== "D23" && (
           <a
             className="sources-link"
             href="#D20"
-            title="Datenquellen und Routing in D20 öffnen"
+            title="Datenquellen anzeigen"
           >
             <Database />
             Datenquellen
-            <small>D20</small>
           </a>
         )}
-        <b>Nur Paper</b>
+        <b>Nur Simulation</b>
         <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
-          0.9.4 · Lizenzen
+          Lizenzen
         </a>
         <a
-          href="https://github.com/Broda24/tapebell/tree/v0.9.4"
+          href="https://github.com/Broda24/tapebell/tree/v0.9.5"
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -438,7 +467,7 @@ function App({ initial }: { initial: Snapshot }) {
         </a>
         <Clock p={p} />
       </footer>
-      {menu && <Palette close={() => showMenu(false)} />}
+        {menu && <Palette page={page} close={() => showMenu(false)} />}
       {notice && (
         <div className="toast" role="status">
           {notice}
@@ -457,7 +486,7 @@ store
       <article className="empty future">
         <h1>Profil nicht verfügbar</h1>
         <p>
-          Prüfe, ob der Browser IndexedDB erlaubt. Vorhandene Daten bleiben
+          Prüfe, ob der Browser lokale Daten speichern darf. Vorhandene Daten bleiben
           erhalten.
         </p>
         <Button onClick={() => location.reload()}>Erneut versuchen</Button>

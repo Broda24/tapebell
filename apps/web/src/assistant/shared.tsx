@@ -212,7 +212,7 @@ export const approvalStatusLabels: Record<ApprovalStatus, string> = {
   pending: "Offen",
   approved: "Freigegeben",
   rejected: "Abgelehnt",
-  consumed: "An D11 übergeben",
+  consumed: "An Orderprüfung übergeben",
   expired: "Abgelaufen",
   superseded: "Ersetzt",
 };
@@ -555,7 +555,7 @@ export function auditActionLabel(action: string): string {
     "approval.rejected": "Vorschlag abgelehnt",
     "approval.edited": "Vorschlag geändert",
     "approval.invalidated": "Freigabe ungültig",
-    "paper_order.handoff": "Übergabe an D11",
+    "paper_order.handoff": "Übergabe an Orderprüfung",
     "permission.grant": "Recht erteilt",
     "permission.revoke": "Recht entzogen",
     "mcp.client.create": "MCP-Client verbunden",

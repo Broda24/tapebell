@@ -260,7 +260,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
       setActionNotice(
         grant
           ? tool === "paper_order.draft"
-            ? "Vorschlagsrecht erteilt. Jeder Orderentwurf bleibt ein offener Vorschlag mit Einzelfreigabe in D16."
+            ? "Vorschlagsrecht erteilt. Jeder Orderentwurf bleibt ein offener Vorschlag mit Einzelfreigabe in den Freigaben."
             : "Leserecht erteilt. Es gilt nur für diesen Client und dieses Werkzeug."
           : "Recht entzogen. Weitere Aufrufe werden sofort serverseitig abgewiesen.",
       );
@@ -488,7 +488,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
     <div className="assistant assistant-mcp">
       <PageHeader
         title="MCP"
-        subtitle="MCP-Server für authentifizierte Clients und MCP-Client für freigegebene externe Server. Standardmäßig deaktiviert, explizite Werkzeug-Allowlist, keine Schreibausführung."
+        subtitle="MCP-Server für Clients und MCP-Client für externe Server. Opt-in, nur freigegebene Werkzeuge, keine Schreibausführung."
       >
         {data && <StatusBadges status={data} />}
         {!data && (
@@ -517,29 +517,24 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                 <h2>MCP ist standardmäßig deaktiviert</h2>
                 <p>
                   Ohne Aktivierung ist der Endpunkt {endpoint} für alle Tokens
-                  gesperrt und es werden keine ausgehenden Verbindungen
-                  aufgebaut.
+                  gesperrt; es werden keine ausgehenden Verbindungen aufgebaut.
                 </p>
               </div>
             </div>
             <ul className="assistant-list">
               <li>
-                Eingehend: externe MCP-Clients erhalten nur mit eigenem
-                Bearer-Token und ausdrücklich erteiltem Werkzeugrecht Zugriff.
-                Nicht freigegebene Werkzeuge erscheinen nicht in tools/list und
-                werden bei tools/call abgewiesen.
+                Eingehend: Clients erhalten nur mit eigenem Token und
+                ausdrücklichem Werkzeugrecht Zugriff.
               </li>
               <li>
-                Ausgehend: nur HTTPS-Server aus der Host-Allowlist. Ein Secret
-                gilt ausschließlich für die serverseitig exakt zugeordnete URL
-                inklusive Pfad. Entdeckte Werkzeuge sind zunächst gesperrt; nur
-                schreibgeschützte Werkzeuge können einzeln freigegeben werden.
-                Schreibwerkzeuge bleiben gesperrt.
+                Ausgehend: nur erlaubte HTTPS-Server mit serverseitig
+                zugeordnetem Secret. Werkzeuge sind zunächst gesperrt;
+                Schreibwerkzeuge bleiben dauerhaft gesperrt.
               </li>
               <li>
                 Papier-Orderentwürfe sind auch über MCP nur Vorschläge. Jede
-                Übergabe an D11 erfordert eine Einzelfreigabe in D16; keine
-                Order wird automatisch ausgeführt.
+                Übergabe braucht eine Einzelfreigabe in den Freigaben; nichts
+                wird automatisch ausgeführt.
               </li>
               <li>
                 Tageskontingent: {data.mcp.dailyLimit} MCP-Werkzeugaufrufe. Bei
@@ -574,14 +569,11 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
               </p>
             </section>
             <section className="assistant-card">
-              <h2>Secrets</h2>
+              <h2>Zugangsdaten</h2>
               <p>
-                Externe Zugangsdaten liegen ausschließlich in
-                Server-Umgebungsvariablen (ASSISTANT_MCP_SECRET_*). Welches
-                Secret zu welchem Server gehört, legt die serverseitige
-                Zuordnung ASSISTANT_MCP_OUTBOUND_TARGETS anhand der exakten URL
-                inklusive Pfad fest. In PostgreSQL stehen nur Namen,
-                Token-Hashes und Rechte.
+                Externe Secrets bleiben auf dem Server und werden der exakten
+                Ziel-URL zugeordnet. Im Browser werden weder Secret-Namen noch
+                Secrets gewählt oder gespeichert.
               </p>
             </section>
           </aside>
@@ -637,9 +629,8 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                   <div>
                     <h2>MCP-Server · {endpoint}</h2>
                     <p>
-                      Authentifiziertes Streamable HTTP, zustandslose
-                      JSON-Antworten. Der Server pusht nichts über GET; GET und
-                      DELETE liefern 405.
+                      Streamable HTTP per POST, zustandslos. GET und DELETE sind
+                      gesperrt.
                     </p>
                   </div>
                 </div>
@@ -676,10 +667,9 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                   {snippet}
                 </pre>
                 <Notice tone="info">
-                  Jeder POST benötigt Content-Type application/json und Accept
-                  mit beiden Werten application/json und text/event-stream. Nach
-                  initialize antwortet der Server mit tools/list und tools/call;
-                  nur freigegebene Werkzeuge werden gelistet und ausgeführt.
+                  Nur freigegebene Werkzeuge werden gelistet und ausgeführt.
+                  Content-Type und Accept müssen JSON und text/event-stream
+                  zulassen.
                 </Notice>
               </section>
 
@@ -805,10 +795,10 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                           );
                         })}
                         <small>
-                          Ein Vorschlagsrecht erlaubt nur das Anlegen offener
-                          Freigabevorschläge. Die Übergabe an D11 erfordert
-                          immer eine Einzelfreigabe in D16. Eine direkte Order-
-                          oder Simulationsausführung gibt es nicht.
+                          Ein Vorschlagsrecht erlaubt nur offene
+                          Freigabevorschläge. Die Übergabe an die Orderprüfung
+                          braucht eine Einzelfreigabe; eine direkte Order- oder
+                          Simulationsausführung gibt es nicht.
                         </small>
                       </div>
                     ) : (
@@ -863,20 +853,16 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
               )}
               {outboundInfo && !outboundInfo.configured && (
                 <Notice tone="warn">
-                  Der ausgehende MCP-Client ist nicht konfiguriert. Die
-                  Server-Umgebung benötigt ASSISTANT_MCP_OUTBOUND_HOSTS als
-                  kommagetrennte Host-Allowlist. Ohne Allowlist sind keine
-                  ausgehenden Verbindungen zugelassen.
+                  Ausgehende MCP-Server sind auf dem Server nicht freigegeben.
+                  Ohne Host-Allowlist sind keine Verbindungen zugelassen.
                 </Notice>
               )}
               {outboundInfo?.configured && (
                 <Notice tone="info">
-                  Host-Allowlist aktiv: {outboundInfo.allowedHosts.join(", ")}.
-                  Nur HTTPS-Ziele ohne Port, Query, Fragment, Zugangsdaten oder
-                  IP-Literal sind zulässig. Ein Secret wird ausschließlich über
-                  die serverseitige Zuordnung ASSISTANT_MCP_OUTBOUND_TARGETS
-                  (exakte URL inklusive Pfad → ASSISTANT_MCP_SECRET_*) gebunden;
-                  die Auswahl im Browser ist nicht möglich. Zugeordnete Ziele:{" "}
+                  Erlaubte Hosts: {outboundInfo.allowedHosts.join(", ")}. Nur
+                  HTTPS-Ziele ohne Port, Query, Fragment oder Zugangsdaten.
+                  Secrets bleiben serverseitig der exakten Ziel-URL zugeordnet.
+                  Zugeordnete Ziele:{" "}
                   {outboundInfo.targets.length
                     ? outboundInfo.targets
                         .map(
@@ -893,10 +879,9 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                 <div>
                   <h2>Ausgehende MCP-Server</h2>
                   <small>
-                    Jede Verbindung führt initialize, notifications/initialized
-                    und tools/list aus. Beschreibungen und Schemas stammen
-                    ungeprüft vom externen Server. Werkzeuge sind standardmäßig
-                    gesperrt; Schreibwerkzeuge bleiben dauerhaft gesperrt.
+                    Werkzeuge und Beschreibungen stammen ungeprüft vom externen
+                    Server. Werkzeuge sind gesperrt, bis sie einzeln freigegeben
+                    werden; Schreibwerkzeuge bleiben dauerhaft gesperrt.
                   </small>
                 </div>
                 <Button
@@ -921,8 +906,8 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
               {servers.data && !servers.data.items.length && (
                 <div className="assistant-empty">
                   <p>
-                    Noch keine ausgehenden MCP-Server hinzugefügt. Zuerst die
-                    Host-Allowlist in der Server-Umgebung konfigurieren.
+                    Noch keine ausgehenden MCP-Server. Zuerst die Host-Allowlist
+                    auf dem Server konfigurieren.
                   </p>
                 </div>
               )}
@@ -997,11 +982,11 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                             >
                               {server.secretConfigured
                                 ? "Secret hinterlegt"
-                                : "Secret fehlt in der Server-Umgebung"}
+                                : "Secret fehlt"}
                             </Badge>
                           </>
                         ) : (
-                          "Kein Secret zugeordnet (exakte Ziel-URL nicht in ASSISTANT_MCP_OUTBOUND_TARGETS)"
+                          "Kein Secret zugeordnet"
                         )}
                       </dd>
                       <dt>Protokoll</dt>
@@ -1154,7 +1139,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
               </li>
               <li>
                 Keine Orderausführung, kein Live-Trading. Papier-Orderentwürfe
-                brauchen immer eine Einzelfreigabe in D16.
+                brauchen immer eine Einzelfreigabe in den Freigaben.
               </li>
               <li>
                 Du kannst MCP jederzeit global deaktivieren. Das sperrt alle
@@ -1334,13 +1319,10 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
         >
           <form className="assistant-form" onSubmit={submitServer}>
             <p>
-              Zulässig sind nur HTTPS-Adressen ohne Port, Query, Fragment,
-              Zugangsdaten oder IP-Literal, deren Host in der Server-Allowlist
-              steht. Welches Secret verwendet wird, legt ausschließlich die
-              serverseitige Zuordnung ASSISTANT_MCP_OUTBOUND_TARGETS anhand der
-              exakten URL inklusive Pfad fest. Im Browser wird kein Secret-Name
-              gewählt und kein Secret eingegeben; Zugangsdaten werden nie in
-              PostgreSQL gespeichert.
+              Nur HTTPS-Adressen erlaubter Hosts ohne Port, Query, Fragment oder
+              Zugangsdaten. Secrets werden ausschließlich serverseitig der
+              exakten URL zugeordnet und nie im Browser gewählt oder
+              gespeichert.
             </p>
             {outboundInfo?.allowedHosts.length ? (
               <small>
@@ -1357,7 +1339,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                       <Badge tone={target.secretConfigured ? "ok" : "danger"}>
                         {target.secretConfigured
                           ? "Secret hinterlegt"
-                          : "Secret fehlt in der Server-Umgebung"}
+                          : "Secret fehlt"}
                       </Badge>
                     </li>
                   ))}

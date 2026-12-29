@@ -13,8 +13,6 @@ import { createVelaPineEngine } from "./velaWorker";
 import { Button } from "@tapebell/ui";
 import { bars as fetchBars, type FeatureProps } from "../feature";
 import {
-  PINETS_VERSION,
-  VELA_PINETS_VERSION,
   VELA_VERSION,
   errorMessage,
   formatDateTime,
@@ -467,7 +465,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
         </div>
         <div className="pine-head-tags">
           <span className="pine-tag">Vela Replay</span>
-          <span className="pine-tag">Vela-PineTS 0.3.8</span>
+          <span className="pine-tag">Vela</span>
           <span className="pine-tag">Replay-Simulation</span>
         </div>
       </header>
@@ -650,12 +648,12 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
               Replay-Konto ab Kerzenschluss vorbereiten
             </Button>
             <p className="pine-muted pine-small">
-              Pausiere das Replay. D14 übernimmt Symbol, Intervall und Startzeit
+              Pausiere das Replay. Paper Trading übernimmt Symbol, Intervall und Startzeit
               für ein neues Konto. Lokale Trades und Bestände werden beim
               Wechsel verworfen. Das Konto entsteht erst nach Bestätigung.
             </p>
             <p className="pine-muted pine-small">
-              Lokale Sitzung, getrennt vom normalen Paper-Konto (D10/D14).
+              Lokale Sitzung, getrennt vom normalen Paper-Konto.
               Ausführung zum Schlusskurs der aktuellen Replay-Bar, ohne
               Gebühren, Slippage, Leerverkäufe oder Hebel. Nichts wird
               gespeichert oder an einen Broker gesendet.
@@ -810,8 +808,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
                     : "Feed nicht als verzögert markiert"}
                 </span>
                 <span>
-                  EMA 20 · Vela-PineTS {VELA_PINETS_VERSION} · PineTS{" "}
-                  {PINETS_VERSION}
+                  EMA 20 · Vela
                 </span>
               </div>
             </div>

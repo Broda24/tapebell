@@ -28,6 +28,7 @@ import {
 import { symbols as watchlistSchema, type Profile } from "@tapebell/contracts";
 import { Button, Modal, Tool } from "@tapebell/ui";
 import { api, bars, type FeatureProps, type Series } from "../feature";
+import { SymbolSearchPanel } from "../market/components";
 import { EChart, Sparkline, VelaChart, CHART_COLORS } from "./charts";
 import { PineChances } from "./PineChances";
 import {
@@ -248,7 +249,7 @@ function SymbolChart({
           target="_blank"
           rel="noopener noreferrer"
         >
-          Charts: Vela (Originalpaket) <ExternalLink aria-hidden="true" />
+          Charts: Vela™ <ExternalLink aria-hidden="true" />
         </a>
         <Button
           type="button"
@@ -263,7 +264,7 @@ function SymbolChart({
             })
           }
         >
-          D01 öffnen <ArrowUpRight aria-hidden="true" />
+          Chart öffnen <ArrowUpRight aria-hidden="true" />
         </Button>
       </div>
     </div>
@@ -393,7 +394,7 @@ function PerformanceChart({
           title="Depotentwicklung nicht verfügbar"
         >
           {data.reason ??
-            "Finance-Modul liefert keine historische Depotentwicklung."}{" "}
+            "Die historische Depotentwicklung ist nicht verfügbar."}{" "}
           Die Watchlist und der Vela-Kurschart bleiben nutzbar.
           <div className="insights-btn-row">
             <Button type="button" onClick={() => go("D13")}>
@@ -430,12 +431,12 @@ function PerformanceChart({
       )}
       <div className="insights-chart-foot">
         <span className="insights-muted">
-          ECharts · Quelle: {data?.source ?? "Finance"} · Einheit:{" "}
+          Quelle: Depotentwicklung · Einheit:{" "}
           {data?.unit === "percent"
             ? "indexierte Prozent (Start = 0 %)"
             : data?.unit === "value"
-              ? "Wert laut Finance-Methode"
-              : "laut Finance-Methode"}
+              ? "indexierter Wert"
+              : "Wert"}
           {" · "}Keine Schätzung aus aktuellen Positionen.
         </span>
       </div>
@@ -481,7 +482,7 @@ function DashboardMetrics({
             {!portfolio
               ? "Depot wird geladen …"
               : !portfolio.available
-                ? "Kein Depot verfügbar oder Finance-Summary nicht erreichbar."
+                ? "Kein Depot verfügbar oder Depotübersicht nicht erreichbar."
                 : portfolio.value === null
                   ? "Wert nicht gemeldet"
                   : `${portfolio.currency ?? "Währung unbekannt"} · Stand ${fmtDate(portfolio.asOf, profile)}`}
@@ -513,7 +514,7 @@ function DashboardMetrics({
                 ? "Kein Depot · keine erfundenen Gewinne."
                 : portfolio.day === null
                   ? "Tagesergebnis nicht gemeldet"
-                  : `Vergleich Vortagesschluss · Abruf ${fmtDate(portfolio.asOf, profile)}; Ein-/Auszahlungen gemäß Finance-Modul.`}
+                  : `Vergleich Vortagesschluss · Abruf ${fmtDate(portfolio.asOf, profile)}; Ein-/Auszahlungen berücksichtigt.`}
           </small>
           <Button
             type="button"
@@ -551,7 +552,7 @@ function DashboardMetrics({
           <small>
             {indices.length
               ? `Stand ${fmtDate(indices.find((i) => i.time !== null)?.time ?? null, profile)} · Quelle ${indices.find((i) => i.price !== null)?.source ?? "nicht verfügbar"}`
-              : "Indexsymbole konfigurierbar über INSIGHTS_INDEX_SYMBOLS."}
+              : "Keine Indexdaten konfiguriert."}
           </small>
           <Button
             type="button"
@@ -748,8 +749,8 @@ function WatchlistPanel({
                             onOpen(symbol, row ?? undefined);
                           }
                         }}
-                        aria-label={`${symbol} ${selected === symbol ? "ausgewählt" : "auswählen"}; Enter öffnet D01`}
-                        title="Klicken zum Auswählen, Doppelklick oder Enter öffnet D01"
+                        aria-label={`${symbol} ${selected === symbol ? "ausgewählt" : "auswählen"}; Enter öffnet den Chart`}
+                        title="Klicken zum Auswählen, Doppelklick oder Enter öffnet den Chart"
                       >
                         {symbol}
                       </button>
@@ -917,7 +918,7 @@ function TodayPanel({
               className="insights-small-btn"
               onClick={() => go("D06")}
             >
-              D06 <ArrowUpRight aria-hidden="true" />
+              Alarme <ArrowUpRight aria-hidden="true" />
             </Button>
           }
         />
@@ -950,10 +951,9 @@ function TodayPanel({
               {data.today.alerts.length === 0 ? (
                 <EmptyState
                   icon={<Bell aria-hidden="true" />}
-                  title="Keine Alarme in PostgreSQL."
+                  title="Keine aktiven Alarme."
                 >
-                  Lege in D06 eine Regel an. Ob serverseitig oder nur bei
-                  offenem Tab geprüft wird, zeigt D06.
+                  Lege unter „Alarme“ eine Regel an.
                 </EmptyState>
               ) : (
                 <ul className="insights-item-list">
@@ -983,7 +983,7 @@ function TodayPanel({
                         <p className="insights-item-meta">
                           {alert.symbol ? `${alert.symbol} · ` : ""}
                           {alert.checker
-                            ? `Prüfer ${alert.checker === "companion" ? "Companion (serverseitig)" : alert.checker} · `
+                            ? `Prüfung ${alert.checker === "companion" ? "serverseitig" : "im Browser"} · `
                             : ""}
                           {alert.lastEventAt !== null
                             ? `Letztes Ereignis ${fmtDate(alert.lastEventAt, profile)} (${fmtAge(alert.lastEventAt)})`
@@ -1034,9 +1034,9 @@ function TodayPanel({
                               type="button"
                               className="insights-small-btn insights-danger-quiet"
                               onClick={() => go("D06")}
-                              title="Eigene Aktion: Alarmregel wird nicht in D00 verändert, sondern in D06 verwaltet."
+                              title="Alarmregel wird unter „Alarme“ verwaltet."
                             >
-                              Alarm deaktivieren (D06)
+                              Alarm deaktivieren
                             </Button>
                           )}
                         </div>
@@ -1047,7 +1047,8 @@ function TodayPanel({
               )}
               <p className="insights-fineprint">
                 „Gelesen“ speichert nur den Lesestand. „Alarm deaktivieren“ ist
-                eine getrennte Aktion in D06 und ändert keine Regel in D00.
+                eine getrennte Aktion unter „Alarme“ und ändert keine Regel im
+                Dashboard.
               </p>
             </>
           )}
@@ -1055,8 +1056,9 @@ function TodayPanel({
             <>
               {data.today.orders.length === 0 ? (
                 <EmptyState title="Keine offenen Paper-Orders.">
-                  Offene Orders erscheinen hier aus PostgreSQL. Orderprüfung und
-                  Verwaltung liegen in D10/D11; D00 sendet keine Orders.
+                  Offene Orders erscheinen hier aus der Paper-Simulation.
+                  Orderprüfung und Verwaltung liegen unter „Orders“; das
+                  Dashboard sendet keine Orders.
                 </EmptyState>
               ) : (
                 <ul className="insights-item-list">
@@ -1090,9 +1092,13 @@ function TodayPanel({
                       </p>
                       <p className="insights-item-detail">
                         Parameter:{" "}
-                        {order.parameters === null
+                        {!order.parameters || typeof order.parameters !== "object"
                           ? "nicht lesbar"
-                          : JSON.stringify(order.parameters).slice(0, 160)}
+                          : Object.entries(order.parameters)
+                              .filter(([, value]) => value !== null && value !== undefined && value !== "")
+                              .map(([key, value]) => `${key}: ${typeof value === "object" ? "…" : String(value)}`)
+                              .join(" · ")
+                              .slice(0, 160)}
                         {order.voidedQuantity &&
                         Number(order.voidedQuantity) > 0
                           ? ` · storniert ${order.voidedQuantity}`
@@ -1107,7 +1113,7 @@ function TodayPanel({
                 className="insights-small-btn"
                 onClick={() => go("D10")}
               >
-                Paper-Orders in D10 öffnen <ArrowUpRight aria-hidden="true" />
+                Orders öffnen <ArrowUpRight aria-hidden="true" />
               </Button>
             </>
           )}
@@ -1116,7 +1122,7 @@ function TodayPanel({
               {!data.portfolio.available && (
                 <p className="insights-inline-gap" role="note">
                   Kein Depotwert verfügbar:{" "}
-                  {data.portfolio.gap ?? "Finance-Summary fehlt."} Risiken
+                  {data.portfolio.gap ?? "Depotübersicht fehlt."} Risiken
                   können nicht aus Positionen berechnet werden.
                 </p>
               )}
@@ -1129,8 +1135,8 @@ function TodayPanel({
                   }
                 >
                   {data.portfolio.available
-                    ? "Aus den gemeldeten Positionswerten ergeben sich keine Konzentrations- oder Bewertungslücken. Vollständige Risikokennzahlen folgen in D24."
-                    : "D24 und Finance-Summary werden nicht ersetzt; fehlende Daten bleiben sichtbar."}
+                    ? "Aus den gemeldeten Positionswerten ergeben sich keine Konzentrations- oder Bewertungslücken. Vollständige Risikokennzahlen folgen unter „Risiko“."
+                    : "Die vollständige Risikoübersicht bleibt separat; fehlende Daten bleiben sichtbar."}
                 </EmptyState>
               ) : (
                 <ul className="insights-item-list">
@@ -1154,7 +1160,7 @@ function TodayPanel({
                 className="insights-small-btn"
                 onClick={() => go("D24")}
               >
-                Risiko in D24 öffnen <ArrowUpRight aria-hidden="true" />
+                Risiko öffnen <ArrowUpRight aria-hidden="true" />
               </Button>
             </>
           )}
@@ -1204,14 +1210,14 @@ function TodayPanel({
       >
         <PanelHeader
           title="Nächste Earnings"
-          subtitle={`Depot und Watchlist · lokale Zeit ${profile.zone}`}
+          subtitle="Depot und Watchlist · lokale Zeit"
           actions={
             <Button
               type="button"
               className="insights-small-btn"
               onClick={() => go("D26")}
             >
-              D26 <ArrowUpRight aria-hidden="true" />
+              Termine <ArrowUpRight aria-hidden="true" />
             </Button>
           }
         />
@@ -1222,9 +1228,8 @@ function TodayPanel({
               icon={<CalendarDays aria-hidden="true" />}
               title="Keine kommenden Termine geladen."
             >
-              Termine kommen aus dem yfinance Companion (kind=earnings).
-              Fehlende oder geschätzte Daten sind unten ausgewiesen; Details in
-              D26.
+              Fehlende oder geschätzte Termine sind unten ausgewiesen; Details
+              stehen unter „Termine“.
             </EmptyState>
           )}
           {data && data.earnings.length > 0 && (
@@ -1255,8 +1260,7 @@ function TodayPanel({
           )}
           {data && data.earnings.length > 6 && (
             <p className="insights-fineprint">
-              Weitere {data.earnings.length - 6} Termine in D26 und unter
-              „Termine“.
+              Weitere {data.earnings.length - 6} Termine unter „Termine“.
             </p>
           )}
         </div>
@@ -1299,8 +1303,8 @@ function OpportunitiesPanel({
         title="Chancen"
         subtitle={
           data
-            ? `${data.rules} gespeicherte D09-Regeln · ${data.hits.length} Treffer`
-            : "Aus gespeicherten D09-Regeln"
+            ? `${data.rules} gespeicherte Regeln · ${data.hits.length} Treffer`
+            : "Aus gespeicherten Regeln"
         }
         actions={
           <Button
@@ -1308,7 +1312,7 @@ function OpportunitiesPanel({
             className="insights-small-btn"
             onClick={() => go("D09")}
           >
-            D09 <ArrowUpRight aria-hidden="true" />
+            Regeln <ArrowUpRight aria-hidden="true" />
           </Button>
         }
       />
@@ -1328,9 +1332,9 @@ function OpportunitiesPanel({
             icon={<ListFilter aria-hidden="true" />}
             title="Keine gespeicherten Filter."
           >
-            Speichere in D09 eine Regel, zum Beispiel Ausbruch über das
-            20-Tage-Hoch mit Volumenverhältnis über 1,5. D00 wendet sie auf
-            Depot und Watchlist an.
+            Speichere im Screener eine Regel, zum Beispiel Ausbruch über das
+            20-Tage-Hoch mit Volumenverhältnis über 1,5. Das Dashboard wendet
+            sie auf Depot und Watchlist an.
           </EmptyState>
         )}
         {data && data.rules > 0 && data.hits.length === 0 && (
@@ -1364,7 +1368,7 @@ function OpportunitiesPanel({
                             markLabel: `${hit.ruleName}: ${triggerText}`,
                           })
                         }
-                        title="Chart in D01 mit markiertem Auslösezeitpunkt öffnen"
+                        title="Chart mit markiertem Auslösezeitpunkt öffnen"
                       >
                         {hit.symbol}
                       </button>
@@ -1447,8 +1451,8 @@ function OpportunitiesPanel({
         )}
         {data && data.hits.length > 10 && (
           <p className="insights-fineprint">
-            Weitere {data.hits.length - 10} Treffer zeigt D09 mit der jeweiligen
-            Regel.
+            Weitere {data.hits.length - 10} Treffer zeigt der Screener mit der
+            jeweiligen Regel.
           </p>
         )}
         {data && <GapList gaps={data.gaps} title="Hinweise zu Chancen" />}
@@ -2037,7 +2041,7 @@ function DetailsTabs({
                 </div>
               }
             >
-              {dash.portfolio.gap ?? "Finance-Summary meldet kein Depot."} Ohne
+              {dash.portfolio.gap ?? "Es ist kein Depot hinterlegt."} Ohne
               Depot bleiben Marktüberblick und Watchlist nutzbar. Es werden
               keine Gewinne oder Nullwerte erfunden.
             </EmptyState>
@@ -2069,7 +2073,7 @@ function DetailsTabs({
                   dash.portfolio.currency,
                   profile,
                 )}{" "}
-                · Positionen manuell oder per CSV in D13 führen.
+                · Positionen manuell oder per CSV im Portfolio führen.
               </EmptyState>
             )}
           {dash &&
@@ -2100,7 +2104,7 @@ function DetailsTabs({
                                   interval: "D",
                                 })
                               }
-                              title="Chart in D01 öffnen"
+                              title="Chart öffnen"
                             >
                               {position.symbol}
                             </button>
@@ -2211,8 +2215,8 @@ function DetailsTabs({
                 </div>
               }
             >
-              Termine für Depot und Watchlist benötigen den yfinance Companion.
-              Fehlende Termine werden nicht durch Schätzungen in D00 ersetzt.
+              Termine für Depot und Watchlist sind nicht verfügbar. Fehlende
+              Termine werden nicht durch Schätzungen ersetzt.
             </EmptyState>
           )}
           {dash && dash.earnings.length > 0 && (
@@ -2293,14 +2297,14 @@ function DetailsTabs({
                     className="insights-small-btn"
                     onClick={() => go("D26")}
                   >
-                    D26 Fundamentals
+                    Fundamentaldaten
                   </Button>
                   <Button
                     type="button"
                     className="insights-small-btn"
                     onClick={() => go("D25")}
                   >
-                    D25 Kalender
+                    Kalender
                   </Button>
                 </div>
               </div>
@@ -2355,10 +2359,10 @@ function CustomizeModal({
     <Modal title="Dashboard anpassen" close={onClose}>
       <div className="insights-customize">
         <p className="insights-fineprint">
-          Feste Modulgrößen, Reihenfolge und Sichtbarkeit werden serverseitig in
-          PostgreSQL gespeichert. Die Gruppen „Hauptbereich“ (Watchlist, Chart,
-          Heute wichtig) und „Unterer Bereich“ (Chancen, Nachrichten) behalten
-          ihre relativen Positionen zueinander; „Kennzahlen“ steht oben.
+          Reihenfolge und Sichtbarkeit werden im Profil gespeichert. Die
+          Gruppen „Hauptbereich“ (Watchlist, Chart, Heute wichtig) und
+          „Unterer Bereich“ (Chancen, Nachrichten) behalten ihre relativen
+          Positionen zueinander; „Kennzahlen“ steht oben.
         </p>
         <ol className="insights-order-list">
           {draft.moduleOrder.map((id, index) => (
@@ -2972,7 +2976,7 @@ export function InsightsDashboard({ p, symbol, go, commit }: FeatureProps) {
                 </div>
               )}
               <Tool
-                label="Chart in D01 öffnen"
+                label="Chart öffnen"
                 onClick={() =>
                   selected &&
                   openChart(go, selected, {
@@ -3011,10 +3015,10 @@ export function InsightsDashboard({ p, symbol, go, commit }: FeatureProps) {
               icon={<ChartCandlestick aria-hidden="true" />}
               title="Wähle ein Symbol aus der Watchlist."
             >
-              Ohne Symbol zeigt D00 keinen Chart. Füge ein Symbol hinzu oder
-              öffne den Chart-Workspace in D01.
+              Ohne Symbol bleibt der Chart leer. Füge ein Symbol hinzu oder
+              öffne den Chart-Workspace.
               <Button type="button" onClick={() => go("D01")}>
-                D01 öffnen
+                Chart öffnen
               </Button>
             </EmptyState>
           )
@@ -3091,7 +3095,7 @@ export function InsightsDashboard({ p, symbol, go, commit }: FeatureProps) {
         <div className="insights-day-title">
           <h1>Heute</h1>
           <span className="insights-day-date">{headlineDate}</span>
-          <Badge tone="info">Nur Paper</Badge>
+          <Badge tone="info">Nur Simulation</Badge>
           <Badge tone="neutral">Basiswährung {p.currency}</Badge>
           {p.privacy && <Badge tone="warn">Privatsphäre-Modus</Badge>}
         </div>
@@ -3235,43 +3239,43 @@ export function InsightsDashboard({ p, symbol, go, commit }: FeatureProps) {
       {dash && <SourceList sources={dash.sources} profile={localeProfile} />}
 
       {adding && (
-        <Modal title="Symbol hinzufügen" close={() => setAdding(false)}>
-          <form
-            className="insights-add-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const value = String(
-                new FormData(event.currentTarget).get("symbol") ?? "",
-              );
-              void addSymbol(value).then((ok) => {
+        <Modal
+          title="Symbol hinzufügen"
+          close={() => {
+            if (mutating) return;
+            setAdding(false);
+            setAddError("");
+          }}
+        >
+          <SymbolSearchPanel
+            p={p}
+            onPick={(result) => {
+              void addSymbol(result.symbol).then((ok) => {
                 if (ok) setAdding(false);
               });
             }}
-          >
-            <label className="insights-field">
-              <span>Symbol</span>
-              <input
-                aria-label="Symbol"
-                name="symbol"
-                required
-                placeholder="z. B. AAPL"
-                maxLength={31}
-                autoComplete="off"
-              />
-            </label>
-            <p className="insights-fineprint">
-              Ein Symbolkürzel ist noch keine eindeutige Instrument-ID. Die
-              Watchlist wird im lokalen Profil gespeichert (max. 100 Symbole).
-            </p>
-            {addError && (
-              <span className="insights-inline-gap" role="alert">
-                {addError}
-              </span>
-            )}
-            <Button type="submit" className="primary" disabled={mutating}>
-              {mutating ? "Wird gespeichert …" : "Hinzufügen"}
+          />
+          <p className="insights-fineprint">
+            Die Watchlist wird lokal gespeichert (max. 100 Symbole). Eine
+            Auswahl wird erst mit dem Klick auf einen Treffer übernommen.
+          </p>
+          {addError && (
+            <span className="insights-inline-gap" role="alert">
+              {addError}
+            </span>
+          )}
+          <div className="insights-btn-row">
+            <Button
+              type="button"
+              disabled={mutating}
+              onClick={() => {
+                setAdding(false);
+                setAddError("");
+              }}
+            >
+              Abbrechen
             </Button>
-          </form>
+          </div>
         </Modal>
       )}
 

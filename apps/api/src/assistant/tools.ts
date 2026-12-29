@@ -308,7 +308,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     name: "paper_order.draft",
     title: "Papier-Orderentwurf vorschlagen",
     description:
-      "Erzeugt ausschließlich einen unverbindlichen Papier-Orderentwurf als Freigabevorschlag. Führt niemals eine Order oder Simulation aus; die Übergabe an D11 erfordert eine Einzelfreigabe.",
+      "Erzeugt ausschließlich einen unverbindlichen Papier-Orderentwurf als Freigabevorschlag. Führt niemals eine Order oder Simulation aus; die Übergabe an die Paper-Simulation erfordert eine Einzelfreigabe.",
     access: "draft",
     aiUsable: true,
     inputSchema: {

@@ -14,6 +14,7 @@ import { Button, Field, Modal } from "@tapebell/ui";
 import { api, bars, type Bar, type FeatureProps } from "../feature";
 import ApprovalsPage from "./approvals";
 import McpPage from "./mcp";
+import { ProviderSettings } from "./ProviderSettings";
 import {
   Badge,
   ErrorPanel,
@@ -225,9 +226,11 @@ function CopilotPage({
     }
     if (!aiReady) {
       setError(
-        data.ai.remaining <= 0
-          ? "Das Tageskontingent für KI-Anfragen ist erschöpft."
-          : "KI ist deaktiviert oder nicht verfügbar.",
+        data.ai.dailyLimit === 0
+          ? "KI-Anfragen sind gesperrt: Das Tageskontingent ist 0 (ASSISTANT_DAILY_REQUESTS=0)."
+          : data.ai.remaining <= 0
+            ? "Das Tageskontingent für KI-Anfragen ist erschöpft."
+            : "KI ist deaktiviert oder nicht verfügbar.",
       );
       return;
     }
@@ -329,7 +332,7 @@ function CopilotPage({
     <div className="assistant assistant-copilot">
       <PageHeader
         title="KI-Copilot"
-        subtitle="Chart erklären und Pine-Entwürfe vorbereiten. Standardmäßig deaktiviert, nur mit ausdrücklicher Freigabe und niemals mit Orderausführung."
+        subtitle="Chart erklären und Pine-Entwürfe vorbereiten. Opt-in, nur Paper, keine Orderausführung."
       >
         {data && <StatusBadges status={data} />}
         {!data && (
@@ -376,11 +379,17 @@ function CopilotPage({
                 </div>
                 {!data.ai.available && (
                   <Notice tone="warn">
-                    Die KI-API ist in dieser Umgebung nicht vollständig
-                    konfiguriert (ASSISTANT_API_URL, ASSISTANT_API_KEY,
-                    ASSISTANT_AI_MODEL). Die Aktivierung bleibt gesperrt, bis
-                    der Server eingerichtet ist. Chart und übrige Ansichten
-                    bleiben unabhängig nutzbar.
+                    Kein KI-Anbieter eingerichtet. URL, Modell und API-Key im
+                    Feld „KI-Anbieter“ hinterlegen oder per Serverumgebung
+                    setzen. Die Aktivierung bleibt bis dahin gesperrt; Chart
+                    und übrige Ansichten bleiben nutzbar.
+                  </Notice>
+                )}
+                {data.ai.dailyLimit === 0 && (
+                  <Notice tone="warn">
+                    KI-Anfragen sind gesperrt: Das Tageskontingent ist 0
+                    (ASSISTANT_DAILY_REQUESTS=0). Speichern des Anbieters
+                    bleibt möglich.
                   </Notice>
                 )}
                 <ul className="assistant-list">
@@ -394,7 +403,7 @@ function CopilotPage({
                   </li>
                   <li>
                     Die KI führt keine Orders aus. Papier-Orderentwürfe werden
-                    nur als Freigabevorschlag in D16 angelegt.
+                    nur als Freigabevorschlag zur Einzelfreigabe angelegt.
                   </li>
                   <li>
                     Das Tageskontingent beträgt {data.ai.dailyLimit} Anfragen.
@@ -421,6 +430,7 @@ function CopilotPage({
                 </div>
               </section>
               <aside className="assistant-side">
+                <ProviderSettings onChange={status.reload} />
                 <section className="assistant-card">
                   <h2>Was die Hilfe kann</h2>
                   <ul className="assistant-list">
@@ -431,7 +441,8 @@ function CopilotPage({
                     </li>
                     <li>
                       Optional einen Papier-Orderentwurf zur Einzelfreigabe
-                      vorschlagen, wenn das Recht in D16 erteilt ist.
+                      vorschlagen, wenn das Recht in den Freigaben erteilt
+                      ist.
                     </li>
                   </ul>
                 </section>
@@ -450,17 +461,26 @@ function CopilotPage({
             <>
               {!data.ai.available && (
                 <Notice tone="warn">
-                  KI ist aktiviert, aber die KI-API ist nicht vollständig
-                  konfiguriert. Es werden keine Anfragen gesendet. Der Chart
-                  bleibt unabhängig bedienbar.
+                  KI ist aktiviert, aber kein gültiger KI-Anbieter eingerichtet.
+                  Es werden keine Anfragen gesendet. Der Chart bleibt
+                  unabhängig bedienbar.
                 </Notice>
               )}
-              {data.ai.available && data.ai.remaining <= 0 && (
+              {data.ai.dailyLimit === 0 ? (
                 <Notice tone="warn">
-                  Tageskontingent erschöpft ({data.ai.used}/{data.ai.dailyLimit}
-                  ). Morgen (UTC) steht das Kontingent wieder zur Verfügung.
-                  Kein automatischer kostenpflichtiger Wechsel.
+                  KI-Anfragen sind gesperrt: Das Tageskontingent ist 0
+                  (ASSISTANT_DAILY_REQUESTS=0).
                 </Notice>
+              ) : (
+                data.ai.available &&
+                data.ai.remaining <= 0 && (
+                  <Notice tone="warn">
+                    Tageskontingent erschöpft (
+                    {data.ai.used}/{data.ai.dailyLimit}). Morgen (UTC) steht das
+                    Kontingent wieder zur Verfügung. Kein automatischer
+                    kostenpflichtiger Wechsel.
+                  </Notice>
+                )
               )}
 
               <div className="assistant-grid">
@@ -610,7 +630,7 @@ function CopilotPage({
                             Die KI darf optional einen Papier-Orderentwurf als
                             Freigabevorschlag vorschlagen. Es wird nichts
                             ausgeführt; jede Übergabe braucht eine
-                            Einzelfreigabe in D16.
+                            Einzelfreigabe in den Freigaben.
                           </span>
                         </label>
                       ) : (
@@ -620,7 +640,7 @@ function CopilotPage({
                             Für die KI ist kein Orderentwurf freigegeben.
                           </span>
                           <Button onClick={() => go("D16")}>
-                            Rechte in D16 verwalten
+                            Rechte verwalten
                           </Button>
                         </div>
                       )}
@@ -663,6 +683,7 @@ function CopilotPage({
                 </section>
 
                 <aside className="assistant-side">
+                  <ProviderSettings onChange={status.reload} />
                   <section className="assistant-card">
                     <h2>Übertragene Daten</h2>
                     <dl className="assistant-dl">
@@ -705,10 +726,9 @@ function CopilotPage({
                     <h2>Grenzen</h2>
                     <ul className="assistant-list">
                       <li>
-                        KI-Anfragen laufen über die serverseitig konfigurierte
-                        OpenAI-kompatible API im Tageskontingent. Bei
-                        Erschöpfung gibt es keinen automatischen Anbieter- oder
-                        Modellwechsel.
+                        KI-Anfragen laufen über den konfigurierten Anbieter im
+                        Tageskontingent. Bei Erschöpfung gibt es keinen
+                        automatischen Anbieter- oder Modellwechsel.
                       </li>
                       <li>
                         Keine Orderausführung, kein Brokerzugriff, kein
@@ -849,8 +869,8 @@ function CopilotPage({
                         </pre>
                         <p className="assistant-privacy-note">
                           Der Entwurf wurde nicht ausgeführt und nicht in der
-                          Skriptbibliothek gespeichert. Vor Übernahme in D18
-                          prüfen und dort bewusst speichern.
+                          Skriptbibliothek gespeichert. Vor Übernahme in Pine
+                          Studio prüfen und dort bewusst speichern.
                         </p>
                       </div>
                     )}
@@ -892,8 +912,8 @@ function CopilotPage({
                         </dl>
                         <p className="assistant-privacy-note">
                           Der Vorschlag ist unverbindlich. Erst nach
-                          Einzelfreigabe und Übergabe in D11 kann die
-                          Paper-Simulation den Entwurf erneut prüfen.
+                          Einzelfreigabe und Übergabe an die Orderprüfung kann
+                          die Paper-Simulation den Entwurf erneut prüfen.
                         </p>
                       </div>
                     )}
@@ -930,7 +950,7 @@ function CopilotPage({
               </li>
               <li>
                 Keine Orderausführung. Vorschläge landen ausschließlich als
-                offene Freigaben in D16 und verfallen automatisch.
+                offene Freigaben und verfallen automatisch.
               </li>
               <li>
                 Du kannst die KI jederzeit hier deaktivieren; der Widerruf wird
@@ -979,10 +999,7 @@ export default function Assistant(props: FeatureProps) {
   if (props.page === "D17") return <McpPage {...props} />;
   return (
     <div className="assistant">
-      <PageHeader
-        title="Assistent"
-        subtitle="Dieses Modul bedient die Ansichten D15 bis D17."
-      >
+      <PageHeader title="Assistent" subtitle="Keine Ansicht zugeordnet.">
         <Badge tone="info">Nur Paper</Badge>
       </PageHeader>
       <section className="assistant-card">

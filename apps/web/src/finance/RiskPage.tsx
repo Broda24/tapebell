@@ -519,7 +519,7 @@ export function RiskPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Risiko & Konzentration"
-        subtitle="D24 · Mehrwährungsdepots mit Gebühren, Dividenden, FX-Effekt, Konzentration und Stresstest. Bewertung ausschließlich mit echten Kursen (GET /api/market/quote) und manuell gepflegten FX-Kursen; fehlende Daten bleiben sichtbar null."
+        subtitle="Mehrwährungsdepots mit Gebühren, Dividenden, FX-Effekt, Konzentration und Stresstest. Bewertung ausschließlich mit echten Kursen und manuell gepflegten FX-Kursen; fehlende Daten bleiben sichtbar leer."
       >
         <Button
           onClick={() => {
@@ -531,7 +531,7 @@ export function RiskPage({ p, go }: FeatureProps) {
           <RefreshCw />
           Depots & FX neu laden
         </Button>
-        <Button onClick={() => go("D13")}>Portfolio (D13)</Button>
+        <Button onClick={() => go("D13")}>Portfolio</Button>
       </FinPageHead>
 
       {baseState.error && (
@@ -549,14 +549,14 @@ export function RiskPage({ p, go }: FeatureProps) {
             getrennt und nicht Teil des persönlichen Depots).
           </p>
           <Button className="primary" onClick={() => go("D13")}>
-            Depot in D13 anlegen
+            Depot im Portfolio anlegen
           </Button>
         </FinEmpty>
       )}
 
       {base && totalPortfolios > 0 && !hasBookings && (
         <FinNotice tone="warn">
-          Die vorhandenen Depots enthalten noch keine Buchungen. Lege in D13
+          Die vorhandenen Depots enthalten noch keine Buchungen. Lege im Portfolio
           Buchungen an oder importiere eine CSV-Datei; ohne Buchungen gibt es
           keine Risikoberechnung.
         </FinNotice>
@@ -612,9 +612,8 @@ export function RiskPage({ p, go }: FeatureProps) {
               </Button>
               <small>
                 {symbols.length} offene(s) Symbol(e) in {effectiveIds.length}{" "}
-                Depot(s). Kurse kommen aus dem Marktdienst (GET
-                /api/market/quote); fehlgeschlagene Kurse werden einzeln
-                ausgewiesen.
+                Depot(s). Kurse kommen aus dem Marktdienst; fehlgeschlagene
+                Kurse werden einzeln ausgewiesen.
               </small>
             </div>
             {risk && (
@@ -744,13 +743,13 @@ export function RiskPage({ p, go }: FeatureProps) {
               )}
             </Panel>
 
-            <Panel title="Bewertung für Dashboard (D00)">
+            <Panel title="Bewertung für das Dashboard">
               <p className="fin-hint">
-                GET /api/finance/summary (D00) liest die zuletzt gespeicherte
-                Tagesbewertung. Sie wird hier aus allen manuellen Depots mit
-                vollständigen Kursen und FX-Kursen berechnet und in PostgreSQL
-                abgelegt. Tagesergebnis = Differenz zur letzten gespeicherten
-                Bewertung eines früheren Tages (nicht Börsenschlusskurs).
+                Das Dashboard liest die zuletzt gespeicherte Tagesbewertung.
+                Sie wird hier aus allen manuellen Depots mit vollständigen
+                Kursen und FX-Kursen berechnet. Tagesergebnis = Differenz zur
+                letzten gespeicherten Bewertung eines früheren Tages (nicht
+                Börsenschlusskurs).
               </p>
               <div className="fin-row fin-wrap">
                 <Button
@@ -760,7 +759,7 @@ export function RiskPage({ p, go }: FeatureProps) {
                   <Save />
                   {savingValuation
                     ? "Bewertung wird gespeichert …"
-                    : "Bewertung für D00 speichern"}
+                    : "Bewertung für das Dashboard speichern"}
                 </Button>
               </div>
               {valuationError && (

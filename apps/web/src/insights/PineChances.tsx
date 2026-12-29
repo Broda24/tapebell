@@ -98,7 +98,7 @@ function mergeGaps(target: Gap[], incoming: Gap[]): void {
 /**
  * D00 opportunities from user-owned D09 Pine rules. Nothing runs on mount:
  * the user explicitly starts the calculation, which is restricted to the
- * watchlist and reuses the D09 batch/PineTS browser-worker path (no server-side
+ * watchlist and reuses the D09 batch/Pine browser-worker path (no server-side
  * Pine execution). Cancellation aborts requests and terminates the worker.
  */
 export function PineChances({
@@ -217,14 +217,14 @@ export function PineChances({
       if (!pineScreens.length) {
         finish(
           "complete",
-          "Keine gespeicherten Pine-Regeln in D09 vorhanden. Lege in D09 einen eigenen geprüften Pine-Filter an.",
+          "Keine gespeicherten Pine-Regeln vorhanden. Lege im Screener einen eigenen geprüften Pine-Filter an.",
         );
         return;
       }
       if (!watchlist.length) {
         finish(
           "complete",
-          "Die Watchlist ist leer. Pine-Chancen sind auf die Watchlist begrenzt; füge zuerst in D00 Symbole hinzu.",
+          "Die Watchlist ist leer. Pine-Chancen sind auf die Watchlist begrenzt; füge zuerst im Dashboard Symbole hinzu.",
         );
         return;
       }
@@ -311,7 +311,7 @@ export function PineChances({
         if (result.status === "cancelled") {
           finish(
             "cancelled",
-            `Pine-Chancen abgebrochen nach ${checked} vollständigen von ${pineScreens.length} Regeln und ${collectedHits.length} Treffern. Teilergebnisse bleiben sichtbar; der Worker wurde beendet.`,
+            `Pine-Chancen abgebrochen nach ${checked} vollständigen von ${pineScreens.length} Regeln und ${collectedHits.length} Treffern. Teilergebnisse bleiben sichtbar; der Berechnung wurde beendet.`,
           );
           return;
         }
@@ -333,7 +333,7 @@ export function PineChances({
       }
       finish(
         "complete",
-        `${checked} Pine-Regel(n) für ${watchlist.length} Watchlist-Symbole im Browser-Worker geprüft; ${collectedHits.length} Treffer. Keine serverseitige Pine-Ausführung, keine automatische Wiederholung.`,
+        `${checked} Pine-Regel(n) für ${watchlist.length} Watchlist-Symbole in der Berechnung geprüft; ${collectedHits.length} Treffer. Keine serverseitige Pine-Ausführung, keine automatische Wiederholung.`,
       );
     } catch (caught) {
       if (runSeq.current !== seq) return;
@@ -343,7 +343,7 @@ export function PineChances({
       ) {
         finish(
           "cancelled",
-          `Pine-Chancen abgebrochen nach ${checked} vollständigen Regeln und ${collectedHits.length} Treffern. Der Worker wurde beendet.`,
+          `Pine-Chancen abgebrochen nach ${checked} vollständigen Regeln und ${collectedHits.length} Treffern. Der Berechnung wurde beendet.`,
         );
         return;
       }
@@ -351,7 +351,7 @@ export function PineChances({
       if (/\(429\)/.test(text)) {
         finish(
           "failed",
-          `Rate-Limit (HTTP 429) beim Laden der Regeln oder Batches: ${text}. Keine automatische Endlosschleife; bitte später erneut auslösen.`,
+          `Zu viele Anfragen beim Laden der Regeln oder Abschnitte: ${text}. Bitte später erneut auslösen.`,
         );
       } else {
         finish(
@@ -375,22 +375,20 @@ export function PineChances({
   return (
     <section
       className="insights-pine-chances"
-      aria-label="Pine-Chancen aus D09-Regeln für die Watchlist"
+      aria-label="Pine-Chancen aus gespeicherten Regeln für die Watchlist"
     >
       <div className="insights-pine-chances-head">
         <div>
           <h3>Pine-Chancen (Watchlist)</h3>
           <p className="insights-fineprint">
-            Gespeicherte eigene D09-Pine-Regeln, ausschließlich auf die
-            Watchlist angewendet. Die Berechnung startet nur durch diesen Klick
-            im Browser-Worker (wiederverwendete D09-PineTS-Logik, keine
-            serverseitige Pine-Ausführung, keine automatische Wiederholung).
+            Gespeicherte eigene Pine-Regeln, ausschließlich auf die Watchlist
+            angewendet. Die Berechnung startet nur durch diesen Klick und wird
+            nicht automatisch wiederholt.
           </p>
           <div className="insights-pine-chances-badges">
             <Badge tone="neutral">Nur Watchlist</Badge>
-            <Badge tone="info">PineTS · Browser-Worker</Badge>
+            <Badge tone="info">Pine-Filter</Badge>
             <Badge tone="muted">Manuell ausgelöst</Badge>
-            <Badge tone="muted">Keine Server-Pine-Ausführung</Badge>
             {status === "running" && progress && (
               <Badge tone="warn">
                 Regel {progress.ruleIndex}/{progress.ruleCount}:{" "}
@@ -434,8 +432,8 @@ export function PineChances({
           <div className="insights-run-progress-head">
             <strong>
               {progress.phase === "pine"
-                ? "PineTS im Browser-Worker"
-                : "Datenabruf für Pine-Kandidaten"}{" "}
+                ? "Pine in der Berechnung"
+                : "Datenabruf für Kandidaten"}{" "}
               · {progress.ruleName}
             </strong>
             <span>
@@ -488,7 +486,7 @@ export function PineChances({
           {hits.slice(0, 30).map((hit) => {
             const next = earnings.find((event) => event.symbol === hit.symbol);
             const seen = seenIds.has(hit.id);
-            const trigger = `PineTS-Plot ${
+            const trigger = `Pine-Plot ${
               hit.plotKey
                 ? `„${hit.plotKey}“`
                 : hit.plot
@@ -509,12 +507,12 @@ export function PineChances({
                           markLabel: `${hit.ruleName}: ${trigger}`,
                         })
                       }
-                      title="Chart in D01 mit markiertem Zeitpunkt öffnen"
+                      title="Chart mit markiertem Zeitpunkt öffnen"
                     >
                       {hit.symbol}
                     </button>
                     <Badge tone="neutral">Watchlist</Badge>
-                    <Badge tone="info">PineTS</Badge>
+                    <Badge tone="info">Pine</Badge>
                     <span className="insights-hit-rule">{hit.ruleName}</span>
                   </div>
                   <span className="insights-hit-time">
@@ -554,7 +552,7 @@ export function PineChances({
                     className="insights-small-btn"
                     onClick={() => openScreenerRule(go, hit.ruleId)}
                   >
-                    Regel-Details in D09 <ArrowUpRight aria-hidden="true" />
+                    Regel im Screener öffnen <ArrowUpRight aria-hidden="true" />
                   </Button>
                   {hit.time !== null &&
                     (seen ? (
@@ -584,7 +582,7 @@ export function PineChances({
       {hits.length > 30 && (
         <p className="insights-fineprint">
           Angezeigt werden die ersten 30 Treffer in Watchlist-Reihenfolge;
-          weitere {hits.length - 30} Treffer sind in D09 je Regel sichtbar.
+          weitere {hits.length - 30} Treffer sind im Screener je Regel sichtbar.
         </p>
       )}
       {gaps.length > 0 && (

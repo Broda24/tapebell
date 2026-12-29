@@ -1008,8 +1008,7 @@ function PortfolioDetailView({
               ))}
               <small>
                 Berechnet aus Buchungen (Ein-/Auszahlungen, Käufe, Verkäufe,
-                Dividenden, Gebühren). Keine Marktbewertung – diese folgt in
-                D24.
+                Dividenden, Gebühren). Keine Marktbewertung – diese folgt in der Risikoübersicht.
               </small>
             </div>
           )}
@@ -1335,7 +1334,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Portfolio"
-        subtitle="D13 · Persönliche Depots ausschließlich manuell und per CSV. Getrennt vom Paper-Konto, ohne Broker-Synchronisierung. Originaldateien bleiben lokal."
+        subtitle="Persönliche Depots ausschließlich manuell und per CSV. Getrennt vom Paper-Konto, ohne Broker-Synchronisierung. Originaldateien bleiben lokal."
       >
         <Button onClick={listState.reload} disabled={listState.loading}>
           <RefreshCw />
@@ -1346,7 +1345,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
           {creating ? "Formular schließen" : "Depot anlegen"}
         </Button>
         <Button className="primary" onClick={() => go("D24")}>
-          Risiko & Bewertung (D24)
+          Risiko & Bewertung
         </Button>
       </FinPageHead>
 
@@ -1386,7 +1385,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
           <p className="fin-hint">
             Depots und Paper-Konten werden getrennt gespeichert. Buchungen
             können in Fremdwährung erfasst werden; Umrechnung und FX-Effekt
-            zeigt D24 mit manuell gepflegten FX-Kursen.
+            zeigt die Risikoübersicht mit manuell gepflegten FX-Kursen.
           </p>
           {createError && <FinNotice tone="danger">{createError}</FinNotice>}
           <div className="fin-row">

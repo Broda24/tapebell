@@ -118,7 +118,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
         setScripts(response.scripts);
         if (!response.scripts.length) {
           setScriptError(
-            "Keine gespeicherten Skripte. Lege zuerst in D18 Pine Studio ein Skript an.",
+            "Keine gespeicherten Skripte. Lege zuerst im Pine Studio ein Skript an.",
           );
           return;
         }
@@ -404,13 +404,13 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
           <h1>Pine Debugger</h1>
           <p>
             Bar-Haltepunkte, Variablen je Bar, Profil ehrlicher Laufzeiten und
-            harter Abbruch im Web Worker.
+            harter Abbruch im Berechnung.
           </p>
         </div>
         <div className="pine-head-tags">
-          <span className="pine-tag">PineTS 0.13.2</span>
+          <span className="pine-tag">Pine</span>
           <span className="pine-tag">Bar-Haltepunkt</span>
-          <span className="pine-tag">Web Worker</span>
+          <span className="pine-tag">Berechnung</span>
         </div>
       </header>
 
@@ -488,9 +488,9 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
           <section className="pine-result-section">
             <h2>Haltepunkte (Bar-Index)</h2>
             <p className="pine-muted pine-small">
-              PineTS führt Skripte barschrittweise aus. Ein Haltepunkt hält bei
-              der gewählten Bar an; der Worker rechnet dafür ausschließlich mit
-              Bars bis zu diesem Index.
+              Pine führt Skripte barschrittweise aus. Ein Haltepunkt hält bei der
+              gewählten Bar an; gerechnet wird ausschließlich mit Bars bis zu
+              diesem Index.
             </p>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -610,9 +610,9 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             <p className="pine-status" role="status">
               {job === "debug"
-                ? "Debugger rechnet im Worker …"
+                ? "Debugger rechnet in der Berechnung …"
                 : job === "profile"
-                  ? "Profilierung rechnet im Worker …"
+                  ? "Profilierung rechnet in der Berechnung …"
                   : jobMessage || "Bereit."}
             </p>
             {profileError && (
@@ -658,7 +658,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                   </strong>
                 </div>
                 <small className="pine-muted">
-                  Gemessen mit performance.now() im Web Worker; drei Durchläufe
+                  Gemessen mit performance.now() im Berechnung; drei Durchläufe
                   ab dem zweiten mit warmem Datenprovider. Keine
                   Quellzeilen-Instrumentierung. Alerts: {profile.alerts} ·{" "}
                   {profile.declaration}
@@ -815,7 +815,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
                   ms · Prepare{" "}
                   {formatNumber(debugData.timings.prepareMs, 2, p.locale)} ms ·
                   Bars 0…{debugData.barIndex} von {debugData.availableBars} ·
-                  Hash {debugData.scriptHash.slice(0, 12)}…
+                  Prüfsumme {debugData.scriptHash.slice(0, 12)}…
                 </small>
               </>
             )}
@@ -894,7 +894,7 @@ export function PineDebugger({ p, symbol: activeSymbol }: FeatureProps) {
               <h2>Grenzen dieser Ansicht</h2>
               <ul className="pine-notes">
                 <li>
-                  Haltepunkte gelten je Bar, nicht je Quellzeile. PineTS bietet
+                  Haltepunkte gelten je Bar, nicht je Quellzeile. Pine bietet
                   keine Zeilen-Instrumentierung.
                 </li>
                 <li>

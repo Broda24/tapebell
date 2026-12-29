@@ -39,8 +39,8 @@ const ROUTE_REASON_LABELS: Record<string, string> = {
     "Präferenz Alpaca außerhalb der US-Abdeckung → Alpaca",
   international_coverage_yfinance:
     "Internationaler Titel / Börsenzusatz → yfinance",
-  explicit_provider: "Explizite Provider-Wahl (ggf. Ersatzhistorie)",
-  unavailable: "Kein Provider nutzbar",
+  explicit_provider: "Explizite Quellenwahl (ggf. Ersatzhistorie)",
+  unavailable: "Keine Datenquelle nutzbar",
 };
 
 const EVENT_KIND_LABELS: Record<string, string> = {
@@ -114,7 +114,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
             provider: result.provider ?? "route",
             feed: result.feed ?? "unknown",
             detail:
-              "Verbindung wiederhergestellt; Bars neu abgerufen und dedupliziert.",
+              "Verbindung wiederhergestellt; Kursdaten neu abgerufen.",
           }).catch(() => undefined);
         } else if (
           result.status === "ok" &&
@@ -212,9 +212,9 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
               </select>
             </label>
             <label className="market-inline-field">
-              <span>Provider</span>
+              <span>Datenquelle</span>
               <select
-                aria-label="Provider-Wahl"
+                aria-label="Datenquellen-Wahl"
                 value={override}
                 onChange={(event) =>
                   setOverride(
@@ -241,10 +241,10 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
             </Button>
             <Button
               disabled={loading || !cleanSymbol}
-              title="Löst einen erneuten Abruf aus; vorhandene Bars werden sortiert, Duplikate verworfen und Lücken nachgeladen."
+              title="Löst einen erneuten Abruf aus; vorhandene Kursdaten werden sortiert und Lücken nachgeladen."
               onClick={() => {
                 setNotice(
-                  "Erneuter Abruf ausgelöst: Bars werden normalisiert und Lücken ergänzt.",
+                  "Erneuter Abruf ausgelöst: Kursdaten werden sortiert und Lücken ergänzt.",
                 );
                 void loadStatus(symbolInput, interval, override);
               }}
@@ -308,11 +308,11 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                     <dd className="market-mono">{status.interval}</dd>
                   </div>
                   <div>
-                    <dt>Provider</dt>
-                    <dd>{status.provider ?? "kein Provider nutzbar"}</dd>
+                    <dt>Datenquelle</dt>
+                    <dd>{status.provider ?? "keine Datenquelle nutzbar"}</dd>
                   </div>
                   <div>
-                    <dt>Feed</dt>
+                    <dt>Quelle</dt>
                     <dd className="market-mono">{status.feed ?? "—"}</dd>
                   </div>
                   <div>
@@ -341,7 +341,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                         ? "—"
                         : status.delayed
                           ? "verzögert / nicht echtzeitfähig"
-                          : "nicht verzögert laut Provider-Konfiguration (Rechte bei Abruf geprüft)"}
+                          : "nicht verzögert"}
                     </dd>
                   </div>
                   <div>
@@ -356,11 +356,10 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                   </div>
                 </dl>
                 <p className="market-muted market-small">
-                  Routing-Regel: reine US-Ticker (1–5 Buchstaben) nutzen Alpaca,
-                  wenn konfiguriert und aktiv; Ticker mit Börsenzusatz (z. B.
-                  SAP.DE) oder Sonderzeichen nutzen yfinance. Explizite Wahl in
-                  D21 überstimmt die Regel und markiert eine abweichende Quelle
-                  als Ersatzhistorie.
+                  US-Ticker nutzen bevorzugt die konfigurierte Aktienquelle; Ticker mit
+                  Börsenzusatz oder Sonderzeichen nutzen die Research-Quelle.
+                  Eine ausdrückliche Auswahl überstimmt die Regel und markiert
+                  eine abweichende Quelle als Ersatzhistorie.
                 </p>
               </div>
             </Panel>
@@ -406,7 +405,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                     </dd>
                   </div>
                   <div>
-                    <dt>Bars</dt>
+                    <dt>Kursdaten</dt>
                     <dd>
                       {status.barsCount} · Duplikate verworfen:{" "}
                       {status.duplicatesDropped} · ungültig verworfen:{" "}
@@ -448,7 +447,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                   Wiederverbinden werden fehlende Bars per neuem Abruf ergänzt,
                   doppelte Zeitstempel behalten den letzten Stand.
                 </p>
-                <h2>Provider-Konfiguration</h2>
+                <h2>Datenquellen</h2>
                 <ul className="market-list market-small">
                   <li>
                     Alpaca:{" "}
@@ -496,7 +495,7 @@ export function RoutingPage({ p, symbol }: FeatureProps) {
                   <th>Zeit</th>
                   <th>Symbol</th>
                   <th>Art</th>
-                  <th>Provider / Feed</th>
+                  <th>Datenquelle / Quelle</th>
                   <th>Detail</th>
                 </tr>
               </thead>

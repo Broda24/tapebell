@@ -41,7 +41,7 @@ import {
 const SYMBOL_RE = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/;
 const HANDOFF_KEY = "tapebell.assistant.paperOrderDraft.v1";
 
-// Einmaliger Lese-Cache der D16-Übergabe (Schutz vor doppeltem Auslesen bei
+// Einmaliger Lese-Cache der Einzelfreigabe-Übergabe (Schutz vor doppeltem Auslesen bei
 // erneutem Effekt-Lauf; der sessionStorage-Schlüssel wird beim Lesen entfernt).
 let cachedHandoffRaw: string | null | undefined;
 
@@ -145,7 +145,7 @@ export function ReviewPage({
   const symbolValid = SYMBOL_RE.test(cleanSymbol);
   const mode = account?.mode ?? null;
 
-  // D16-Übergabe lesen, aus sessionStorage entfernen und ausschließlich
+  // Einzelfreigabe-Übergabe lesen, aus sessionStorage entfernen und ausschließlich
   // serverseitig gegen assistant_approvals verifizieren. Die Parameter für
   // das Formular kommen aus der Serverantwort, nie aus dem Payload.
   useEffect(() => {
@@ -153,7 +153,7 @@ export function ReviewPage({
     const { raw, storageError } = takeHandoffRaw();
     if (storageError) {
       setHandoffError(
-        "sessionStorage nicht verfügbar; eine D16-Freigabe kann nicht gelesen werden.",
+        "Die Einzelfreigabe kann nicht gelesen werden.",
       );
       setHandoffLoading(false);
       return;
@@ -167,7 +167,7 @@ export function ReviewPage({
       payload = JSON.parse(raw);
     } catch {
       cachedHandoffRaw = null;
-      setHandoffError("Übernommene D16-Freigabe ist kein gültiges JSON.");
+      setHandoffError("Die übernommene Einzelfreigabe ist ungültig.");
       setHandoffLoading(false);
       return;
     }
@@ -190,7 +190,7 @@ export function ReviewPage({
     ) {
       cachedHandoffRaw = null;
       setHandoffError(
-        "Übernommene D16-Freigabe enthält keine gültigen Prüfdaten (approvalId, revision, parametersHash).",
+        "Die übernommene Einzelfreigabe enthält keine gültigen Prüfdaten.",
       );
       setHandoffLoading(false);
       return;
@@ -228,7 +228,7 @@ export function ReviewPage({
         setHandoffError(
           cause instanceof Error
             ? cause.message
-            : "D16-Freigabe konnte nicht verifiziert werden.",
+            : "Die Einzelfreigabe konnte nicht verifiziert werden.",
         );
         setHandoffLoading(false);
       });
@@ -392,7 +392,7 @@ export function ReviewPage({
     <div className="fin" aria-busy={reviewing || submitting}>
       <FinPageHead
         title="Orderprüfung"
-        subtitle="D11 · Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst der ausdrückliche Klick auf „Order verbindlich anlegen“ erzeugt genau eine Order im gewählten Paper- oder Replay-Konto – niemals eine Broker-Order und niemals automatisch."
+        subtitle="Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst der ausdrückliche Klick auf „Order verbindlich anlegen“ erzeugt genau eine Order im gewählten Paper- oder Replay-Konto – niemals eine Broker-Order und niemals automatisch."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -401,7 +401,7 @@ export function ReviewPage({
         <Button onClick={() => setCreating((value) => !value)}>
           {creating ? "Formular schließen" : "Konto anlegen"}
         </Button>
-        <Button onClick={() => go("D10")}>Paper-Orders</Button>
+        <Button onClick={() => go("D10")}>Orders</Button>
       </FinPageHead>
 
       {accountsState.error && (
@@ -426,24 +426,20 @@ export function ReviewPage({
       )}
 
       {handoffLoading && (
-        <FinLoading label="D16-Freigabe wird serverseitig geprüft …" />
+        <FinLoading label="Einzelfreigabe wird geprüft …" />
       )}
       {handoffError && <FinNotice tone="danger">{handoffError}</FinNotice>}
       {handoff && (
         <FinNotice tone="info">
           <strong>
-            Verifizierte D16-Einzelfreigabe „paper_order.draft“ ·{" "}
-            {handoff.approvalId} · Revision {handoff.revision}
+            Verifizierte Einzelfreigabe · Frist{" "}
+            {fmtDateTime(handoff.expiresAt * 1000, p.locale, p.zone)}
           </strong>
           <span>
-            Serverseitig gegen assistant_approvals geprüft (Eigentümer, Status
-            consumed, Revision, Parameter-Hash, Frist bis{" "}
-            {fmtDateTime(handoff.expiresAt * 1000, p.locale, p.zone)}). Die
-            Parameter stammen ausschließlich aus der gespeicherten Freigabe;
-            Felder sind gesperrt. Kein automatisches Absenden: erst „Entwurf
+            Die Parameter stammen ausschließlich aus der gespeicherten Freigabe
+            und sind gesperrt. Kein automatisches Absenden: erst „Entwurf
             prüfen“ und danach die ausdrückliche Bestätigung „Order verbindlich
-            anlegen“. Die Übernahme erfolgt einmalig und wird im Finance-Audit
-            protokolliert.
+            anlegen“. Die Übernahme erfolgt einmalig und wird protokolliert.
           </span>
           {handoff.rationale && (
             <span>
@@ -460,7 +456,7 @@ export function ReviewPage({
       {accountsState.data && accounts.length === 0 && !creating && (
         <FinNotice tone="warn">
           Noch kein Paper- oder Replay-Konto vorhanden. Lege zuerst ein Konto an
-          – D11 legt keine Order ohne Konto an.
+          – die Orderprüfung legt keine Order ohne Konto an.
         </FinNotice>
       )}
 
@@ -475,10 +471,9 @@ export function ReviewPage({
             }}
           />
           <small>
-            D11 nimmt nur unverbindliche Entwürfe entgegen. Eine Order entsteht
-            erst durch den zweiten, ausdrücklichen Schritt; Kurse bezieht die
-            API serverseitig über die Marktroute (Client-Kurse werden nicht
-            verwendet).
+            Die Orderprüfung nimmt nur unverbindliche Entwürfe entgegen. Eine
+            Order entsteht erst durch den zweiten, ausdrücklichen Schritt; die
+            Kurse werden serverseitig geladen.
           </small>
         </div>
       )}
@@ -499,11 +494,11 @@ export function ReviewPage({
             p.privacy,
           )}
           {result.handoff
-            ? ` · Einzelfreigabe ${result.handoff.approvalId} (Revision ${result.handoff.revision}) einmalig übernommen und im Finance-Audit protokolliert.`
+            ? " · Einzelfreigabe einmalig übernommen und protokolliert."
             : ""}
           <span className="fin-inline-actions">
             <Button className="fin-small-btn" onClick={() => go("D10")}>
-              Zu den Paper-Orders
+              Zu den Orders
             </Button>
             {result.snapshot.account.mode === "replay" && (
               <Button
@@ -515,7 +510,7 @@ export function ReviewPage({
                   })
                 }
               >
-                Replay in D14 starten
+                Replay starten
               </Button>
             )}
           </span>
@@ -690,7 +685,7 @@ export function ReviewPage({
               <p className="fin-hint">
                 Replay-Konto: Es wird kein Live-Kurs verwendet. Ausführungen
                 erfolgen ausschließlich mit geschlossenen Bars bis zur
-                Replay-Uhrzeit in D14 (Bar-Öffnungszeit + Bardauer ≤ Uhr).
+                Replay-Uhrzeit (Bar-Öffnungszeit + Bardauer ≤ Uhr).
               </p>
             )}
 
@@ -723,16 +718,14 @@ export function ReviewPage({
             </div>
             {review && (
               <p className="fin-hint">
-                Die Prüfung speichert serverseitig ein kurzlebiges,
-                verbindliches Review (Kontonummer, Parameter, Kurs-Snapshot,
+                Die Prüfung speichert serverseitig einen kurzlebigen,
+                verbindlichen Prüfstand (Konto, Parameter, Kurs-Snapshot,
                 Preisschutz mit Toleranz) und legt noch keine Order an. Erst
-                „Order verbindlich anlegen“ bestätigt ausschließlich diese
-                Review-ID und schreibt genau eine Order; wiederholtes Senden
-                derselben Review-ID ist idempotent. Bei Ablauf oder nachteiliger
-                Kursabweichung über die Toleranz verlangt die API eine erneute
-                Prüfung mit Begründung.
+                „Order verbindlich anlegen“ bestätigt genau diese Prüfung und
+                schreibt genau eine Order. Bei Ablauf oder nachteiliger
+                Kursabweichung über die Toleranz ist eine erneute Prüfung nötig.
                 {locked &&
-                  " Bei einer D16-Freigabe werden ausschließlich die serverseitig gespeicherten Parameter verwendet; die Bestätigung ist einmalig und wird im Finance-Audit protokolliert."}
+                  " Bei einer Einzelfreigabe werden ausschließlich die gespeicherten Parameter verwendet; die Bestätigung ist einmalig und wird protokolliert."}
               </p>
             )}
           </form>
@@ -790,22 +783,20 @@ export function ReviewPage({
                       </strong>
                     </div>
                     <small>
-                      Von der Finance-API bei der Prüfung serverseitig über die
-                      Marktroute geladen (Kurs-Snapshot{" "}
-                      {fmtDateTime(serverQuote.time, p.locale, p.zone)}).
-                      Verzögerte Kurse, Ersatzkurse und veraltete Kurse werden
-                      für Paper-Ausführungen abgelehnt. Bei der Bestätigung lädt
-                      die API einen frischen Kurs und prüft ihn gegen den
-                      Preisschutz; ausgeführt wird nur innerhalb der Toleranz.
+                      Der Kurs wird bei der Prüfung serverseitig geladen
+                      (Stand {fmtDateTime(serverQuote.time, p.locale, p.zone)}).
+                      Verzögerte, ersetzte und veraltete Kurse werden für
+                      Paper-Ausführungen abgelehnt. Bei der Bestätigung wird ein
+                      frischer Kurs gegen den Preisschutz geprüft; ausgeführt
+                      wird nur innerhalb der Toleranz.
                     </small>
                   </div>
                 ) : (
                   <p className="fin-hint">
                     Der verbindliche Kurs wird erst bei „Entwurf prüfen“
-                    serverseitig frisch über die Marktroute geladen
-                    (unverzögert, Originalquelle, begrenztes Alter). Kurse aus
-                    dem Browser oder übermittelte body.quote-Werte werden nie
-                    für Prüfung oder Ausführung verwendet.
+                    serverseitig frisch geladen (unverzögert, Originalquelle,
+                    begrenztes Alter). Kurse aus dem Browser werden nicht für
+                    Prüfung oder Ausführung verwendet.
                   </p>
                 )}
               </>
@@ -815,8 +806,8 @@ export function ReviewPage({
                 Replay verwendet keinen Live-Kurs. Orders werden ausschließlich
                 mit geschlossenen Bars bis zur Replay-Uhrzeit ausgeführt
                 (Bar-Zeitstempel = Öffnungszeit; geschlossen, sobald Öffnung +
-                Bardauer ≤ Replay-Uhr). Offene oder zukünftige Bars lehnt die
-                API ab. Kontowährung: {account.currency}.
+                Bardauer ≤ Replay-Uhr). Offene oder zukünftige Bars werden
+                abgelehnt. Kontowährung: {account.currency}.
               </p>
             )}
           </Panel>
@@ -920,10 +911,7 @@ export function ReviewPage({
                   {review.handoff && (
                     <>
                       <span>Einzelfreigabe</span>
-                      <strong>
-                        {review.handoff.approvalId} · Revision{" "}
-                        {review.handoff.revision}
-                      </strong>
+                      <strong>Einmalig bestätigt</strong>
                     </>
                   )}
                   {review.quoteTime !== null && (

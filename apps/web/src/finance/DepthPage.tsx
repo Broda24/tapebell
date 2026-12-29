@@ -57,7 +57,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Orderbuch"
-        subtitle="D12 · Echte Marktdaten: Top-of-Book und Trades (Alpaca-Marktdatenendpunkt) sowie optional ein fester HTTPS-L2-Feed für Preistiefe. Fehlende Tiefe, fehlende Berechtigungen und nicht konfigurierte Feeds werden eindeutig ausgewiesen – es werden keine Stufen oder Trades erfunden."
+        subtitle="Echte Marktdaten: Top-of-Book und Trades sowie optional ein fester L2-Feed für Preistiefe. Fehlende Tiefe, fehlende Berechtigungen und nicht konfigurierte Quellen werden eindeutig ausgewiesen – es werden keine Stufen oder Trades erfunden."
       >
         <Button
           onClick={dataState.reload}
@@ -71,7 +71,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
           onClick={() => go("D11", active)}
           disabled={!valid}
         >
-          Order prüfen (D11) · {valid ? active : "—"}
+          Order prüfen · {valid ? active : "—"}
         </Button>
       </FinPageHead>
 
@@ -88,9 +88,8 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
           <Button type="submit">Anzeigen</Button>
         </form>
         <small>
-          Das Symbol wird an D11 übergeben. Top-of-Book kommt aus dem Marktmodul
-          (serverseitig), Trades aus dem Alpaca-Marktdatenendpunkt (nur
-          Marktdaten, kein Handel), Tiefe optional aus FINANCE_L2_FEED_URL.
+          Das Symbol wird an die Orderprüfung übergeben. Top-of-Book und Trades
+          kommen aus dem Marktdienst (nur Marktdaten, kein Handel).
         </small>
       </div>
 
@@ -288,18 +287,15 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                       noch erfunden.
                     </p>
                     <p>
-                      Optionaler fester HTTPS-Feed über FINANCE_L2_FEED_URL
-                      (Contract in docs/finance.md: symbol, time, feed, delayed,
-                      bids/asks als sortierte Preis-/Stufenlisten; optional
-                      Bearer-Token FINANCE_L2_FEED_TOKEN). Für echte Tiefe sind
-                      außerdem Datenrechte und Feed-Freigabe nötig (D20/D21).
+                      Für echte Tiefe sind außerdem Datenrechte und Freigabe der Datenquelle
+                      nötig.
                     </p>
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
                         onClick={() => go("D20")}
                       >
-                        Datenanbieter öffnen
+                        Datenquellen öffnen
                       </Button>
                       <Button
                         className="fin-small-btn"
@@ -314,7 +310,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
             </Panel>
 
             <Panel
-              title="Time & Sales (Alpaca-Trades)"
+              title="Time & Sales"
               action={
                 trades.available ? (
                   <FinBadge tone={trades.delayed ? "warn" : "ok"}>
@@ -364,18 +360,16 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                       </table>
                     </div>
                     <small className="fin-hint">
-                      Bis zu 50 tatsächliche Trades, neueste zuerst, direkt vom
-                      Alpaca-Marktdatenendpunkt /v2/stocks/{"{symbol}"}/trades
-                      (Feed {trades.feed}). Keine simulierten oder aggregierten
-                      Trades. Paper-Ausführungen sind keine Markttrades und
-                      stehen getrennt im Journal (D10/D14).
+                      Bis zu 50 tatsächliche Trades, neueste zuerst
+                      (Quelle {trades.feed}). Keine simulierten oder
+                      aggregierten Trades. Paper-Ausführungen sind keine
+                      Markttrades und stehen getrennt im Journal.
                     </small>
                   </>
                 ) : (
                   <FinEmpty>
-                    Der Alpaca-Trades-Endpunkt antwortet für {data.symbol} ohne
-                    Trades im abgefragten Bereich. Es werden keine Trades
-                    erfunden.
+                    Für {data.symbol} wurden im abgefragten Bereich keine Trades
+                    geliefert. Es werden keine Trades erfunden.
                   </FinEmpty>
                 )
               ) : (
@@ -385,18 +379,15 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     <strong>
                       {trades.configured
                         ? "Time & Sales nicht verfügbar"
-                        : "Alpaca-Marktdaten nicht konfiguriert"}
+                        : "Marktdaten nicht konfiguriert"}
                     </strong>
                     <p>
                       {trades.error ??
-                        "Kein Trade-Feed verfügbar. Die Liste bleibt leer; es werden keine Trades simuliert."}
+                        "Keine Trade-Daten verfügbar. Die Liste bleibt leer; es werden keine Trades simuliert."}
                     </p>
                     <p>
-                      Konfiguration serverseitig: ALPACA_API_KEY,
-                      ALPACA_API_SECRET, optional ALPACA_FEED (iex|sip),
-                      optional ALPACA_DATA_URL (nur
-                      https://data.alpaca.markets). Es werden ausschließlich
-                      Marktdaten-Endpunkte aufgerufen, niemals Handels- oder
+                      Die Datenquelle ist nicht konfiguriert. Es werden
+                      ausschließlich Marktdaten abgerufen, keine Handels- oder
                       Paper-Endpunkte.
                     </p>
                     <div className="fin-row">
@@ -404,13 +395,13 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                         className="fin-small-btn"
                         onClick={() => go("D20")}
                       >
-                        Datenanbieter öffnen
+                        Datenquellen öffnen
                       </Button>
                       <Button
                         className="fin-small-btn"
                         onClick={() => go("D10")}
                       >
-                        Paper-Journal öffnen
+                        Orders öffnen
                       </Button>
                     </div>
                   </div>

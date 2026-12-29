@@ -136,7 +136,7 @@ function instructions(): string {
     "TAPEBELL MCP-Server, ausschließlich Paper Trading.",
     "Es sind nur ausdrücklich freigegebene Werkzeuge sichtbar und aufrufbar.",
     "Lesende Werkzeuge liefern Daten oder einen klaren Fehler; fehlende Daten werden nicht erfunden.",
-    "paper_order.draft erzeugt ausschließlich einen unverbindlichen Freigabevorschlag in TAPEBELL D16 und führt niemals eine Order oder Simulation aus.",
+    "paper_order.draft erzeugt ausschließlich einen unverbindlichen Freigabevorschlag in TAPEBELL und führt niemals eine Order oder Simulation aus.",
     "Kein Live-Trading, kein Brokerzugriff, keine automatische Orderausführung.",
   ].join(" ");
 }
@@ -237,7 +237,7 @@ async function callTool(
     const structured: Record<string, unknown> = {
       status: "approval_required",
       message:
-        "Freigabe in TAPEBELL D16 erforderlich. Es wurde keine Order ausgeführt.",
+        "Freigabe in TAPEBELL erforderlich. Es wurde keine Order ausgeführt.",
       approval: {
         id: created.id,
         tool: created.tool,

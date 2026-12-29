@@ -670,7 +670,7 @@ export async function loadUniverse(
         {
           area: "universe",
           code: "omitted",
-          message: `Für diese Ansicht werden ${entries.length} von ${total} Universumtiteln geladen; D09 prüft das vollständige Universum paginiert in kleinen Batches.`,
+          message: `Für diese Ansicht werden ${entries.length} von ${total} Universumtiteln geladen; der Screener prüft das vollständige Universum paginiert in kleinen Batches.`,
         },
       ]);
     } else if (total === null) {
@@ -678,7 +678,7 @@ export async function loadUniverse(
         {
           area: "universe",
           code: "omitted",
-          message: `Für diese Ansicht werden nur die ersten ${entries.length} Universumtitel geladen; die Gesamtzahl ist unbekannt. D09 prüft das Universum paginiert.`,
+          message: `Für diese Ansicht werden nur die ersten ${entries.length} Universumtitel geladen; die Gesamtzahl ist unbekannt. Der Screener prüft das Universum paginiert.`,
         },
       ]);
     }

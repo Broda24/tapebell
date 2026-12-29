@@ -917,7 +917,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
           <h1>Optionsanalyse</h1>
           <p>
             Verfall wählen, Kette prüfen, Kontrakte als Legs kombinieren und
-            Szenarien bei Verfall rechnen. Verzögerte Quotes und fehlende Werte
+            Szenarien bei Verfall rechnen. Verzögerte Kurse und fehlende Werte
             bleiben sichtbar; Ergebnisse sind Modellrechnungen, keine
             Anlageberatung oder Order.
           </p>
@@ -1214,7 +1214,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         <p className="insights-inline-gap" role="note">
                           Verzögerte Quotes: Kette von {chain.source} ist als
                           verzögert gekennzeichnet
-                          {chain.feed ? ` (Feed ${chain.feed})` : ""}. Szenarien
+                          {chain.feed ? ` (Quelle ${chain.feed})` : ""}. Szenarien
                           sind keine ausführbaren Preise.
                         </p>
                       )}
@@ -1227,7 +1227,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         IV als Dezimalwert der Quelle in Prozent umgerechnet
                         (0,25 = 25 %). Griechen und IV können je nach Quelle
                         fehlen; „—“ bedeutet nicht null. „Kauf“ nutzt Ask
-                        (Fallback Mark), „Verkauf“ nutzt Bid (Fallback Mark).
+                        (ersatzweise Mark), „Verkauf“ nutzt Bid (ersatzweise
+                        Mark).
                       </p>
                     </div>
                   </section>
@@ -1681,7 +1682,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                   label="Datenstand der Optionskette"
                 />
                 <span>
-                  Quelle: {data.source ?? "yfinance Companion"} · Abgerufen{" "}
+                  Quelle: {data.source ?? "Datenquelle"} · Abgerufen{" "}
                   {fmtDate(data.generatedAt, profile)}
                 </span>
               </div>

@@ -488,6 +488,80 @@
     max-width: 420px;
     padding: 12px 18px;
   }
+
+  .view-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .view-search svg {
+    position: absolute;
+    left: 11px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .view-search input:not([type="checkbox"]) {
+    padding-left: 36px;
+  }
+  .profile.settings {
+    width: min(1120px, 92%);
+    margin: 36px auto 56px;
+  }
+  .profile.settings form.profile-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 18px;
+    align-items: start;
+    max-width: 920px;
+    padding: 26px 0;
+  }
+  .profile-grid > h2,
+  .profile-grid > h1,
+  .profile-grid > p,
+  .profile-grid > .row,
+  .profile-grid > [role="alert"],
+  .profile-grid > .summary,
+  .profile-grid > .field:has(textarea) {
+    grid-column: 1 / -1;
+  }
+  .profile-grid > h2 {
+    font-size: 18px;
+    margin-bottom: 2px;
+  }
+  .profile.settings .tabs {
+    margin-top: 18px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .profile.settings .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .profile.settings .tabs button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .profile.settings .actions {
+    margin-top: 4px;
+  }
+  .progress {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 11px !important;
+  }
+  .profile-grid .field {
+    min-width: 0;
+  }
+  .profile-grid .field > select,
+  .profile-grid .field > input,
+  .profile-grid .field > textarea {
+    width: 100%;
+    min-width: 0;
+  }
+  @media (max-width: 900px) {
+    .profile.settings form.profile-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   @media (max-width: 1300px) {
     .top a {
       padding: 0 7px;

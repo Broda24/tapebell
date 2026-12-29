@@ -24,7 +24,7 @@ services:
       market: { condition: service_started }
     networks: [backend, application]
     volumes:
-      # Persistenter Masterkey für die verschlüsselten D20-Alpaca-Zugangsdaten.
+      # Persistenter Masterkey für die verschlüsselten Zugangsdaten (Markt und KI).
       # /home/node gehört dem Benutzer node (UID 1000); das Root-Dateisystem bleibt read_only.
       - market_secrets:/home/node
     environment:
@@ -41,6 +41,7 @@ services:
       ALPACA_API_SECRET: ${ALPACA_API_SECRET:-}
       # Optionales explizites Stack-Secret (32 Byte: 64 Hexzeichen oder Base64url).
       # Ist es leer, wird der Masterkey zufällig im persistenten Volume market_secrets erzeugt.
+      # Er verschlüsselt sowohl Marktzugangsdaten als auch den gespeicherten KI-Endpunkt.
       MARKET_MASTER_KEY: ${MARKET_MASTER_KEY:-}
       MARKET_MASTER_KEY_FILE: /home/node/.tapebell-secrets/master.key
       ALPACA_FEED: ${ALPACA_FEED:-iex}

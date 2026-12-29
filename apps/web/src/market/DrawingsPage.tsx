@@ -6,6 +6,7 @@ import { Button, Panel, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { describeMarketError, formatNumber, formatTime } from "./client";
 import { FeedStatusPill, WorkspaceActions } from "./components";
+import { HostSearchModal } from "./HostSearch";
 import { CUSTOM_DRAWING_TOOLS } from "./drawingTools";
 import { bareSymbol } from "./provider";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
@@ -450,7 +451,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                 Katalog aus <span className="market-mono">drawingTypes()</span>:{" "}
                 {toolCatalog.length} Werkzeuge ={" "}
                 {toolCatalog.length - CUSTOM_DRAWING_TOOLS.length}{" "}
-                Originalwerkzeuge von Vela 0.11.7 (inkl. Werkzeuge außerhalb der
+                Originalwerkzeuge von Vela™ (inkl. Werkzeuge außerhalb der
                 Standardleiste) + {CUSTOM_DRAWING_TOOLS.length}{" "}
                 TAPEBELL-Werkzeuge (Risikozone (%) und Kursziel) aus{" "}
                 <span className="market-mono">defineDrawing()</span>. Die native
@@ -484,7 +485,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
               )}
               {drawings.length === 0 && (
                 <p className="market-muted">
-                  Noch keine Zeichnungen. Wähle links in der Vela-Werkzeugleiste
+                  Noch keine Zeichnungen. Wähle links in der Werkzeugleiste
                   oder oben ein Werkzeug und setze Anker im Chart.
                 </p>
               )}
@@ -564,9 +565,9 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
               <p className="market-muted market-small">
                 Anker werden als Zeit/Preis in Datenkoordinaten gespeichert und
                 bleiben nach Zoom, Intervallwechsel und Reload erhalten. Die
-                Liste ist mit dem nativen Vela-Objektbaum (Leiste oben)
+                Liste ist mit dem nativen Objektbaum (Leiste oben)
                 synchron; Gruppen, gespeicherte Stile und Einstellungen werden
-                über die Vela-Dialoge und den Workspace-Zustand verwahrt.
+                über die Dialoge und den Workspace-Zustand verwahrt.
                 Risikozone und Kursziel speichern zusätzlich ihre Props
                 (Beschriftung, Rahmen, Füllung) im Zeichnungsobjekt; eigene
                 Stile/Vorlagen der Werkzeuge liegen im Workspace und werden über
@@ -578,13 +579,11 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
         </aside>
       </div>
       <p className="market-foot market-muted market-small">
-        Vela 0.11.7 liefert 79 Zeichenwerkzeuge; der Katalog oben wird aus dem
-        Originalpaket gelesen. Screenshot Studio und Session-Statistiken findest
-        du im Chart-Arbeitsbereich. Dazu kommen zwei TAPEBELL-Werkzeuge
-        (Risikozone (%) und Kursziel mit Distanz/Prozent) über die öffentliche
-        Vela-SDK-API defineDrawing; nicht enthaltene Fremdwerkzeuge werden nicht
-        vorgetäuscht.
+        Vela™ liefert 79 Zeichenwerkzeuge; dazu kommen zwei TAPEBELL-Werkzeuge
+        (Risikozone und Kursziel). Screenshot Studio und Session-Statistiken
+        findest du im Chart-Arbeitsbereich.
       </p>
+      <HostSearchModal controller={controller} p={p} />
     </div>
   );
 }

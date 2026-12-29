@@ -603,7 +603,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
     });
     setSaveError("");
     setSaveMessage(
-      "Companion-Regel wird bearbeitet. Speichern erhöht die Revision und setzt den Prüfstand zurück.",
+      "Serverregel wird bearbeitet. Speichern erhöht den Stand und setzt den Prüfstand zurück.",
     );
   }
 
@@ -753,7 +753,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
         return {
           ok: false,
           error:
-            "Webhook-Kanal ist serverseitig nicht konfiguriert (PINE_WEBHOOK_HOSTS und PINE_SERVICE_TOKEN erforderlich).",
+            "Webhook-Kanal ist serverseitig nicht konfiguriert.",
         };
       }
       channel = { type: "webhook", url: url.toString() };
@@ -850,10 +850,10 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
       await refreshServer();
       if (!mountedRef.current) return;
       setSaveMessage(
-        `Companion-Regel gespeichert (Revision ${response.alert.revision}).`,
+        `Serverregel gespeichert (Stand ${response.alert.revision}).`,
       );
       resetForm(
-        `Companion-Regel gespeichert (Revision ${response.alert.revision}).`,
+        `Serverregel gespeichert (Stand ${response.alert.revision}).`,
       );
     } catch (error) {
       if (mountedRef.current) {
@@ -978,8 +978,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
       ];
     }
     return [
-      { value: "inapp" as const, label: "In-App / Serverereignis (Companion)" },
-      { value: "webhook" as const, label: "Webhook (Companion, signiert)" },
+      { value: "inapp" as const, label: "In-App / Serverereignis" },
+      { value: "webhook" as const, label: "Webhook (signiert)" },
     ];
   }, [editing, form.checker]);
 
@@ -994,13 +994,13 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
         <div>
           <h1>Alarme</h1>
           <p>
-            Browserregeln nur bei offenem Tab, dauerhafte Companion-Regeln mit
+            Regeln nur bei offenem Tab oder dauerhafte Serverregeln mit
             Prüfstand, Ruhezeit, Deduplizierung und Webhook-Zustellung.
           </p>
         </div>
         <div className="pine-head-tags">
           <span className="pine-tag">Prüfstand auf dem Server</span>
-          <span className="pine-tag">PineTS Companion</span>
+          <span className="pine-tag">Pine-Serveralarme</span>
           <span className="pine-tag">Webhook HMAC</span>
         </div>
       </header>
@@ -1011,7 +1011,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             <h2>
               {editing
                 ? editing.origin === "companion"
-                  ? "Companion-Regel bearbeiten"
+                  ? "Serverregel bearbeiten"
                   : "Browserregel bearbeiten"
                 : "Neue Regel"}
             </h2>
@@ -1042,7 +1042,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   aria-label="Prüfer"
                 >
                   <option value="companion">
-                    Companion (serverseitig aktiv)
+                    Serverregel (aktiv)
                   </option>
                   <option value="browser">Browser (nur offener Tab)</option>
                 </select>
@@ -1066,8 +1066,8 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             <p className="pine-muted pine-small">
               {effectiveChecker === "companion"
-                ? "Companion-Regeln werden in PostgreSQL gespeichert und vom Node-Dienst auch bei geschlossenem Browser geprüft. Anzeige „serverseitig aktiv“ nur nach Speichern und Companion-Kontakt."
-                : "Browserregeln leben nur in diesem Browserprofil und enden mit dem Tab. Kein Companion, keine Webhooks, kein Sessionfilter."}
+                ? "Serverregeln werden gespeichert und auch bei geschlossenem Browser geprüft. Anzeige „aktiv“ nur nach Speichern und Kontakt zum Serverdienst."
+                : "Browserregeln gelten nur in diesem Browserprofil und enden mit dem Tab. Keine Serverregeln, keine Webhooks, kein Sessionfilter."}
             </p>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -1213,7 +1213,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   <p className="pine-error-inline">{scriptError}</p>
                 )}
                 <label className="pine-field">
-                  <span>Eingaben (JSON, optional)</span>
+                  <span>Eingaben (optional)</span>
                   <textarea
                     rows={2}
                     value={form.pineInputsJson}
@@ -1221,14 +1221,14 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                       patch({ pineInputsJson: event.target.value })
                     }
                     spellCheck={false}
-                    aria-label="Pine-Eingaben JSON"
+                    aria-label="Pine-Eingaben"
                   />
                 </label>
                 <p className="pine-muted pine-small">
                   Pine-Alarme nutzen ausschließlich <code>alert()</code>/
                   <code>alertcondition()</code> und werden bei Kerzenschluss
                   ausgewertet (kein Tickfeed). Die Regel bindet Skriptversion
-                  und SHA-256-Hash; spätere Skriptversionen ändern die Regel
+                  und Prüfsumme; spätere Skriptversionen ändern die Regel
                   nicht still.
                 </p>
               </>
@@ -1270,7 +1270,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             {effectiveChecker === "companion" && form.session !== "any" && (
               <p className="pine-muted pine-small">
-                Sessionfilter benötigt im Companion{" "}
+                Sessionfilter benötigt Serverregeln{" "}
                 <code>ALERT_SESSION_TIMEZONE</code>; ohne Konfiguration meldet
                 die Prüfung einen Fehler statt still ungefiltert zu laufen.
               </p>
@@ -1343,7 +1343,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             {form.channelType === "webhook" &&
               effectiveChecker === "companion" && (
                 <label className="pine-field">
-                  <span>Webhook-URL (HTTPS, freigegebener Host)</span>
+                  <span>Webhook-URL (HTTPS)</span>
                   <input
                     type="url"
                     value={form.webhookUrl}
@@ -1391,7 +1391,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   : editing
                     ? "Änderung speichern"
                     : effectiveChecker === "companion"
-                      ? "Companion-Regel speichern"
+                      ? "Serverregel speichern"
                       : "Browserregel speichern"}
               </Button>
               {editing && (
@@ -1402,7 +1402,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
             </div>
             <p className="pine-muted pine-small">
               {effectiveChecker === "companion"
-                ? "Die Regel wird nach dem Speichern auf dem Server aktiv. Der Companion prüft sie beim nächsten Abruf."
+                ? "Die Regel wird nach dem Speichern auf dem Server aktiv und beim nächsten Abruf geprüft."
                 : "Browserregeln nutzen die Markt-API im 15-Sekunden-Takt, solange dieser Tab sichtbar ist. Sie sind kein serverseitiger Schutz."}
             </p>
           </div>
@@ -1435,7 +1435,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
               </header>
               {!serverAlerts.length && !serverLoading && (
                 <p className="pine-muted">
-                  Noch keine Companion-Regeln auf dem Server. Lege links eine
+                  Noch keine Serverregeln auf dem Server. Lege links eine
                   Regel an; sie zählt erst nach bestätigtem Speichern als
                   serverseitig aktiv.
                 </p>
@@ -1458,7 +1458,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                           <strong>{rule?.name ?? alert.name}</strong>
                           <div className="pine-badge-row">
                             <span className="pine-tag pine-tag-server">
-                              serverseitig · Companion
+                              serverseitig
                             </span>
                             <span
                               className={`pine-tag ${alert.enabled ? "pine-tag-ok" : ""}`}
@@ -1699,7 +1699,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
 
         <aside className="pine-panel pine-alert-history">
           <section className="pine-result-section">
-            <h2>Companion &amp; Kanäle</h2>
+            <h2>Serverdienst &amp; Kanäle</h2>
             <div
               className={`pine-status-card ${companionHealthy ? "pine-status-card-ok" : ""}`}
             >
@@ -1707,12 +1707,12 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                 {!server
                   ? "Alarm-API wird geladen …"
                   : !companion?.configured
-                    ? "Companion nicht konfiguriert"
+                    ? "Serverdienst nicht konfiguriert"
                     : companion.lastSeenAt === null
-                      ? "Noch kein Companion-Kontakt"
+                      ? "Noch kein Serverkontakt"
                       : companionHealthy
-                        ? "Companion verbunden"
-                        : "Companion nicht erreichbar"}
+                        ? "Serverdienst verbunden"
+                        : "Serverdienst nicht erreichbar"}
               </strong>
               <span>
                 {!server
@@ -1720,15 +1720,15 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   : !companion?.configured
                     ? "Der interne Alarmdienst ist nicht konfiguriert. Gespeicherte Regeln werden nicht geprüft."
                     : companion.lastSeenAt === null
-                      ? "Regeln sind gespeichert, aber noch nicht geprüft. Companion starten und Konfiguration prüfen."
+                      ? "Regeln sind gespeichert, aber noch nicht geprüft. Serverdienst starten und Konfiguration prüfen."
                       : `Letzter Kontakt ${formatDateTime(companion.lastSeenAt * 1000, p.locale, p.zone)}${companionAge !== null ? ` (vor ${companionAge}s)` : ""}${companion.workerId ? ` · ${companion.workerId}` : ""}${companion.version ? ` · v${companion.version}` : ""}`}
               </span>
             </div>
             <p className="pine-muted pine-small">
               Webhooks:{" "}
               {server?.webhookConfigured
-                ? "Ziel-Allowlist und Service-Token konfiguriert; Signaturgeheimnis und endgültige Hostfreigabe prüft der Companion."
-                : "nicht konfiguriert (PINE_WEBHOOK_HOSTS und PINE_SERVICE_TOKEN erforderlich)."}
+                ? "Ziel-Hostliste und Dienst-Token konfiguriert; Signaturgeheimnis und Hostfreigabe prüft der Serverdienst."
+                : "nicht konfiguriert."}
             </p>
             <p className="pine-muted pine-small">
               Zeitüberschreitungen, Fehlversuche und fehlende Prüfungen bleiben

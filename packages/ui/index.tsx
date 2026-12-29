@@ -72,7 +72,7 @@ export function Modal({
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    el.querySelector("input")?.focus();
+    el.querySelector<HTMLInputElement>('input:enabled:not([type="hidden"])')?.focus();
     return () => el.close();
   }, []);
   return (
@@ -88,16 +88,18 @@ export function Modal({
   );
 }
 export function Tabs({
+  label,
   items,
   active,
   select,
 }: {
+  label?: string;
   items: string[];
   active: number;
   select: (index: number) => void;
 }) {
   return (
-    <nav className="tabs">
+    <nav className="tabs" aria-label={label}>
       {items.map((item, i) => (
         <Button
           key={item}

@@ -1,0 +1,134 @@
+.market-providers {
+  gap: 12px;
+}
+
+.market-providers .market-toolbar > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.providers-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.9fr);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.providers-main,
+.providers-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.providers-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #18191d;
+}
+
+.providers-block h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.providers-block > p,
+.providers-block details p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.providers-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.providers-source {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #15161a;
+}
+
+.providers-source details,
+.providers-more details {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.providers-source summary,
+.providers-more summary {
+  width: fit-content;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.providers-source details[open] summary,
+.providers-more details[open] summary {
+  margin-bottom: 6px;
+}
+
+.providers-source details p + p,
+.providers-more details p + p {
+  margin-top: 4px;
+}
+
+.providers-more {
+  grid-column: 1 / -1;
+}
+
+.providers-more details {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.providers-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  color: var(--text);
+}
+
+.providers-more .market-config-env {
+  margin: 8px 0;
+}
+
+.providers-block .market-banner {
+  margin: 0;
+}
+
+.providers-block .market-inline-field select {
+  min-height: 30px;
+}
+
+@media (max-width: 1120px) {
+  .providers-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .providers-more {
+    grid-column: auto;
+  }
+}

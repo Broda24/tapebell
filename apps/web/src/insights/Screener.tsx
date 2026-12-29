@@ -361,7 +361,7 @@ function ScreenerResults({
             <div className="insights-run-progress-head">
               <strong>
                 {progress.phase === "pine"
-                  ? "PineTS im Worker"
+                  ? "Pine-Filter"
                   : "Datenabruf / Auswertung"}
               </strong>
               <span>
@@ -417,7 +417,7 @@ function ScreenerResults({
               ? ` von ${result.coverage.total}`
               : ""}{" "}
             Titel in {result.coverage.batches} Batches geprüft. Teilergebnisse,
-            Abdeckung und Datenlücken bleiben sichtbar; der Pine-Worker wurde
+            Abdeckung und Datenlücken bleiben sichtbar; der Pine-Berechnung wurde
             beendet.
           </p>
         )}
@@ -470,11 +470,11 @@ function ScreenerResults({
                   ? "Der Lauf ist fehlgeschlagen; siehe Fehlermeldung und Hinweise. Es werden keine Treffer erfunden."
                   : result.rule.universe === "watchlist" &&
                       watchlistLength === 0
-                    ? "Die Watchlist ist leer. Füge in D00 Symbole hinzu oder wechsle das Universum auf Markt."
+                    ? "Die Watchlist ist leer. Füge im Dashboard Symbole hinzu oder wechsle das Universum auf Markt."
                     : result.rule.universe === "market" && !universumConfigured
-                      ? "Kein Marktuniversum konfiguriert (INSIGHTS_UNIVERSE oder INSIGHTS_UNIVERSE_URL). Die Watchlist-Prüfung bleibt möglich; Beispielwerte werden nicht erzeugt."
+                      ? "Kein Marktuniversum verfügbar. Die Watchlist-Prüfung bleibt möglich; Beispielwerte werden nicht erzeugt."
                       : result.rule.pine
-                        ? `Keiner der ${result.coverage.candidates} deklarativen Kandidaten hat den PineTS-Filter bestanden (oder die Auswertung schlug fehl; siehe Hinweise).`
+                        ? `Keiner der ${result.coverage.candidates} deklarativen Kandidaten hat den Pine-Filter bestanden (oder die Auswertung schlug fehl; siehe Hinweise).`
                         : `Keine der ${result.coverage.evaluated} bewerteten Positionen erfüllt die Bedingungen. Fehlende Historie ist in den Hinweisen ausgewiesen.`}
           </EmptyState>
         )}
@@ -492,7 +492,7 @@ function ScreenerResults({
                   ))}
                   {pineRule && (
                     <th scope="col">
-                      PineTS
+                      Pine-Filter
                       {pineRule.plot ? ` (${pineRule.plot})` : ""}
                     </th>
                   )}
@@ -513,7 +513,7 @@ function ScreenerResults({
                             source: row.source,
                           })
                         }
-                        title="Chart in D01 öffnen"
+                        title="Chart öffnen"
                       >
                         {row.symbol}
                       </button>
@@ -579,18 +579,12 @@ function ScreenerResults({
               Kennzahlen aus Tagesschlusskursen: 20-Tage-Hoch, Ø Volumen 20 und
               Volumenverhältnis nutzen die 20 abgeschlossenen Tage vor der
               letzten Bar; RSI 14 und ATR 14 nach Wilder. Ein Klick auf ein
-              Symbol öffnet D01 mit Symbol, Intervall D und Quelle. Watchlist
-              und Marktuniversum werden in Batches mit der tatsächlichen
-              Kapazität von {result.coverage.batchSize} Titeln gelesen (ohne
-              Alpaca standardmäßig 12 statt 20; der Server begrenzt und setzt
-              per offset ohne Sprung fort). Sequenzielle Batches warten
-              mindestens 1,1 s (unter 60 Anfragen/Minute), wiederholen HTTP 429
-              höchstens zweimal mit begrenztem Backoff und stoppen nach einem
-              Zeitbudget von 5 Minuten je Abschnitt mit ausdrücklichem
-              „Fortsetzen“. Abbrechen stoppt sofort und beendet den Pine-Worker.{" "}
+              Symbol öffnet den Chart. Läufe arbeiten in Abschnitten von{" "}
+              {result.coverage.batchSize} Titeln und lassen sich jederzeit
+              abbrechen.{" "}
               {pineRule
-                ? `PineTS-Filter: echter Lauf im dedizierten /compute/-Worker ohne Netzwerk; Plot ${pineRule.plot ? `„${pineRule.plot}“` : "erster Plot"}, Ausgabe ${operatorLabel(pineRule.operator)} ${fmtNumber(pineRule.value, profile.locale, 2)}. ${result.coverage.candidates} deklarative Kandidaten, ${result.coverage.matched} finale Treffer. Fehlerhafte oder zu kurze Reihen stehen in den Hinweisen. D00 wertet Pine-Regeln nicht aus.`
-                : "D00-Chancen verwenden gespeicherte Regeln ohne Pine-Filter auf Depot- und Watchlist-Symbole."}
+                ? `Pine-Filter: Plot ${pineRule.plot ? `„${pineRule.plot}“` : "erster Plot"}, Schwelle ${operatorLabel(pineRule.operator)} ${fmtNumber(pineRule.value, profile.locale, 2)}. ${result.coverage.candidates} Kandidaten, ${result.coverage.matched} Treffer.`
+                : "Dashboard-Chancen verwenden gespeicherte Regeln ohne Pine-Filter auf Depot- und Watchlist-Symbole."}
             </p>
             <GapList gaps={result.gaps} title="Hinweise zum Screener-Lauf" />
             <SourceList sources={result.sources} profile={profile} />
@@ -721,12 +715,12 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       void runRule(next);
     } else if (screensResource.error) {
       setFormError(
-        "Gespeicherte Screens konnten nicht geladen werden; die Übergabe aus D00 ist nicht verfügbar.",
+        "Gespeicherte Screens konnten nicht geladen werden; die Übergabe aus dem Dashboard ist nicht verfügbar.",
       );
       void runRule(buildRule(defaultRule(), { ...EMPTY_PINE_UI }));
     } else {
       setFormError(
-        "Die aus D00 übergebene Regel wurde nicht gefunden. Standardregel wird verwendet.",
+        "Die übergebene Regel wurde nicht gefunden. Standardregel wird verwendet.",
       );
       void runRule(buildRule(defaultRule(), { ...EMPTY_PINE_UI }));
     }
@@ -899,11 +893,11 @@ export function InsightsScreener({ p, go }: FeatureProps) {
       setFormMessage(
         saved.rule.pine
           ? activeId
-            ? "Änderungen gespeichert. Pine-Regeln laufen nur in D09, nicht in D00-Chancen."
-            : "Pine-Regel gespeichert. Sie läuft im D09-Worker; D00-Chancen werten nur deklarative Regeln ohne Pine aus."
+            ? "Änderungen gespeichert. Pine-Regeln gelten nur im Screener, nicht für Dashboard-Chancen."
+            : "Pine-Regel gespeichert. Sie gilt nur im Screener; Dashboard-Chancen werten nur deklarative Regeln ohne Pine aus."
           : activeId
             ? "Änderungen gespeichert."
-            : "Regel gespeichert. D00 nutzt sie für Chancen aus Depot und Watchlist.",
+            : "Regel gespeichert. Das Dashboard nutzt sie für Chancen aus Depot und Watchlist.",
       );
       screensResource.reload();
     } catch (caught) {
@@ -980,10 +974,9 @@ export function InsightsScreener({ p, go }: FeatureProps) {
         <div>
           <h1>Screener</h1>
           <p>
-            Watchlist oder konfiguriertes Marktuniversum mit deklarativen
-            Bedingungen und optional einem eigenen geprüften PineTS-Filter in
-            kleinen, abbrechbaren Batches durchsuchen. Regeln werden in
-            PostgreSQL gespeichert; Datenlücken bleiben je Batch sichtbar.
+            Watchlist oder Marktuniversum mit Bedingungen und optional einem
+            eigenen geprüften Pine-Filter durchsuchen. Regeln werden gespeichert;
+            Datenlücken bleiben je Abschnitt sichtbar.
           </p>
         </div>
         <div className="insights-page-actions">
@@ -1054,7 +1047,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
               !screensResource.error && (
                 <p className="insights-fineprint">
                   Noch keine gespeicherten Screens. Speichere die erste Regel,
-                  damit D00 Chancen daraus ableiten kann.
+                  damit das Dashboard Chancen daraus ableiten kann.
                 </p>
               )}
 
@@ -1224,7 +1217,7 @@ export function InsightsScreener({ p, go }: FeatureProps) {
             </fieldset>
 
             <fieldset className="insights-pine-box">
-              <legend>Eigener Pine-Filter (PineTS im Browser-Worker)</legend>
+              <legend>Eigener Pine-Filter</legend>
               <label className="insights-check">
                 <input
                   type="checkbox"
@@ -1360,12 +1353,11 @@ export function InsightsScreener({ p, go }: FeatureProps) {
                     </p>
                   )}
                   <p className="insights-fineprint">
-                    Echte PineTS-Berechnung je Kandidat auf Tagesbars im
-                    dedizierten Worker unter <code>/compute/</code> (keine
-                    Netzwerkzugriffe; Bars kommen aus dem Batch). Der letzte
-                    Wert des gewählten Plots wird gegen die Schwelle geprüft.
-                    Timeout oder „Abbrechen“ beendet den Worker sofort; Fehler,
-                    fehlende Bars und Timeouts erscheinen als Datenlücken.
+                    Der Filter wird je Kandidat auf Tagesbars berechnet. Der
+                    letzte Wert des gewählten Plots wird gegen die Schwelle
+                    geprüft. Timeout oder „Abbrechen“ beendet die Berechnung
+                    sofort; Fehler, fehlende Bars und Timeouts erscheinen als
+                    Datenlücken.
                   </p>
                 </>
               )}
@@ -1492,25 +1484,11 @@ export function InsightsScreener({ p, go }: FeatureProps) {
               </Button>
             </div>
             <p className="insights-fineprint">
-              Vollmarkt: Das konfigurierte Universum wird über{" "}
-              <code>offset</code>/<code>cursor</code> in kleinen Batches
-              gelesen. Der Server begrenzt jeden Batch auf die tatsächliche
-              Kapazität (ohne Alpaca min. aus internem Symbol- und Bar-Limit,
-              standardmäßig 12; mit Alpaca bis 40) und setzt per{" "}
-              <code>nextOffset</code> ohne Lücke fort; der Client übernimmt die
-              gemeldete Batchgröße. Sequenzielle Anfragen warten mindestens 1,1
-              s (unter 60 Anfragen/Minute), HTTP 429 wird höchstens zweimal mit
-              2 s/4 s Backoff wiederholt. Nach 5 Minuten je Abschnitt stoppt der
-              Lauf mit Zwischenstand und ausdrücklichem „Fortsetzen“ (keine
-              automatische Endlosschleife); „Abbrechen“ stoppt sofort und
-              beendet den Pine-Worker. Das Gesamtlimit{" "}
-              <code>INSIGHTS_UNIVERSE_LIMIT</code> reicht bis 20.000 Titel
-              (Client-Sicherheitslimit 20.000 Batches, kein 10.000-Abbruch).
-              Universen ohne Pagination werden serverseitig in Seiten zerlegt.
-              Eine globale Sortierung und das Limit werden über alle Batches
-              angewendet. D00 zeigt Pine-Regeln nur auf ausdrückliche
-              Benutzeranforderung für die Watchlist im Browser-Worker
-              (D09-Berechnung); serverseitig läuft kein Pine.
+              Vollmarkt: Das Universum wird in kleinen Abschnitten gelesen.
+              Nach 5 Minuten stoppt der Lauf mit Zwischenstand und
+              ausdrücklichem „Fortsetzen“; „Abbrechen“ stoppt sofort. Das
+              Dashboard zeigt Pine-Regeln nur auf ausdrückliche Anforderung für
+              die Watchlist.
             </p>
           </div>
         </section>

@@ -28,7 +28,6 @@ import {
   formatTime,
   getTemplates,
   MarketError,
-  reasonLabel,
   saveTemplate,
   searchSymbols,
 } from "./client";
@@ -37,7 +36,6 @@ import type { SearchResult, TemplateRecord } from "./types";
 import {
   buildWatchlistProfile,
   cleanName,
-  MAX_PROFILE_BYTES,
   MAX_TOTAL_SYMBOLS,
   MAX_WATCHLISTS,
   moveItem,
@@ -136,59 +134,125 @@ const SEARCH_FILTERS: Array<{
 ];
 
 /** Debounced symbol search against /api/market/search (yfinance companion). */
+function symbolSearchError(err: unknown): string {
+  if (err instanceof MarketError) {
+    if (
+      err.status === 429 ||
+      err.code === "rate_limit" ||
+      err.reason === "rate_limit" ||
+      err.reason === "companion_rate_limit"
+    ) {
+      return "Zu viele Anfragen. Bitte später erneut versuchen.";
+    }
+    if (err.status === 503 || err.code === "unavailable") {
+      return "Symbolsuche derzeit nicht verfügbar.";
+    }
+    if (err.code === "invalid" || err.reason === "query") {
+      return "Sucheingabe ungültig.";
+    }
+  }
+  return "Symbolsuche derzeit nicht verfügbar.";
+}
+
 export function useSymbolSearch(query: string) {
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [missing, setMissing] = useState<string[]>([]);
-  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [searchedQuery, setSearchedQuery] = useState("");
+  const clean = query.trim();
+  const [nonce, setNonce] = useState(0);
+  const [state, setState] = useState<{
+    query: string;
+    results: SearchResult[];
+    missing: string[];
+    fetchedAt: number | null;
+    loading: boolean;
+    error: string | null;
+  }>({
+    query: "",
+    results: [],
+    missing: [],
+    fetchedAt: null,
+    loading: false,
+    error: null,
+  });
 
   useEffect(() => {
-    const clean = query.trim();
     if (!clean) {
-      setResults([]);
-      setMissing([]);
-      setFetchedAt(null);
-      setError(null);
-      setLoading(false);
-      setSearchedQuery("");
+      setState({
+        query: "",
+        results: [],
+        missing: [],
+        fetchedAt: null,
+        loading: false,
+        error: null,
+      });
       return;
     }
     const controller = new AbortController();
+    setState({
+      query: clean,
+      results: [],
+      missing: [],
+      fetchedAt: null,
+      loading: true,
+      error: null,
+    });
     const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError(null);
       void searchSymbols(clean, 10, controller.signal)
         .then((response) => {
           if (controller.signal.aborted) return;
-          setResults(response.results);
-          setMissing(response.missing);
-          setFetchedAt(response.fetchedAt);
-          setSearchedQuery(response.query);
+          setState({
+            query: clean,
+            results: response.results,
+            missing: response.missing,
+            fetchedAt: response.fetchedAt,
+            loading: false,
+            error: null,
+          });
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
           if (err instanceof DOMException && err.name === "AbortError") return;
-          setResults([]);
-          setMissing([]);
-          setError(
-            err instanceof MarketError
-              ? `${reasonLabel(err.reason) || err.message}`
-              : describeMarketError(err),
-          );
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
+          setState({
+            query: clean,
+            results: [],
+            missing: [],
+            fetchedAt: null,
+            loading: false,
+            error: symbolSearchError(err),
+          });
         });
     }, 350);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [clean, nonce]);
 
-  return { results, missing, fetchedAt, loading, error, searchedQuery };
+  const retry = useCallback(() => {
+    setState((previous) =>
+      previous.query === clean
+        ? {
+            ...previous,
+            results: [],
+            missing: [],
+            fetchedAt: null,
+            loading: Boolean(clean),
+            error: null,
+          }
+        : previous,
+    );
+    setNonce((value) => value + 1);
+  }, [clean]);
+
+  const current = state.query === clean;
+  const loading = Boolean(clean) && (!current || state.loading);
+  return {
+    results: current ? state.results : [],
+    missing: current ? state.missing : [],
+    fetchedAt: current ? state.fetchedAt : null,
+    loading,
+    error: current ? state.error : null,
+    searchedQuery: current && !state.loading && state.error === null ? clean : "",
+    retry,
+  };
 }
 
 export function SymbolSearchPanel({
@@ -199,6 +263,7 @@ export function SymbolSearchPanel({
   onAdd,
   canAdd,
   addLabel = "Zur Watchlist",
+  initialQuery = "",
 }: {
   p: Profile;
   selectedSymbol?: string | null;
@@ -207,8 +272,9 @@ export function SymbolSearchPanel({
   onAdd?: (result: SearchResult) => void;
   canAdd?: (result: SearchResult) => boolean;
   addLabel?: string;
+  initialQuery?: string;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("all");
   const search = useSymbolSearch(query);
   const { loading, error, fetchedAt } = search;
@@ -239,8 +305,12 @@ export function SymbolSearchPanel({
             }
           }}
         />
-        {loading && <span className="market-muted">Suche läuft …</span>}
       </div>
+      {loading && (
+        <p className="market-muted market-small market-search-status" role="status">
+          Suche läuft …
+        </p>
+      )}
       <div
         className="market-tabs"
         role="tablist"
@@ -263,14 +333,17 @@ export function SymbolSearchPanel({
           </button>
         ))}
       </div>
-      {error && (
-        <p className="market-error" role="alert">
-          Symbolsuche nicht verfügbar: {error}
-        </p>
+      {error && !loading && (
+        <div className="market-error market-search-error" role="alert">
+          <span>{error}</span>
+          <Button type="button" onClick={search.retry}>
+            Erneut versuchen
+          </Button>
+        </div>
       )}
       {!hasQuery && (
         <p className="market-muted">
-          Suche über den yfinance Companion. Handelsplatz, Währung und Quelle
+          Suche nach Ticker oder Firmenname. Handelsplatz, Währung und Quelle
           werden je Treffer ausgewiesen; ohne Treffer bleibt die Suche leer.
         </p>
       )}
@@ -344,7 +417,7 @@ export function SymbolSearchPanel({
       )}
       {fetchedAt !== null && filtered.length > 0 && (
         <p className="market-muted market-small">
-          Quelle: yfinance Companion · Stand{" "}
+          Quelle: Symbolsuche · Stand{" "}
           {formatTime(fetchedAt, p.zone, p.locale)} ·{" "}
           {search.missing.length
             ? `Fehlende Angaben: ${search.missing.slice(0, 4).join(", ")}`
@@ -360,15 +433,17 @@ export function SymbolSearchModal({
   onClose,
   onPick,
   title = "Symbolsuche",
+  initialQuery = "",
 }: {
   p: Profile;
   onClose: () => void;
   onPick: (result: SearchResult) => void;
   title?: string;
+  initialQuery?: string;
 }) {
   return (
     <Modal title={title} close={onClose}>
-      <SymbolSearchPanel p={p} onPick={onPick} />
+      <SymbolSearchPanel p={p} onPick={onPick} initialQuery={initialQuery} />
     </Modal>
   );
 }
@@ -426,7 +501,7 @@ function TemplateDialog({
   async function load(template: TemplateRecord) {
     if (
       !window.confirm(
-        `Vorlage „${template.name}“ laden? Der aktuelle Workspace wird ersetzt; lokale und Serverkopie bleiben als Vorlage erhalten.`,
+        `Vorlage „${template.name}“ laden? Der aktuelle Arbeitsbereich wird ersetzt; lokale und Serverkopie bleiben als Vorlage erhalten.`,
       )
     ) {
       return;
@@ -471,9 +546,8 @@ function TemplateDialog({
           </label>
           {error && <p className="market-error">{error}</p>}
           <p className="market-muted">
-            Vorlagen werden in PostgreSQL gespeichert (max. 20) und benötigen
-            eine angemeldete Sitzung. Bei gleichem Namen wird die Vorlage
-            ersetzt.
+            Vorlagen werden gespeichert (max. 20). Bei gleichem Namen wird die
+            Vorlage ersetzt.
           </p>
           <Button type="submit" className="primary" disabled={busy}>
             <Save />
@@ -548,7 +622,7 @@ export function WorkspaceActions({
         {savedAt
           ? formatTime(savedAt, p.zone, p.locale)
           : "noch nicht gespeichert"}{" "}
-        · Server: {revision > 0 ? `Rev. ${revision}` : "nicht gesichert"}
+        · Server: {revision > 0 ? `Stand ${revision}` : "nicht gesichert"}
         {dirty ? " · lokal geändert" : ""}
       </span>
       <div className="market-row">
@@ -589,7 +663,7 @@ export function WorkspaceActions({
           onClick={() => {
             if (
               window.confirm(
-                "Serverstand laden? Der aktuelle lokale Workspace wird ersetzt und vorher als Konfliktkopie gesichert.",
+                "Serverstand laden? Der aktuelle lokale Arbeitsbereich wird ersetzt und vorher als Kopie gesichert.",
               )
             ) {
               void controller.loadServer();
@@ -604,11 +678,7 @@ export function WorkspaceActions({
         <div className="market-banner market-banner-warn" role="alert">
           <AlertTriangle />
           <span>
-            Serverstand ist neuer
-            {conflict.serverRevision > 0
-              ? ` (Rev. ${conflict.serverRevision})`
-              : ""}
-            . Dein lokaler Stand bleibt erhalten.
+            Serverstand ist neuer. Dein lokaler Stand bleibt erhalten.
           </span>
           <Button disabled={disabled} onClick={() => setDialog("save")}>
             Als Vorlage sichern
@@ -993,14 +1063,11 @@ export function WatchlistEditor({
         ))}
       </ul>
       <p className="market-muted market-small">
-        Benannte Watchlists liegen im Profil (max. {MAX_WATCHLISTS} Listen, 100
-        Symbole je Liste, {MAX_TOTAL_SYMBOLS} gesamt, zusammen unter{" "}
-        {MAX_PROFILE_BYTES / 1024} KB). Aktive Liste ist{" "}
-        <span className="market-mono">p.watchlist</span>; Umschalten ändert sie
-        für alle Ansichten. Speichern läuft über den Profil-Revisionsschutz:
-        lokale Änderungen bleiben erhalten, Server-Konflikte (HTTP 409) meldet
-        der manuelle Abgleich in Einstellungen → Speicher & Sync; vorher wird
-        nichts überschrieben.
+        Benannte Watchlists werden lokal gespeichert (max. {MAX_WATCHLISTS}{" "}
+        Listen, 100 Symbole je Liste, {MAX_TOTAL_SYMBOLS} gesamt). Umschalten
+        ändert die aktive Liste für alle Ansichten. Bei einem Server-Konflikt
+        bleibt der lokale Stand erhalten und wird in den Einstellungen beim
+        manuellen Abgleich gemeldet.
       </p>
 
       {dialog && (

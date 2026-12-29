@@ -226,7 +226,7 @@ function riskItems(
         id: `risk-concentration-${top.symbol}`,
         severity: top.weight > 0.4 ? "warning" : "info",
         title: `Konzentration ${top.symbol}`,
-        detail: `${top.symbol} bindet ${(top.weight * 100).toFixed(1)} % des gemeldeten Depotwerts (${portfolioCurrency ?? "Währung unbekannt"}). Einfache Berechnung aus Positionswerten, keine vollständige D24-Risikokennzahl.`,
+        detail: `${top.symbol} bindet ${(top.weight * 100).toFixed(1)} % des gemeldeten Depotwerts (${portfolioCurrency ?? "Währung unbekannt"}). Einfache Berechnung aus Positionswerten, keine vollständige Risikokennzahl.`,
       });
     }
   }
@@ -1712,7 +1712,7 @@ export async function buildOpportunities(
       diag.gap(
         "opportunities",
         "unconfigured",
-        `Pine-Filterregeln werden nicht serverseitig ausgewertet; D00 kann sie auf ausdrückliche Anforderung für die Watchlist im Browser-Worker berechnen (D09-Logik): ${skippedPine.slice(0, 10).join(", ")}.`,
+        `Pine-Filterregeln werden nicht serverseitig ausgewertet; das Dashboard kann sie auf ausdrückliche Anforderung für die Watchlist im Browser-Worker berechnen (Screener-Logik): ${skippedPine.slice(0, 10).join(", ")}.`,
       );
     }
     hits.sort((a, b) => {

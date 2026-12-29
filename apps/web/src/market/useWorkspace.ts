@@ -25,6 +25,7 @@ import {
   velaSymbol,
 } from "./provider";
 import { MarketStatusStore } from "./status";
+import { attachVelaDrawingRails } from "./drawingRail";
 import {
   loadLocalWorkspace,
   saveConflictCopy,
@@ -54,6 +55,17 @@ export interface WorkspaceConflict {
   serverRevision: number;
 }
 
+export type HostSearchMode = "symbol" | "compare" | "input";
+
+export interface HostSearchRequest {
+  id: number;
+  mode: HostSearchMode;
+  query: string;
+  onSelect?: (symbol: string) => void;
+}
+
+export type ComparePlacement = "same" | "new-scale" | "new-pane";
+
 export interface WorkspaceController {
   containerRef: RefObject<HTMLDivElement | null>;
   ws: VelaWorkspace | null;
@@ -72,6 +84,11 @@ export interface WorkspaceController {
   dismissNotice: () => void;
   clearConflict: () => void;
   showNotice: (message: string) => void;
+  searchRequest: HostSearchRequest | null;
+  closeSearch: () => void;
+  pickSearch: (symbol: string) => void;
+  addCompare: (symbol: string, placement: ComparePlacement) => void;
+  removeCompare: (id: string) => void;
 }
 
 /** One-shot per mount: explicit navigation symbol from go(page, symbol) or shell diff. */
@@ -113,6 +130,11 @@ export function useWorkspace(
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [conflict, setConflict] = useState<WorkspaceConflict | null>(null);
+  const [searchRequest, setSearchRequest] = useState<HostSearchRequest | null>(
+    null,
+  );
+  const searchRef = useRef<HostSearchRequest | null>(null);
+  const searchSeq = useRef(0);
 
   const showNotice = useCallback((message: string) => {
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
@@ -165,6 +187,94 @@ export function useWorkspace(
       setInitError(describeMarketError(error));
       return;
     }
+    const disposeDrawingRails = attachVelaDrawingRails(el);
+    // Replace Vela's local symbol and compare pickers with the shared, real
+    // symbol search (topbar, keyboard typing, compare button, indicator inputs,
+    // context menu and multi-chart cells).
+    const applySearch = (next: HostSearchRequest | null) => {
+      searchRef.current = next;
+      setSearchRequest(next);
+    };
+    const openSearch = (
+      mode: HostSearchMode,
+      query = "",
+      onSelect?: (symbol: string) => void,
+    ) => {
+      const next: HostSearchRequest = {
+        id: ++searchSeq.current,
+        mode,
+        query: (query ?? "").toUpperCase(),
+        onSelect,
+      };
+      applySearch(next);
+    };
+    const internals = workspace as unknown as {
+      symbolPicker?: {
+        open: (
+          query?: string,
+          opts?: { onSelect?: (symbol: string) => void },
+        ) => void;
+        type?: (text: string) => void;
+        close?: () => void;
+      };
+      comparePicker?: {
+        open: () => void;
+        close?: () => void;
+      };
+    };
+    if (internals.symbolPicker) {
+      const picker = internals.symbolPicker;
+      picker.open = (initialQuery = "", opts) => {
+        openSearch(
+          opts?.onSelect ? "input" : "symbol",
+          initialQuery,
+          opts?.onSelect,
+        );
+      };
+      picker.type = (text: string) => {
+        const current = searchRef.current;
+        if (current && current.mode !== "compare") {
+          const next = {
+            ...current,
+            id: ++searchSeq.current,
+            query: `${current.query}${text}`.toUpperCase(),
+          };
+          applySearch(next);
+        } else {
+          openSearch("symbol", text);
+        }
+      };
+      picker.close = () => {
+        if (searchRef.current && searchRef.current.mode !== "compare") {
+          applySearch(null);
+        }
+      };
+      try {
+        Object.defineProperty(picker, "isOpen", {
+          configurable: true,
+          get: () =>
+            Boolean(searchRef.current && searchRef.current.mode !== "compare"),
+        });
+      } catch {
+        // Runtime override remains functional even without the accessor.
+      }
+    }
+    if (internals.comparePicker) {
+      const picker = internals.comparePicker;
+      picker.open = () => openSearch("compare", "");
+      picker.close = () => {
+        if (searchRef.current?.mode === "compare") applySearch(null);
+      };
+      try {
+        Object.defineProperty(picker, "isOpen", {
+          configurable: true,
+          get: () => searchRef.current?.mode === "compare",
+        });
+      } catch {
+        // Runtime override remains functional even without the accessor.
+      }
+    }
+
     wsRef.current = workspace;
     setWs(workspace);
     revisionRef.current = 0;
@@ -268,7 +378,7 @@ export function useWorkspace(
       } catch {
         if (!cancelled) {
           showNotice(
-            "Lokaler Workspace-Cache nicht lesbar. Es wird ein neuer Stand verwendet.",
+            "Lokaler Arbeitsbereich nicht lesbar. Es wird ein neuer Stand verwendet.",
           );
         }
       }
@@ -297,6 +407,8 @@ export function useWorkspace(
       }
       syncRef.current = null;
       if (wsRef.current === workspace) wsRef.current = null;
+      searchRef.current = null;
+      disposeDrawingRails();
       workspace.destroy();
       provider.dispose();
       providerRef.current = null;
@@ -382,7 +494,7 @@ export function useWorkspace(
         dirty: false,
       }).catch(() => undefined);
       showNotice(
-        `Workspace auf dem Server gesichert (Rev. ${record.revision}).`,
+        `Arbeitsbereich auf dem Server gesichert.`,
       );
     } catch (error) {
       if (error instanceof MarketError && error.status === 409) {
@@ -439,7 +551,7 @@ export function useWorkspace(
         savedAt: at,
         dirty: false,
       }).catch(() => undefined);
-      showNotice(`Serverstand geladen (Rev. ${record.revision}).`);
+      showNotice(`Serverstand geladen.`);
     } catch (error) {
       if (error instanceof MarketError && error.status === 404) {
         showNotice("Noch kein Workspace auf dem Server gespeichert.");
@@ -455,6 +567,54 @@ export function useWorkspace(
   }, [id, showNotice]);
 
   const clearConflict = useCallback(() => setConflict(null), []);
+
+  const closeSearch = useCallback(() => {
+    searchRef.current = null;
+    setSearchRequest(null);
+  }, []);
+
+  const pickSearch = useCallback((symbol: string) => {
+    const request = searchRef.current;
+    searchRef.current = null;
+    setSearchRequest(null);
+    const workspace = wsRef.current;
+    const canonical = velaSymbol(symbol);
+    if (request?.onSelect) {
+      request.onSelect(canonical);
+      return;
+    }
+    if (!workspace) return;
+    try {
+      workspace.active.setSymbol(canonical);
+    } catch {
+      void workspace.chart
+        .setMarket({ symbol: canonical })
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const addCompare = useCallback(
+    (symbol: string, placement: ComparePlacement) => {
+      const workspace = wsRef.current;
+      if (!workspace) return;
+      try {
+        workspace.active.addCompare(velaSymbol(symbol), placement);
+      } catch {
+        // Comparison remains available through the next chart reload.
+      }
+    },
+    [],
+  );
+
+  const removeCompare = useCallback((id: string) => {
+    const workspace = wsRef.current;
+    if (!workspace) return;
+    try {
+      workspace.active.removeCompare(id);
+    } catch {
+      // Ignore a stale comparison id.
+    }
+  }, []);
 
   return {
     containerRef,
@@ -474,5 +634,10 @@ export function useWorkspace(
     dismissNotice,
     clearConflict,
     showNotice,
+    searchRequest,
+    closeSearch,
+    pickSearch,
+    addCompare,
+    removeCompare,
   };
 }

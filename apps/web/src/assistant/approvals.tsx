@@ -248,7 +248,7 @@ export default function ApprovalsPage({
       );
       setActionNotice(
         decisionTarget.decision === "approve"
-          ? "Vorschlag einzeln freigegeben. Die Übergabe an D11 bleibt ein separater Schritt."
+          ? "Vorschlag einzeln freigegeben. Die Übergabe an die Orderprüfung bleibt ein separater Schritt."
           : "Vorschlag abgelehnt. Die Ablehnung wurde protokolliert.",
       );
       setDecisionTarget(null);
@@ -302,7 +302,7 @@ export default function ApprovalsPage({
       sessionStorage.removeItem("tapebell.assistant.probe");
     } catch {
       setActionError(
-        "Der lokale Sitzungsspeicher ist nicht verfügbar. Eine Übergabe an D11 ist nicht möglich; die Freigabe wurde nicht verbraucht.",
+        "Der lokale Sitzungsspeicher ist nicht verfügbar. Eine Übergabe an die Orderprüfung ist nicht möglich; die Freigabe wurde nicht verbraucht.",
       );
       return;
     }
@@ -339,7 +339,7 @@ export default function ApprovalsPage({
           ? response.handoff.payload.parameters.symbol
           : undefined;
       setActionNotice(
-        "Freigabe einmalig verbraucht und Entwurf für D11 bereitgestellt. D11 muss den Entwurf erneut prüfen und die Paper-Simulation getrennt auslösen.",
+        "Freigabe einmalig verbraucht und Entwurf für die Orderprüfung bereitgestellt. Dort wird erneut geprüft und die Paper-Simulation getrennt ausgelöst.",
       );
       reloadAll();
       go("D11", targetSymbol);
@@ -381,7 +381,7 @@ export default function ApprovalsPage({
     <div className="assistant assistant-approvals">
       <PageHeader
         title="Freigaben & Rechte"
-        subtitle="Vorschläge einzeln prüfen, ändern, ablehnen oder einmalig an D11 übergeben. Rechte und Audit bleiben nachvollziehbar; der Assistent führt keine Orders aus."
+        subtitle="Vorschläge prüfen, ändern, ablehnen oder einmalig an die Orderprüfung übergeben. Rechte und Audit bleiben nachvollziehbar; keine Orderausführung."
       >
         {status.data && <StatusBadges status={status.data} />}
         {!status.data && (
@@ -485,7 +485,7 @@ export default function ApprovalsPage({
                 <div className="assistant-empty">
                   <p>
                     {filter === "active"
-                      ? "Keine offenen oder freigegebenen Vorschläge. Neue Vorschläge entstehen in D15 oder über einen freigegebenen MCP-Client."
+                      ? "Keine offenen oder freigegebenen Vorschläge. Neue Vorschläge entstehen im KI-Copilot oder über einen freigegebenen MCP-Client."
                       : "Noch keine Freigabevorschläge vorhanden."}
                   </p>
                 </div>
@@ -599,17 +599,17 @@ export default function ApprovalsPage({
                             <ArrowRight />
                             {handoffBusy
                               ? "Wird übergeben …"
-                              : "Einmalig an D11 übergeben"}
+                              : "Einmalig übergeben"}
                           </Button>
                         </div>
                       </>
                     )}
                     {approval.status === "consumed" && (
                       <Notice tone="info">
-                        Einmalig an D11 übergeben. Eine erneute Übergabe ist
-                        gesperrt. Die Paper-Simulation muss in D11 separat
-                        geprüft und ausgelöst werden; der Assistent hat nichts
-                        ausgeführt.
+                        Einmalig an die Orderprüfung übergeben. Eine erneute
+                        Übergabe ist gesperrt. Die Paper-Simulation muss dort
+                        separat geprüft und ausgelöst werden; der Assistent hat
+                        nichts ausgeführt.
                       </Notice>
                     )}
                     {approval.status === "rejected" && (
@@ -700,8 +700,8 @@ export default function ApprovalsPage({
                 <Notice tone="info">
                   Lesende Werkzeuge sind ausschließlich für MCP-Clients gedacht;
                   die KI erhält nur den pro Anfrage freigegebenen Chartkontext.
-                  MCP-Client-Rechte werden getrennt in D17 verwaltet und dort
-                  widerrufen.
+                  MCP-Rechte werden getrennt in der MCP-Ansicht verwaltet und
+                  dort widerrufen.
                 </Notice>
               </section>
             </section>
@@ -869,8 +869,8 @@ export default function ApprovalsPage({
               <>
                 <Notice tone="warn">
                   Die Freigabe gilt nur für exakt die angezeigten Parameter und
-                  nur für eine einmalige Übergabe an D11. Sie führt keine Order
-                  aus.
+                  nur für eine einmalige Übergabe an die Orderprüfung. Sie führt
+                  keine Order aus.
                 </Notice>
                 <dl className="assistant-dl assistant-dl-inline">
                   <dt>Orderentwurf</dt>

@@ -1,0 +1,140 @@
+.ai-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #18191d;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.ai-provider header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-provider header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ai-provider h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.ai-provider p {
+  margin: 0;
+  max-width: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-provider .ai-warning {
+  color: #f0c36b;
+}
+
+.ai-provider form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.ai-provider .ai-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ai-provider label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: #c9cbd3;
+  font-weight: 500;
+}
+
+.ai-provider input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 9px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  font: 12px var(--mono);
+}
+
+.ai-provider button {
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.ai-provider .ai-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-provider .ai-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #64313a;
+  border-radius: 6px;
+  background: #241519;
+}
+
+.ai-provider .ai-confirm p {
+  color: #ffc0c7;
+}
+
+.ai-provider .ai-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-provider .ai-error,
+.ai-provider [role="alert"] {
+  color: #ff9aa5;
+  font-size: 12px;
+}
+
+.ai-provider .ai-success {
+  color: #7fe3c7;
+  font-size: 12px;
+}
+
+@container (min-width: 620px) {
+  .ai-provider .ai-fields {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+  }
+}

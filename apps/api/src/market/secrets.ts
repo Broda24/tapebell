@@ -28,6 +28,26 @@ const KEY_BYTES = 32;
 const ENVELOPE_VERSION = 1;
 const KDF_INFO = "tapebell:market:alpaca-credentials:v1";
 const AAD_PREFIX = "tapebell:market:alpaca:v1:";
+const ASSISTANT_PROVIDER_KDF_INFO = "tapebell:assistant:ai-provider:v1";
+const ASSISTANT_PROVIDER_AAD_PREFIX = "tapebell:assistant:ai-provider:v1:";
+
+interface SecretScope {
+  kdfInfo: string;
+  aadPrefix: string;
+  maxCtBytes: number;
+}
+
+const ALPACA_SCOPE: SecretScope = {
+  kdfInfo: KDF_INFO,
+  aadPrefix: AAD_PREFIX,
+  maxCtBytes: 1024,
+};
+
+const ASSISTANT_PROVIDER_SCOPE: SecretScope = {
+  kdfInfo: ASSISTANT_PROVIDER_KDF_INFO,
+  aadPrefix: ASSISTANT_PROVIDER_AAD_PREFIX,
+  maxCtBytes: 16384,
+};
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 export type MasterKeySource =
@@ -308,13 +328,13 @@ async function loadMasterKey(
   };
 }
 
-function aadFor(owner: string): Buffer {
-  return Buffer.from(`${AAD_PREFIX}${owner}`, "utf8");
+function aadFor(owner: string, prefix = AAD_PREFIX): Buffer {
+  return Buffer.from(`${prefix}${owner}`, "utf8");
 }
 
-function deriveKey(master: Buffer, salt: Buffer): Buffer {
+function deriveKey(master: Buffer, salt: Buffer, info = KDF_INFO): Buffer {
   return Buffer.from(
-    hkdfSync("sha256", master, salt, Buffer.from(KDF_INFO, "utf8"), KEY_BYTES),
+    hkdfSync("sha256", master, salt, Buffer.from(info, "utf8"), KEY_BYTES),
   );
 }
 
@@ -332,18 +352,19 @@ function decodeB64Url(value: unknown, min: number, max: number): Buffer | null {
 
 function encryptEnvelope(
   owner: string,
-  payload: { key: string; secret: string },
+  payload: Record<string, unknown>,
   master: Buffer,
+  scope: SecretScope = ALPACA_SCOPE,
 ): Envelope {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const key = deriveKey(master, salt);
+  const key = deriveKey(master, salt, scope.kdfInfo);
   const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
   try {
     const cipher = createCipheriv("aes-256-gcm", key, iv, {
       authTagLength: 16,
     });
-    cipher.setAAD(aadFor(owner));
+    cipher.setAAD(aadFor(owner, scope.aadPrefix));
     const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const tag = cipher.getAuthTag();
     return {
@@ -365,7 +386,8 @@ function decryptEnvelope(
   owner: string,
   raw: unknown,
   master: Buffer,
-): { key: string; secret: string } | null {
+  scope: SecretScope = ALPACA_SCOPE,
+): Record<string, unknown> | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     return null;
   const envelope = raw as Partial<Envelope>;
@@ -379,14 +401,14 @@ function decryptEnvelope(
   const salt = decodeB64Url(envelope.salt, 16, 16);
   const iv = decodeB64Url(envelope.iv, 12, 12);
   const tag = decodeB64Url(envelope.tag, 16, 16);
-  const ct = decodeB64Url(envelope.ct, 2, 1024);
+  const ct = decodeB64Url(envelope.ct, 2, scope.maxCtBytes);
   if (!salt || !iv || !tag || !ct) return null;
-  const key = deriveKey(master, salt);
+  const key = deriveKey(master, salt, scope.kdfInfo);
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, iv, {
       authTagLength: 16,
     });
-    decipher.setAAD(aadFor(owner));
+    decipher.setAAD(aadFor(owner, scope.aadPrefix));
     decipher.setAuthTag(tag);
     const output = Buffer.concat([decipher.update(ct), decipher.final()]);
     try {
@@ -398,11 +420,7 @@ function decryptEnvelope(
       ) {
         return null;
       }
-      const record = parsed as Record<string, unknown>;
-      const parsedKey = validateAlpacaKeyId(record.key);
-      const parsedSecret = validateAlpacaSecret(record.secret);
-      if (!parsedKey || !parsedSecret) return null;
-      return { key: parsedKey, secret: parsedSecret };
+      return parsed as Record<string, unknown>;
     } catch {
       return null;
     } finally {
@@ -461,9 +479,17 @@ export async function resolveAlpacaCredentials(
       try {
         const parsed: unknown = JSON.parse(rowResult.row.envelope);
         const payload = decryptEnvelope(ctx.owner, parsed, master.key);
-        if (payload) {
+        const parsedKey = payload ? validateAlpacaKeyId(payload.key) : null;
+        const parsedSecret = payload
+          ? validateAlpacaSecret(payload.secret)
+          : null;
+        if (parsedKey && parsedSecret) {
           storedReadable = true;
-          credentials = { ...payload, source: "stored" };
+          credentials = {
+            key: parsedKey,
+            secret: parsedSecret,
+            source: "stored",
+          };
         }
       } catch {
         storedReadable = false;
@@ -556,6 +582,83 @@ export async function deleteAlpacaCredentials(
     return { ok: true };
   } catch {
     return { ok: false, reason: "storage" };
+  }
+}
+
+export type SecretPayloadPurpose = "assistant-ai-provider";
+
+function scopeForPurpose(purpose: SecretPayloadPurpose): SecretScope {
+  return purpose === "assistant-ai-provider"
+    ? ASSISTANT_PROVIDER_SCOPE
+    : ALPACA_SCOPE;
+}
+
+/**
+ * Encrypts a small string-only payload with the existing server master key
+ * (MARKET_MASTER_KEY or the 0600 file in the persistent volume). Ciphertext is
+ * bound to purpose and owner; no plaintext or key material leaves this module.
+ */
+export async function encryptSecretPayload(
+  ctx: Context,
+  purpose: SecretPayloadPurpose,
+  payload: Record<string, string>,
+): Promise<
+  | { ok: true; envelope: string }
+  | { ok: false; reason: "master_key_invalid" | "master_key_unavailable" }
+> {
+  const master = await loadMasterKey(ctx, true);
+  if (!master.key) {
+    return {
+      ok: false,
+      reason:
+        master.source === "invalid"
+          ? "master_key_invalid"
+          : "master_key_unavailable",
+    };
+  }
+  try {
+    const envelope = encryptEnvelope(
+      ctx.owner,
+      payload,
+      master.key,
+      scopeForPurpose(purpose),
+    );
+    return { ok: true, envelope: JSON.stringify(envelope) };
+  } finally {
+    master.key.fill(0);
+  }
+}
+
+/** Decrypts a string-only payload; returns null on any key/format mismatch. */
+export async function decryptSecretPayload(
+  ctx: Context,
+  purpose: SecretPayloadPurpose,
+  envelopeText: string,
+): Promise<Record<string, string> | null> {
+  const master = await loadMasterKey(ctx, false);
+  if (!master.key) return null;
+  try {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(envelopeText);
+    } catch {
+      return null;
+    }
+    const record = decryptEnvelope(
+      ctx.owner,
+      parsed,
+      master.key,
+      scopeForPurpose(purpose),
+    );
+    if (!record) return null;
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(record)) {
+      if (typeof value !== "string") return null;
+      result[key] = value;
+    }
+    return result;
+  } finally {
+    master.key.fill(0);
   }
 }
 

@@ -410,7 +410,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
             Berichtsperioden vergleichen, Einheiten und fehlende Werte
             unterscheiden und Earnings-Termine mit Status „bestätigt“,
             „geschätzt“ oder „unbekannt“ einordnen. Quelle ist der yfinance
-            Companion; Berichtsperioden und Termine werden getrennt ausgewiesen.
+            Berichtsperioden und Termine werden getrennt ausgewiesen.
           </p>
         </div>
         <div className="insights-page-actions">
@@ -495,7 +495,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
             </div>
             <div>
               <span className="insights-meta-label">Quelle</span>
-              <strong>{data?.source ?? "yfinance Companion"}</strong>
+              <strong>{data?.source ?? "Datenquelle"}</strong>
               <small>
                 Abruf{" "}
                 {data?.asOf
@@ -585,10 +585,9 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                       icon={<Building2 aria-hidden="true" />}
                       title="Keine Berichtsperioden geladen."
                     >
-                      Der Companion lieferte für {active} keine Perioden im
-                      unterstützten Format. Prüfe die Datenlücken unten und die
-                      Antwortform in docs/insights.md (periods/statements). Es
-                      werden keine Beispielzahlen angezeigt.
+                      Es wurden für {active} keine Berichtsperioden geliefert.
+                      Prüfe die Datenlücken unten; es werden keine
+                      Beispielzahlen angezeigt.
                     </EmptyState>
                   ) : (
                     <>
@@ -787,14 +786,14 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                       className="insights-small-btn"
                       onClick={() => go("D25")}
                     >
-                      D25 Kalender <ArrowUpRight aria-hidden="true" />
+                      Kalender <ArrowUpRight aria-hidden="true" />
                     </Button>
                   }
                 />
                 <div className="insights-card-body">
                   {data.earnings.length === 0 ? (
                     <EmptyState title="Keine Earnings-Termine geladen.">
-                      Der Companion lieferte keine Termine für {active}.
+                      Es wurden keine Termine für {active} geliefert.
                       Fehlende Termine werden nicht als bestätigt oder geschätzt
                       dargestellt; Hinweise stehen in den Datenlücken.
                     </EmptyState>

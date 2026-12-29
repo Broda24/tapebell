@@ -552,13 +552,11 @@ function AccountSimulation({
           <div className="fin-sim-actions">
             <p className="fin-hint">
               Offene Market-, Limit-, Stop- und Bracket-Orders werden gegen
-              aktuelle Kurse geprüft. Market-Orders werden beim Anlegen in D11
-              sofort ausgeführt; offene Orders verarbeitet dieser Schritt mit
-              echten Kursen des Marktdienstes, die die API serverseitig über die
-              interne Marktroute (GET /api/market/quote) für die betroffenen
-              Symbole lädt. Verzögerte, veraltete oder fehlende Kurse werden je
-              Symbol ausgewiesen und nicht ausgeführt. Jede Marktzeit wird je
-              Konto nur einmal verarbeitet (idempotent).
+              aktuelle Kurse geprüft. Market-Orders werden beim Anlegen in der
+              Orderprüfung sofort ausgeführt; offene Orders verarbeitet dieser
+              Schritt mit echten Kursen des Marktdienstes. Verzögerte, veraltete
+              oder fehlende Kurse werden je Symbol ausgewiesen und nicht
+              ausgeführt. Jede Marktzeit wird je Konto nur einmal verarbeitet.
             </p>
             <div className="fin-row fin-wrap">
               <Button
@@ -579,7 +577,7 @@ function AccountSimulation({
                 {quotesBusy ? "Kurse werden geladen …" : "Positionskurse laden"}
               </Button>
               <Button onClick={() => go("D11", symbol, { accountId })}>
-                Order in D11 prüfen
+                Order prüfen
               </Button>
             </div>
             {quoteIssues.length > 0 && (
@@ -685,16 +683,14 @@ function AccountSimulation({
         >
           <div className="fin-sim-actions">
             <p className="fin-hint">
-              Replay nutzt historische Bars aus dem Marktdienst (GET
-              /api/market/bars) und eine eigene Uhr in PostgreSQL.
+              Replay nutzt historische Kursdaten und eine eigene Uhr.
               Bar-Zeitstempel sind Öffnungszeiten: Eine Bar gilt erst als
-              geschlossen, wenn Öffnungszeit + Bardauer ≤ Replay-Uhr (Minuten
-              exakt; D/W/M ohne Börsenkalender konservativ 24 h / 7 d / 31 d).
+              geschlossen, wenn Öffnungszeit + Bardauer ≤ Replay-Uhr.
               „Nächster Bar“ rückt die Uhr auf die Schlusszeit der nächsten Bar
-              vor; offene Bars werden weder angezeigt noch verarbeitet und von
-              der API abgewiesen. Orders werden in D11 mit dem Replay-Konto
-              angelegt und handeln nur in Bars, die nach dem Orderzeitpunkt
-              öffneten. Teilfüllungen entstehen durch den Liquiditätsanteil
+              vor; offene Bars werden weder angezeigt noch verarbeitet. Orders
+              werden in der Orderprüfung mit dem Replay-Konto angelegt und
+              handeln nur in Bars, die nach dem Orderzeitpunkt öffneten.
+              Teilfüllungen entstehen durch den Liquiditätsanteil
               (Anteil × Bar-Volumen). Das normale Paper-Konto bleibt unberührt.
               Bei einem Bar, der Take-Profit und Stop-Loss gleichzeitig berührt,
               wird konservativ zuerst der Stop-Loss ausgeführt.
@@ -779,7 +775,7 @@ function AccountSimulation({
                       })
                     }
                   >
-                    Order in D11 prüfen
+                    Order prüfen
                   </Button>
                   {replayEnded && (
                     <FinBadge tone="muted">Replay-Endzeit erreicht</FinBadge>
@@ -882,7 +878,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Paper Trading & Simulation"
-        subtitle="D14 · Interne Paper-Engine mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Ausschließlich Simulation – keine Verbindung zu einem Broker."
+        subtitle="Paper-Simulation mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Ausschließlich Simulation – keine Verbindung zu einem Broker."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -891,7 +887,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
         <Button onClick={() => setCreating((value) => !value)}>
           {creating ? "Formular schließen" : "Konto anlegen"}
         </Button>
-        <Button onClick={() => go("D10")}>Paper-Orders (D10)</Button>
+        <Button onClick={() => go("D10")}>Orders</Button>
         <Button
           className="primary"
           onClick={() =>
@@ -901,7 +897,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
             })
           }
         >
-          Order prüfen (D11)
+          Order prüfen
         </Button>
       </FinPageHead>
 

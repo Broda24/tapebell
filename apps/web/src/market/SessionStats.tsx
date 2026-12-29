@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw, X } from "lucide-react";
 import type { Profile } from "@tapebell/contracts";
 import { Button, Tool } from "@tapebell/ui";
-import { bars as fetchBars } from "../feature";
+import { bars as fetchKursdaten } from "../feature";
 import {
   describeMarketError,
   formatAge,
@@ -23,10 +23,10 @@ export interface SessionRow {
   date: string;
   weekday: string;
   bars: number;
-  regularBars: number;
-  extendedBars: number;
-  outsideBars: number;
-  unclassifiedBars: number;
+  regularKursdaten: number;
+  extendedKursdaten: number;
+  outsideKursdaten: number;
+  unclassifiedKursdaten: number;
   firstLocal: string;
   lastLocal: string;
   open: number;
@@ -46,10 +46,10 @@ export interface SessionStatsResult {
   sessions: SessionRow[];
   totals: {
     bars: number;
-    regularBars: number;
-    extendedBars: number;
-    outsideBars: number;
-    unclassifiedBars: number;
+    regularKursdaten: number;
+    extendedKursdaten: number;
+    outsideKursdaten: number;
+    unclassifiedKursdaten: number;
     sessions: number;
     expectedRegularPerSession: number | null;
     expectedRegularTotal: number | null;
@@ -170,12 +170,12 @@ export function computeSessionStats(
   const notes: string[] = [];
   if (zoneSource === "profile-fallback") {
     notes.push(
-      `Börsenzeitzone vom Provider nicht geliefert; ersatzweise Profilzeitzone ${fallbackZone} verwendet.`,
+      `Börsenzeitzone nicht geliefert; ersatzweise Profilzeitzone ${fallbackZone} verwendet.`,
     );
   }
   if (!regularWindow) {
     notes.push(
-      "Reguläres Handelsfenster unbekannt (Provider liefert keine Sitzungszeiten); Bars bleiben je Kalendertag unklassifiziert.",
+      "Reguläres Handelsfenster unbekannt (Quelle liefert keine Sitzungszeiten); Kursdaten bleiben je Kalendertag unklassifiziert.",
     );
   } else if (!extendedWindow) {
     notes.push(
@@ -188,10 +188,10 @@ export function computeSessionStats(
     {
       weekday: string;
       bars: number;
-      regularBars: number;
-      extendedBars: number;
-      outsideBars: number;
-      unclassifiedBars: number;
+      regularKursdaten: number;
+      extendedKursdaten: number;
+      outsideKursdaten: number;
+      unclassifiedKursdaten: number;
       firstTime: number;
       lastTime: number;
       firstLocal: string;
@@ -204,10 +204,10 @@ export function computeSessionStats(
       turnover: number;
     }
   >();
-  let regularBars = 0;
-  let extendedBars = 0;
-  let outsideBars = 0;
-  let unclassifiedBars = 0;
+  let regularKursdaten = 0;
+  let extendedKursdaten = 0;
+  let outsideKursdaten = 0;
+  let unclassifiedKursdaten = 0;
 
   for (const bar of bars) {
     const clock = zonedClock(bar.time, zone, locale);
@@ -216,10 +216,10 @@ export function computeSessionStats(
       bucket = {
         weekday: clock.weekday,
         bars: 0,
-        regularBars: 0,
-        extendedBars: 0,
-        outsideBars: 0,
-        unclassifiedBars: 0,
+        regularKursdaten: 0,
+        extendedKursdaten: 0,
+        outsideKursdaten: 0,
+        unclassifiedKursdaten: 0,
         firstTime: bar.time,
         lastTime: bar.time,
         firstLocal: clock.time,
@@ -249,20 +249,20 @@ export function computeSessionStats(
     bucket.volume += bar.volume;
     bucket.turnover += ((bar.high + bar.low + bar.close) / 3) * bar.volume;
     if (!regularWindow) {
-      bucket.unclassifiedBars += 1;
-      unclassifiedBars += 1;
+      bucket.unclassifiedKursdaten += 1;
+      unclassifiedKursdaten += 1;
     } else if (windowContains(regularWindow, clock.minutes)) {
-      bucket.regularBars += 1;
-      regularBars += 1;
+      bucket.regularKursdaten += 1;
+      regularKursdaten += 1;
     } else if (
       extendedWindow &&
       windowContains(extendedWindow, clock.minutes)
     ) {
-      bucket.extendedBars += 1;
-      extendedBars += 1;
+      bucket.extendedKursdaten += 1;
+      extendedKursdaten += 1;
     } else {
-      bucket.outsideBars += 1;
-      outsideBars += 1;
+      bucket.outsideKursdaten += 1;
+      outsideKursdaten += 1;
     }
   }
 
@@ -271,10 +271,10 @@ export function computeSessionStats(
       date,
       weekday: value.weekday,
       bars: value.bars,
-      regularBars: value.regularBars,
-      extendedBars: value.extendedBars,
-      outsideBars: value.outsideBars,
-      unclassifiedBars: value.unclassifiedBars,
+      regularKursdaten: value.regularKursdaten,
+      extendedKursdaten: value.extendedKursdaten,
+      outsideKursdaten: value.outsideKursdaten,
+      unclassifiedKursdaten: value.unclassifiedKursdaten,
       firstLocal: value.firstLocal,
       lastLocal: value.lastLocal,
       open: value.open,
@@ -299,7 +299,7 @@ export function computeSessionStats(
       : null;
   const coverageRegularPct =
     expectedRegularTotal && expectedRegularTotal > 0
-      ? Math.min(100, (regularBars / expectedRegularTotal) * 100)
+      ? Math.min(100, (regularKursdaten / expectedRegularTotal) * 100)
       : null;
   let expectedExtendedPerSession: number | null = null;
   if (regularWindow && extendedWindow && intervalOk) {
@@ -318,27 +318,27 @@ export function computeSessionStats(
       : null;
   const coverageExtendedPct =
     expectedExtendedTotal && expectedExtendedTotal > 0
-      ? Math.min(100, (extendedBars / expectedExtendedTotal) * 100)
+      ? Math.min(100, (extendedKursdaten / expectedExtendedTotal) * 100)
       : null;
 
   if (regularWindow && expectedRegularPerSession !== null) {
     notes.push(
-      `Abdeckung regulär = reguläre Bars / (${expectedRegularPerSession} erwartete Bars je Sitzung × ${sessions.length} beobachtete Kalendertage mit Bars); laufende oder angeschnittene Tage senken den Wert.`,
+      `Abdeckung regulär = reguläre Kursdaten / (${expectedRegularPerSession} erwartete Kursdaten je Sitzung × ${sessions.length} beobachtete Kalendertage mit Kursdaten); laufende oder angeschnittene Tage senken den Wert.`,
     );
   }
   if (extendedWindow && expectedExtendedPerSession !== null) {
     notes.push(
-      `Erweiterte Sitzung: ${extendedBars} beobachtete Bars außerhalb des regulären Fensters (erwartet wären ${expectedExtendedPerSession} je Tag bei vollständiger Lieferung). 0 % bedeutet fehlende Extended-Bars beim Provider (z. B. yfinance prepost=False), keine Aussage über außerbörslichen Handel.`,
+      `Erweiterte Sitzung: ${extendedKursdaten} beobachtete Kursdaten außerhalb des regulären Fensters (erwartet wären ${expectedExtendedPerSession} je Tag bei vollständiger Lieferung). 0 % bedeutet fehlende Extended-Kursdaten beim Quelle (z. B. yfinance prepost=False), keine Aussage über außerbörslichen Handel.`,
     );
   }
-  if (outsideBars > 0) {
+  if (outsideKursdaten > 0) {
     notes.push(
-      `${outsideBars} Bars liegen außerhalb der gemeldeten Handelsfenster (z. B. Feeds mit weiteren Handelszeiten oder abweichende Sitzungskalender).`,
+      `${outsideKursdaten} Kursdaten liegen außerhalb der gemeldeten Handelsfenster (z. B. Feeds mit weiteren Handelszeiten oder abweichende Sitzungskalender).`,
     );
   }
   if (bars.length > 0) {
     notes.push(
-      `Bars stammen aus /api/market/bars (maximal 500 Bars je Abruf, keine Tick-Daten); Sitzungstage sind Kalendertage in ${zone}, keine Feiertags- oder verkürzte-Sitzungsprüfung.`,
+      `Kursdaten stammen aus /api/market/bars (maximal 500 Kursdaten je Abruf, keine Tick-Daten); Sitzungstage sind Kalendertage in ${zone}, keine Feiertags- oder verkürzte-Sitzungsprüfung.`,
     );
   }
 
@@ -352,10 +352,10 @@ export function computeSessionStats(
     sessions,
     totals: {
       bars: bars.length,
-      regularBars,
-      extendedBars,
-      outsideBars,
-      unclassifiedBars,
+      regularKursdaten,
+      extendedKursdaten,
+      outsideKursdaten,
+      unclassifiedKursdaten,
       sessions: sessions.length,
       expectedRegularPerSession,
       expectedRegularTotal,
@@ -387,7 +387,7 @@ export function SessionStats({
   onClose: () => void;
 }) {
   const [interval, setInterval] = useState("15");
-  const [bars, setBars] = useState<Bar[] | null>(null);
+  const [bars, setKursdaten] = useState<Bar[] | null>(null);
   const [meta, setMeta] = useState<InstrumentMeta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [seriesInfo, setSeriesInfo] = useState<{
@@ -414,12 +414,12 @@ export function SessionStats({
     setError(null);
     setMetaError(null);
     void Promise.allSettled([
-      fetchBars(symbol, interval, abort.signal),
+      fetchKursdaten(symbol, interval, abort.signal),
       getMeta(symbol, undefined, abort.signal),
     ]).then(([barsResult, metaResult]) => {
       if (abort.signal.aborted) return;
       if (barsResult.status === "fulfilled") {
-        setBars(barsResult.value.bars);
+        setKursdaten(barsResult.value.bars);
         setSeriesInfo({
           feed: barsResult.value.feed,
           delayed: barsResult.value.delayed,
@@ -427,7 +427,7 @@ export function SessionStats({
           fetchedAt: Date.now(),
         });
       } else {
-        setBars(null);
+        setKursdaten(null);
         setSeriesInfo(null);
         setError(describeMarketError(barsResult.reason));
       }
@@ -476,7 +476,7 @@ export function SessionStats({
           <div>
             <h2>Session-Statistiken</h2>
             <p className="market-muted market-small">
-              Berechnet ausschließlich aus echten Bars von /api/market/bars ·
+              Berechnet ausschließlich aus echten Kursdaten von /api/market/bars ·
               Zeitzone, Handelsfenster, Abdeckung
             </p>
           </div>
@@ -511,17 +511,17 @@ export function SessionStats({
 
         {error && (
           <p className="market-error" role="alert">
-            <AlertTriangle /> Bars nicht verfügbar: {error}
+            <AlertTriangle /> Kursdaten nicht verfügbar: {error}
           </p>
         )}
         {metaError && (
           <p className="market-banner market-banner-warn" role="status">
-            <AlertTriangle /> Metadaten nicht verfügbar ({metaError}); Zeitzone
+            <AlertTriangle /> Instrumentdaten nicht verfügbar ({metaError}); Zeitzone
             und Handelsfenster fehlen teilweise und werden nicht erfunden.
           </p>
         )}
         {loading && !stats && (
-          <p className="market-muted">Bars und Metadaten werden geladen …</p>
+          <p className="market-muted">Kursdaten werden geladen …</p>
         )}
 
         {stats && (
@@ -532,7 +532,7 @@ export function SessionStats({
                 <strong>{stats.zone}</strong>
                 <small>
                   {stats.zoneSource === "exchange"
-                    ? "Börsenzeitzone vom Provider"
+                    ? "Börsenzeitzone der Quelle"
                     : "Ersatz: Profilzeitzone (Börsenzeitzone unbekannt)"}
                 </small>
               </div>
@@ -557,21 +557,21 @@ export function SessionStats({
                     : "nicht berechenbar"}
                 </strong>
                 <small>
-                  {stats.totals.regularBars} reguläre Bars /{" "}
+                  {stats.totals.regularKursdaten} reguläre Kursdaten /{" "}
                   {stats.totals.expectedRegularTotal ?? "—"} erwartet über{" "}
                   {stats.totals.sessions} Kalendertage
                 </small>
               </div>
               <div>
-                <span>Sitzungen / Bars</span>
+                <span>Sitzungen / Kursdaten</span>
                 <strong>
                   {stats.totals.sessions} / {stats.totals.bars}
                 </strong>
                 <small>
-                  Regulär {stats.totals.regularBars} · Erweitert{" "}
-                  {stats.totals.extendedBars} · Außerhalb{" "}
-                  {stats.totals.outsideBars} · Unklassifiziert{" "}
-                  {stats.totals.unclassifiedBars}
+                  Regulär {stats.totals.regularKursdaten} · Erweitert{" "}
+                  {stats.totals.extendedKursdaten} · Außerhalb{" "}
+                  {stats.totals.outsideKursdaten} · Unklassifiziert{" "}
+                  {stats.totals.unclassifiedKursdaten}
                 </small>
               </div>
               <div>
@@ -610,7 +610,7 @@ export function SessionStats({
 
             {stats.sessions.length === 0 ? (
               <p className="market-muted">
-                Keine Bars für dieses Symbol/Intervall geliefert; es werden
+                Keine Kursdaten für dieses Symbol/Intervall geliefert; es werden
                 keine Sitzungswerte erfunden.
               </p>
             ) : (
@@ -620,7 +620,7 @@ export function SessionStats({
                     <thead>
                       <tr>
                         <th>Kalendertag (lokal)</th>
-                        <th>Bars</th>
+                        <th>Kursdaten</th>
                         <th>Regulär</th>
                         <th>Erweitert</th>
                         <th>Außerhalb</th>
@@ -645,10 +645,10 @@ export function SessionStats({
                             </span>
                           </td>
                           <td>{session.bars}</td>
-                          <td>{session.regularBars}</td>
-                          <td>{session.extendedBars}</td>
-                          <td>{session.outsideBars}</td>
-                          <td>{session.unclassifiedBars}</td>
+                          <td>{session.regularKursdaten}</td>
+                          <td>{session.extendedKursdaten}</td>
+                          <td>{session.outsideKursdaten}</td>
+                          <td>{session.unclassifiedKursdaten}</td>
                           <td>
                             {session.firstLocal}–{session.lastLocal}
                           </td>

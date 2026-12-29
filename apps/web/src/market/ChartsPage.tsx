@@ -1,5 +1,24 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Search, Star, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  CalendarDays,
+  Camera,
+  CheckCircle2,
+  CircleHelp,
+  Layers,
+  LayoutGrid,
+  MessageSquare,
+  NotebookText,
+  PanelRightClose,
+  PanelRightOpen,
+  Plug,
+  Save,
+  Search,
+  Settings as SettingsIcon,
+  X,
+} from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
@@ -9,11 +28,18 @@ import {
   saveInstrument,
 } from "./client";
 import {
-  FeedStatusPill,
   SymbolSearchModal,
   useTickerFeed,
   WorkspaceActions,
 } from "./components";
+import { HostSearchModal } from "./HostSearch";
+import {
+  addSearchResultToWatchlist,
+  ChartSidebar,
+  sideStatusLabel,
+  TradingPanel,
+  type SearchIntent,
+} from "./ChartDesk";
 import {
   applyHandoffMark,
   compareHandoffSource,
@@ -28,10 +54,9 @@ import { ScreenshotStudio } from "./ScreenshotStudio";
 import { SessionStats } from "./SessionStats";
 import type { InstrumentMeta, SearchResult } from "./types";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
-import { addSymbolToActive, readWatchlists } from "./watchlists";
 
 /** D01 – Charts: original Vela workspace with tools, drawings and persistence. */
-export function ChartsPage({ p, symbol, commit }: FeatureProps) {
+export function ChartsPage({ p, symbol, commit, go }: FeatureProps) {
   // D00 handoff is read and removed once per mount; invalid fields never switch
   // anything silently and stay visible in the handoff banner.
   const [handoffResult] = useState<ChartHandoffConsume>(() =>
@@ -76,6 +101,9 @@ export function ChartsPage({ p, symbol, commit }: FeatureProps) {
   const selectedFeed = useTickerFeed(store, selected || null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [railPanel, setRailPanel] = useState<"workspace" | "help" | null>(null);
+  const [searchIntent, setSearchIntent] = useState<SearchIntent>("open");
 
   useEffect(() => {
     if (!ws) return;
@@ -209,38 +237,32 @@ export function ChartsPage({ p, symbol, commit }: FeatureProps) {
         .catch(() => undefined);
   }
 
-  function pickResult(result: SearchResult) {
+  async function pickResult(result: SearchResult) {
     setSearchOpen(false);
-    openSymbol(result.symbol);
-    void saveInstrument({
-      symbol: result.symbol,
-      name: result.name,
-      exchange: result.exchange,
-      currency: result.currency,
-      assetClass: result.assetClass,
-      provider: "yfinance",
-      providerSymbol: result.symbol,
-      source: "search",
-    }).catch(() => undefined);
-  }
-
-  async function addToWatchlist() {
-    if (!selected) return;
-    const built = addSymbolToActive(p, selected);
-    if (!built.ok) {
-      showNotice(built.error);
-      return;
+    const intent = searchIntent;
+    setSearchIntent("open");
+    if (intent === "add") {
+      await addSearchResultToWatchlist(p, result, commit, showNotice);
     }
-    const ok = await commit(built.profile);
-    showNotice(
-      ok
-        ? `${selected} zur Watchlist „${readWatchlists(p).active}“ hinzugefügt.`
-        : "Lokales Speichern der Watchlist fehlgeschlagen.",
-    );
+    openSymbol(result.symbol);
+    if (intent !== "add") {
+      void saveInstrument({
+        symbol: result.symbol,
+        name: result.name,
+        exchange: result.exchange,
+        currency: result.currency,
+        assetClass: result.assetClass,
+        provider: "yfinance",
+        providerSymbol: result.symbol,
+        source: "search",
+      }).catch(() => undefined);
+    }
   }
 
-  const inWatchlist = p.watchlist.includes(selected);
-  const activeWatchlistName = readWatchlists(p).active;
+  function openSearch(intent: SearchIntent = "open") {
+    setSearchIntent(intent);
+    setSearchOpen(true);
+  }
 
   const feedName = handoffMeta?.feed ?? handoffFeed?.feed ?? null;
   const actualSource: ActualSource = {
@@ -270,7 +292,7 @@ export function ChartsPage({ p, symbol, commit }: FeatureProps) {
   }
   if (handoff && ready && selected && selected !== handoff.symbol) {
     deviations.push(
-      `Symbol-Abweichung: D00 wünscht ${handoff.symbol}, der Chart zeigt ${selected}.`,
+      `Symbol-Abweichung: Heute wünscht ${handoff.symbol}, der Chart zeigt ${selected}.`,
     );
   }
   if (
@@ -282,7 +304,7 @@ export function ChartsPage({ p, symbol, commit }: FeatureProps) {
     selectedTimeframe !== handoff.interval
   ) {
     deviations.push(
-      `Intervall-Abweichung: D00 wünscht ${handoff.interval}, der Chart läuft mit ${selectedTimeframe}.`,
+      `Intervall-Abweichung: Heute wünscht ${handoff.interval}, der Chart läuft mit ${selectedTimeframe}.`,
     );
   }
   if (handoff && markState === "failed") {
@@ -294,177 +316,281 @@ export function ChartsPage({ p, symbol, commit }: FeatureProps) {
     deviations.push(`Quelle konnte nicht geprüft werden: ${handoffMetaError}`);
   }
 
-  return (
-    <div className="market-root market-charts">
-      <div className="market-toolbar">
-        <div className="market-row market-grow">
-          <h1>Charts</h1>
-          <span className="market-symbol-badge">
-            {selected || "Kein Symbol"}
-          </span>
-          <Button onClick={() => setSearchOpen(true)}>
-            <Search />
-            Symbolsuche
-          </Button>
-          <label className="market-inline-field">
-            <span>Watchlist · {activeWatchlistName}</span>
-            <select
-              aria-label="Symbol aus Watchlist wählen"
-              value={p.watchlist.includes(selected) ? selected : ""}
-              onChange={(event) => openSymbol(event.target.value)}
-              disabled={p.watchlist.length === 0}
-            >
-              <option value="">
-                {p.watchlist.length ? "Symbol wählen …" : "Watchlist leer"}
-              </option>
-              {p.watchlist.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button
-            disabled={!selected || inWatchlist}
-            onClick={() => void addToWatchlist()}
-          >
-            <Star />
-            {inWatchlist ? "In Watchlist" : "Zur Watchlist"}
-          </Button>
-          <Button
-            disabled={!selected}
-            onClick={() => setStatsOpen(true)}
-            title="Session-Statistiken aus echten Bars (Zeitzone, Handelsfenster, Abdeckung)"
-          >
-            Session-Statistiken
-          </Button>
-        </div>
-        <FeedStatusPill store={store} symbol={selected || null} p={p} />
-      </div>
+  const status = sideStatusLabel(selectedFeed, p);
+  const railTools: {
+    label: string;
+    icon: ReactNode;
+    onClick: () => void;
+    active?: boolean;
+    disabled?: boolean;
+  }[] = [
+    {
+      label: sidebarOpen ? "Watchlist ausblenden" : "Watchlist einblenden",
+      icon: sidebarOpen ? <PanelRightClose /> : <PanelRightOpen />,
+      active: sidebarOpen,
+      onClick: () => setSidebarOpen((value) => !value),
+    },
+    { label: "Symbolsuche", icon: <Search />, onClick: () => openSearch("open") },
+    { label: "Alarme", icon: <Bell />, onClick: () => go("D06") },
+    { label: "Indikatoren", icon: <Layers />, onClick: () => go("D04") },
+    { label: "Multi-Chart", icon: <LayoutGrid />, onClick: () => go("D02") },
+    { label: "Kalender", icon: <CalendarDays />, onClick: () => go("D25") },
+    { label: "Orders", icon: <NotebookText />, onClick: () => go("D10") },
+    { label: "KI-Copilot", icon: <MessageSquare />, onClick: () => go("D15") },
+    {
+      label: "Session-Statistiken",
+      icon: <BarChart3 />,
+      disabled: !selected,
+      onClick: () => setStatsOpen(true),
+    },
+    {
+      label: "Screenshot Studio",
+      icon: <Camera />,
+      disabled: !ready,
+      onClick: () => setStudioOpen(true),
+    },
+    { label: "Datenrouting", icon: <Plug />, onClick: () => go("D21") },
+    { label: "Einstellungen", icon: <SettingsIcon />, onClick: () => go("D22") },
+    {
+      label: "Arbeitsbereich & Vorlagen",
+      icon: <Save />,
+      active: railPanel === "workspace",
+      onClick: () =>
+        setRailPanel((value) => (value === "workspace" ? null : "workspace")),
+    },
+    {
+      label: "Hilfe & Shortcuts",
+      icon: <CircleHelp />,
+      active: railPanel === "help",
+      onClick: () => setRailPanel((value) => (value === "help" ? null : "help")),
+    },
+  ];
 
-      {handoffResult && !handoffDismissed && (
-        <div
-          className={
-            deviations.length
-              ? "market-banner market-banner-warn market-handoff"
-              : "market-banner market-handoff"
-          }
-          role={deviations.length ? "alert" : "status"}
-        >
-          <div className="market-handoff-text market-grow">
-            <div className="market-row market-wrap">
-              <strong>Übergabe aus Heute (D00)</strong>
-              {handoff ? (
-                <span className="market-small">
-                  Symbol <span className="market-mono">{handoff.symbol}</span> ·
-                  Intervall{" "}
-                  <span className="market-mono">
-                    {handoff.interval ||
-                      handoffResult.requestedInterval ||
-                      "unverändert"}
-                  </span>
-                  {handoff.markTime !== null && (
-                    <>
-                      {" "}
-                      · Zeitpunkt{" "}
-                      <span className="market-mono">
-                        {formatTime(handoff.markTime, p.zone, p.locale)}
-                      </span>
-                      {handoff.markLabel ? ` (${handoff.markLabel})` : ""}
-                    </>
-                  )}{" "}
-                  · Quelle D00:{" "}
-                  <span className="market-mono">
-                    {sourceComparison?.expectedLabel ?? "nicht angegeben"}
-                  </span>{" "}
-                  · Chart:{" "}
-                  <span className="market-mono">
-                    {selected || "—"} · {selectedTimeframe || "—"} ·{" "}
-                    {sourceComparison?.actualLabel ?? "—"}
-                  </span>
-                </span>
-              ) : (
-                <span className="market-small">
-                  Die Übergabe war ungültig; es wurde nichts umgestellt.
-                </span>
+  return (
+    <div
+      className={
+        sidebarOpen
+          ? "market-root market-charts market-desk-root"
+          : "market-root market-charts market-desk-root sidebar-closed"
+      }
+    >
+      <div className="market-desk">
+        <div className="market-desk-left">
+          <div className="market-desk-chart">
+            {handoffResult && !handoffDismissed && (
+              <div className="market-desk-banners">
+                <div
+                  className={
+                    deviations.length
+                      ? "market-banner market-banner-warn market-handoff"
+                      : "market-banner market-handoff"
+                  }
+                  role={deviations.length ? "alert" : "status"}
+                >
+                  <div className="market-handoff-text market-grow">
+                    <div className="market-row market-wrap">
+                      <strong>Übergabe aus Heute</strong>
+                      {handoff ? (
+                        <span className="market-small">
+                          Symbol <span className="market-mono">{handoff.symbol}</span> ·
+                          Intervall{" "}
+                          <span className="market-mono">
+                            {handoff.interval ||
+                              handoffResult.requestedInterval ||
+                              "unverändert"}
+                          </span>
+                          {handoff.markTime !== null && (
+                            <>
+                              {" "}
+                              · Zeitpunkt{" "}
+                              <span className="market-mono">
+                                {formatTime(handoff.markTime, p.zone, p.locale)}
+                              </span>
+                              {handoff.markLabel ? ` (${handoff.markLabel})` : ""}
+                            </>
+                          )}{" "}
+                          · Quelle Heute:{" "}
+                          <span className="market-mono">
+                            {sourceComparison?.expectedLabel ?? "nicht angegeben"}
+                          </span>{" "}
+                          · Chart:{" "}
+                          <span className="market-mono">
+                            {selected || "—"} · {selectedTimeframe || "—"} ·{" "}
+                            {sourceComparison?.actualLabel ?? "—"}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="market-small">
+                          Die Übergabe war ungültig; es wurde nichts umgestellt.
+                        </span>
+                      )}
+                    </div>
+                    {handoff && markState === "applied" && (
+                      <small className="market-muted market-small">
+                        Zeitpunkt als Markierung im Chart gesetzt; Ansicht einmalig um
+                        den Zeitpunkt ausgerichtet.
+                      </small>
+                    )}
+                    {sourceComparison?.pending && handoff && (
+                      <small className="market-muted market-small">
+                        Tatsächliche Chart-Quelle wird ermittelt …
+                      </small>
+                    )}
+                    {deviations.length > 0 && (
+                      <ul className="market-handoff-deviations">
+                        {deviations.map((item) => (
+                          <li key={item}>
+                            <AlertTriangle />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <Tool
+                    label="Übergabehinweis schließen"
+                    onClick={() => setHandoffDismissed(true)}
+                  >
+                    <X />
+                  </Tool>
+                </div>
+              </div>
+            )}
+
+            {initError && (
+              <p className="market-desk-error" role="alert">
+                Chart konnte nicht gestartet werden: {initError}
+              </p>
+            )}
+
+            <div className="market-chart-frame">
+              <div
+                className="market-vela market-vela-single"
+                ref={containerRef}
+                aria-label="Vela-Chart"
+              />
+              {!selected && !explicitSymbol && p.watchlist.length === 0 && (
+                <div className="market-chart-overlay">
+                  <h2>Noch kein Instrument gewählt</h2>
+                  <p className="market-muted">
+                    Suche ein Symbol über die Symbolsuche oder nimm ein Instrument
+                    in deine Watchlist auf.
+                  </p>
+                  <Button className="primary" onClick={() => openSearch("open")}>
+                    <Search />
+                    Symbol suchen
+                  </Button>
+                </div>
               )}
             </div>
-            {handoff && markState === "applied" && (
-              <small className="market-muted market-small">
-                Zeitpunkt als Markierung im Chart gesetzt; Ansicht einmalig um
-                den Zeitpunkt ausgerichtet.
-              </small>
-            )}
-            {sourceComparison?.pending && handoff && (
-              <small className="market-muted market-small">
-                Tatsächliche Chart-Quelle wird ermittelt …
-              </small>
-            )}
-            {deviations.length > 0 && (
-              <ul className="market-handoff-deviations">
-                {deviations.map((item) => (
-                  <li key={item}>
-                    <AlertTriangle />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
-          <Tool
-            label="Übergabehinweis schließen"
-            onClick={() => setHandoffDismissed(true)}
-          >
-            <X />
-          </Tool>
+
+          <TradingPanel p={p} onOpenSymbol={openSymbol} go={go} />
         </div>
-      )}
 
-      {initError && (
-        <p className="market-error" role="alert">
-          Chart konnte nicht gestartet werden: {initError}
-        </p>
-      )}
+        <aside className="market-desk-side" aria-label="Watchlist und Werkzeuge">
+          <div className="market-side-status" title={status.title}>
+            <span className={`market-status-dot ${status.dot}`} aria-hidden="true" />
+            <span className="market-status-text">{status.text}</span>
+            <span className="market-status-sep" aria-hidden="true" />
+            <span className="market-status-paper">
+              <CheckCircle2 aria-hidden="true" /> Paper · Keine Live-Orders
+            </span>
+            <span className="market-status-market">
+              {p.market} / Desk 01
+            </span>
+          </div>
+          <div className="market-side-body">
+            {sidebarOpen && (
+              <ChartSidebar
+                p={p}
+                selected={selected}
+                onOpenSymbol={openSymbol}
+                onOpenSearch={openSearch}
+                onManage={() => go("D03")}
+                commit={commit}
+                go={go}
+                showNotice={showNotice}
+                feed={selectedFeed}
+              />
+            )}
+            <nav className="market-tool-rail" aria-label="Werkzeuge">
+              {railTools.map((tool) => (
+                <Tool
+                  key={tool.label}
+                  label={tool.label}
+                  aria-pressed={tool.active}
+                  disabled={tool.disabled}
+                  onClick={tool.onClick}
+                >
+                  {tool.icon}
+                </Tool>
+              ))}
+            </nav>
+          </div>
+        </aside>
 
-      <div className="market-chart-frame">
-        <div
-          className="market-vela market-vela-single"
-          ref={containerRef}
-          aria-label="Vela-Chart"
-        />
-        {!selected && !explicitSymbol && p.watchlist.length === 0 && (
-          <div className="market-chart-overlay">
-            <h2>Noch kein Instrument gewählt</h2>
-            <p className="market-muted">
-              Suche ein Symbol über den yfinance Companion oder nimm ein
-              Instrument in deine Watchlist auf. Ohne Datenquelle bleibt der
-              Chart leer.
-            </p>
-            <Button className="primary" onClick={() => setSearchOpen(true)}>
-              <Search />
-              Symbol suchen
-            </Button>
+        {railPanel && (
+          <div
+            className="market-rail-panel"
+            role="dialog"
+            aria-label={railPanel === "workspace" ? "Arbeitsbereich" : "Hilfe & Shortcuts"}
+          >
+            <header>
+              <strong>
+                {railPanel === "workspace" ? "Arbeitsbereich" : "Hilfe & Shortcuts"}
+              </strong>
+              <Tool label="Schließen" onClick={() => setRailPanel(null)}>
+                <X />
+              </Tool>
+            </header>
+            {railPanel === "workspace" ? (
+              <WorkspaceActions
+                controller={controller}
+                p={p}
+                onScreenshotStudio={() => {
+                  setRailPanel(null);
+                  setStudioOpen(true);
+                }}
+              />
+            ) : (
+              <div className="market-help-panel">
+                <p>
+                  Mit der Symbolsuche wechselst du das Instrument, mit den
+                  Werkzeugen links im Chart zeichnest und analysierst du. Das
+                  Handelspanel unten zeigt deine Paper-Simulation.
+                </p>
+                <dl>
+                  <div>
+                    <dt>Alle Ansichten</dt>
+                    <dd>Alt + {p.shortcut.toUpperCase()}</dd>
+                  </div>
+                  <div>
+                    <dt>Watchlist ein-/ausblenden</dt>
+                    <dd>Schaltfläche in der Werkzeugleiste rechts</dd>
+                  </div>
+                  <div>
+                    <dt>Handelspanel</dt>
+                    <dd>Pfeil rechts im Panel-Kopf</dd>
+                  </div>
+                </dl>
+                <Button onClick={() => go("D22")}>Einstellungen öffnen</Button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      <WorkspaceActions
-        controller={controller}
-        p={p}
-        onScreenshotStudio={() => setStudioOpen(true)}
-      />
-      <p className="market-foot market-muted market-small">
-        Original Vela 0.11.7 · Provider TAPEBELL · Zeichnungen, Indikatoren,
-        Layout und Vorlagen werden lokal (IndexedDB) und optional im
-        Server-Workspace gespeichert. Nur Datenabruf, keine Orders.
-      </p>
-
+      <HostSearchModal controller={controller} p={p} />
       {searchOpen && (
         <SymbolSearchModal
           p={p}
-          title="Symbolsuche"
-          onClose={() => setSearchOpen(false)}
-          onPick={pickResult}
+          title={searchIntent === "add" ? "Symbol zur Watchlist hinzufügen" : "Symbolsuche"}
+          onClose={() => {
+            setSearchOpen(false);
+            setSearchIntent("open");
+          }}
+          onPick={(result) => void pickResult(result)}
         />
       )}
       {studioOpen && (

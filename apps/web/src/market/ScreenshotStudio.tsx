@@ -27,7 +27,7 @@ export const SCREENSHOT_SIZES: SizePreset[] = [
 ];
 
 export const SCREENSHOT_ATTRIBUTION =
-  "Charts: Original Vela 0.11.7 (Apache-2.0) · TAPEBELL";
+  "Charts: Vela™ 0.11.7 (Apache-2.0) · TAPEBELL";
 const BACKGROUND = "#151619";
 const PANEL = "#1c1d20";
 const LINE = "#2a2b30";

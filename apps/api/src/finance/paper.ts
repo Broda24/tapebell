@@ -1248,7 +1248,7 @@ async function loadVerifiedHandoff(
     fail(
       409,
       "handoff_not_consumed",
-      "Freigabe wurde nicht an D11 übergeben (Status muss consumed sein).",
+      "Freigabe wurde nicht an die Paper-Simulation übergeben (Status muss consumed sein).",
     );
   if (
     row.revision !== ref.revision ||
@@ -1611,7 +1611,7 @@ export async function reviewOrder(
   if (handoff) {
     checks.push({
       id: "handoff",
-      label: "Einzelfreigabe (D16)",
+      label: "Einzelfreigabe",
       status: "ok",
       detail: `Freigabe ${handoff.ref.approvalId} · Revision ${handoff.ref.revision} · Status consumed verifiziert · Ablauf ${new Date(handoff.expiresAt * 1000).toISOString()}. Parameter stammen ausschließlich vom Server; die Order wird erst mit ausdrücklicher Bestätigung angelegt.`,
     });

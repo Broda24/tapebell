@@ -286,8 +286,7 @@ export function VelaChart({
       )}
       {error && (
         <div className="insights-vela-overlay insights-vela-error" role="alert">
-          Vela-Chart nicht verfügbar: {error}. Der Kurs bleibt in der Watchlist
-          sichtbar; D01 bleibt erreichbar.
+          Vela-Chart nicht verfügbar: {error}. Der Kurs bleibt in der Watchlist sichtbar; der Chart bleibt erreichbar.
         </div>
       )}
     </div>

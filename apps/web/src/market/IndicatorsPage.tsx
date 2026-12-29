@@ -3,15 +3,10 @@ import { Eye, EyeOff, Plus, Search, Trash2 } from "lucide-react";
 import type { InputValue, NativeIndicatorInfo } from "@luxalgo/vela";
 import { Button, Panel, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
-import {
-  ALL_CHART_STYLES,
-  DATA_BOUND_CHART_TYPES,
-  NATIVE_CHART_STYLES,
-  PLANNED_CHART_TYPE_COUNT,
-  PLUGIN_CHART_STYLES,
-} from "./chartTypes";
+import { ALL_CHART_STYLES, DATA_BOUND_CHART_TYPES } from "./chartTypes";
 import { describeMarketError } from "./client";
 import { FeedStatusPill, WorkspaceActions } from "./components";
+import { HostSearchModal } from "./HostSearch";
 import { bareSymbol } from "./provider";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
 
@@ -192,7 +187,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
       handle.on("error", ({ error }) =>
         setMessage(`${handle.title}: ${error.message}`),
       );
-      setMessage(`${handle.title} (PineTS, Web Worker) hinzugefügt.`);
+      setMessage(`${handle.title} hinzugefügt.`);
       window.setTimeout(refresh, 120);
       refresh();
     } catch (error) {
@@ -273,7 +268,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
             {chartSymbol || "Kein Symbol"}
           </span>
           <span className="market-muted market-small">
-            Original Vela 0.11.7 · {active.length} Indikatoren aktiv
+            Original Vela™ · {active.length} Indikatoren aktiv
           </span>
         </div>
         <FeedStatusPill store={store} symbol={chartSymbol || null} p={p} />
@@ -306,7 +301,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                   <button
                     key={item.id}
                     type="button"
-                    title={`${item.description}${item.kind === "plugin" ? " · Vela-SDK-Erweiterung" : " · Vela nativ"}`}
+                    title={item.description}
                     className={
                       style === item.id
                         ? "market-segment market-segment-active"
@@ -320,14 +315,9 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                 ))}
               </div>
               <p className="market-muted market-small">
-                {ALL_CHART_STYLES.length} von {PLANNED_CHART_TYPE_COUNT}{" "}
-                geplanten Chartarten verfügbar: {NATIVE_CHART_STYLES.length}{" "}
-                nativ in Vela 0.11.7 und {PLUGIN_CHART_STYLES.length} über das
-                öffentliche Vela-SDK aus echten OHLCV-Bars (Hohlkerzen, Renko,
-                Kagi, Linienbruch, Point &amp; Figure, geglättete Kerzen; teils
-                ATR- und Prozent-Varianten). Die gewählte Chartart wird im
-                Workspace gespeichert. Nicht angeboten, weil ohne Tick-/
-                Intrabar-Daten nicht datenwahr:
+                {ALL_CHART_STYLES.length} Chartarten verfügbar. Die gewählte
+                Chartart wird im Arbeitsbereich gespeichert. Ohne Tick- oder
+                Intrabar-Daten nicht verfügbar:
               </p>
               <ul className="market-list market-small market-muted">
                 {DATA_BOUND_CHART_TYPES.map((item) => (
@@ -351,7 +341,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                     <small className="market-muted">
                       {indicator.nativeType
                         ? `Vela nativ · ${indicator.nativeType}`
-                        : `PineTS · ${indicator.language ?? "pine"}`}
+                        : `Pine · ${indicator.language ?? "pine"}`}
                     </small>
                   </div>
                   <div className="market-row">
@@ -526,10 +516,10 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
         </aside>
       </div>
       <p className="market-foot market-muted market-small">
-        Indikatorparameter werden im Workspace gespeichert und sind über
-        Vorlagen übertragbar. Pine-Beispiele verwenden die geladenen Kerzen.
-        Prüfe eigene Skripte vor der Ausführung.
+        Indikatorparameter werden im Arbeitsbereich gespeichert und sind über
+        Vorlagen übertragbar. Prüfe eigene Skripte vor der Ausführung.
       </p>
+      <HostSearchModal controller={controller} p={p} />
     </div>
   );
 }

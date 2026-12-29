@@ -471,13 +471,13 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         JSON.stringify(currentInputs.value));
   const editorErrorLine = error?.line ?? null;
   const statusText = applying
-    ? "PineTS im Web Worker rechnet …"
+    ? "Pine-Berechnung läuft …"
     : dirty
       ? "Ungespeicherte Änderungen"
       : isNew
         ? "Neuer Entwurf (noch nicht gespeichert)"
         : detail
-          ? `Aktive Version ${detail.script.activeVersion} · ${activeVersion ? activeVersion.hash.slice(0, 12) : "—"}`
+          ? `Aktive Version ${detail.script.activeVersion}${activeVersion ? ` · ${activeVersion.hash.slice(0, 12)}` : ""}`
           : "Bereit";
 
   return (
@@ -486,14 +486,13 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         <div>
           <h1>Pine Studio</h1>
           <p>
-            Eigene Pine-Skripte bearbeiten, versionieren und im Web Worker auf
-            geladenen Marktdaten ausführen.
+            Eigene Pine-Skripte bearbeiten, versionieren und auf geladenen
+            Marktdaten ausführen.
           </p>
         </div>
         <div className="pine-head-tags">
-          <span className="pine-tag">PineTS 0.13.2</span>
-          <span className="pine-tag">PineWorkerEngine</span>
-          <span className="pine-tag">CodeMirror 6</span>
+          <span className="pine-tag">Pine</span>
+          <span className="pine-tag">Editor</span>
         </div>
       </header>
 
@@ -546,8 +545,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
           </div>
           <footer className="pine-library-foot">
             <p>
-              Nur eigene vertrauenswürdige Skripte. Ein Web Worker ist keine
-              Sicherheitsgrenze.
+              Nur eigene vertrauenswürdige Skripte ausführen.
             </p>
           </footer>
         </aside>
@@ -642,15 +640,14 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
               <div className="pine-field-row">
                 <label className="pine-field pine-grow">
                   <span>
-                    Eingaben für Vorschau (JSON, Titel → Wert; nur
-                    Vorschau-Overrides, nicht Teil der gespeicherten Version)
+                    Eingaben für Vorschau (Titel → Wert; nur für die Vorschau)
                   </span>
                   <input
                     value={inputsJson}
                     onChange={(event) => setInputsJson(event.target.value)}
                     spellCheck={false}
                     placeholder='{"Laenge": 14}'
-                    aria-label="Eingaben für Vorschau (JSON)"
+                    aria-label="Eingaben für Vorschau"
                   />
                 </label>
                 <span
@@ -659,13 +656,13 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
                   }`}
                   title={
                     currentInputs.ok
-                      ? "Wird bei „Anwenden“ als inputs an PineTS übergeben."
+                      ? "Wird bei „Anwenden“ für die Vorschau übernommen."
                       : currentInputs.error
                   }
                 >
                   {currentInputs.ok
                     ? `${Object.keys(currentInputs.value).length} Override(s)`
-                    : "JSON ungültig"}
+                    : "Eingabe ungültig"}
                 </span>
               </div>
             </div>
@@ -735,7 +732,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
               <span className="pine-muted pine-inline-note">
                 {!validSymbol
                   ? "Symbol ungültig: erlaubt sind A–Z, 0–9 und . : ^ / -"
-                  : "Geladen über /api/market/bars"}
+                  : "Aus den geladenen Marktdaten"}
               </span>
             </div>
             {validSymbol ? (
@@ -1029,7 +1026,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
             <p className="pine-muted pine-small">
               Wiederherstellen kopiert die Quellen der gewählten Version als
               neue aktive Version. Frühere Versionen bleiben unverändert. Der
-              SHA-256-Hash wird aus der gespeicherten Quelle gebildet.
+              Prüfsumme wird aus der gespeicherten Quelle gebildet.
             </p>
           </section>
         </aside>

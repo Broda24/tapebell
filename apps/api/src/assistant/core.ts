@@ -1,6 +1,6 @@
 import type { Context } from "../context";
 
-export const ASSISTANT_VERSION = "0.9.4";
+export const ASSISTANT_VERSION = "0.9.5";
 export const MAX_PROMPT_CHARS = 2000;
 export const MAX_CONTEXT_BARS = 80;
 export const MAX_CONTEXT_BYTES = 24000;
@@ -102,13 +102,37 @@ function parseBoundedInt(
   return value;
 }
 
-function parseModel(raw: string | undefined): string | null {
+export function parseModel(raw: string | undefined): string | null {
   const value = raw?.trim();
   if (!value) return null;
   return /^[A-Za-z0-9@._:/-]{1,120}$/.test(value) ? value : null;
 }
 
-function parseAiApiUrl(raw: string | undefined): string | null {
+function isIpv4Host(host: string): boolean {
+  const parts = host.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+/** Blocks IP literals, localhost and local/internal names (SSRF guard). */
+export function isBlockedAiHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host.length > 253 || host.endsWith(".")) return true;
+  if (host.includes(":")) return true;
+  if (isIpv4Host(host) || /^[0-9.]+$/.test(host)) return true;
+  // Single-label hostnames are intranet names.
+  if (!host.includes(".")) return true;
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".home.arpa") ||
+    host === "metadata.google.internal"
+  );
+}
+
+export function parseAiApiUrl(raw: string | undefined): string | null {
   const value = raw?.trim();
   if (!value || value.length > 2048) return null;
   let url: URL;
@@ -125,11 +149,13 @@ function parseAiApiUrl(raw: string | undefined): string | null {
     url.hash !== ""
   )
     return null;
+  if (url.port !== "" && url.port !== "443") return null;
+  if (isBlockedAiHost(url.hostname)) return null;
   if (!url.pathname.endsWith("/chat/completions")) return null;
   return url.toString();
 }
 
-function parseAiApiKey(raw: string | undefined): string | null {
+export function parseAiApiKey(raw: string | undefined): string | null {
   const value = raw?.trim();
   if (!value || value.length > 4096) return null;
   if (/[\u0000-\u001f\u007f]/.test(value)) return null;

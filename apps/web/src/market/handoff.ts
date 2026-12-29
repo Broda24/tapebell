@@ -66,7 +66,7 @@ export function consumeChartHandoff(): ChartHandoffConsume {
       status: "invalid",
       handoff: null,
       requestedInterval: null,
-      warnings: ["Übergabe ist kein gültiges JSON und wurde verworfen."],
+      warnings: ["Übergabe konnte nicht gelesen werden und wurde verworfen."],
     };
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -295,7 +295,7 @@ export function compareHandoffSource(
   }
   if (expected.family === null) {
     notes.push(
-      `Quelle „${expected.label}“ aus D00 ist nicht eindeutig zuordenbar; keine automatische Umleitung, Chart liefert ${actualLabel}.`,
+      `Quelle „${expected.label}“ aus Heute ist nicht eindeutig zuordenbar; keine automatische Umleitung, Chart liefert ${actualLabel}.`,
     );
     return {
       expectedLabel: expected.label,
@@ -316,7 +316,7 @@ export function compareHandoffSource(
   let diverges = false;
   if (actualFamily === null) {
     notes.push(
-      `Tatsächliche Chart-Quelle ist nicht bekannt; D00 wünschte ${expected.label}.`,
+      `Tatsächliche Chart-Quelle ist nicht bekannt; Heute wünschte ${expected.label}.`,
     );
     return {
       expectedLabel: expected.label,
@@ -329,7 +329,7 @@ export function compareHandoffSource(
   if (actualFamily !== expected.family) {
     diverges = true;
     notes.push(
-      `Quellen-Abweichung: D00 wünschte ${expected.label}, der Chart liefert ${actualLabel}. Die Quelle wird nicht still umgestellt.`,
+      `Quellen-Abweichung: Heute wünschte ${expected.label}, der Chart liefert ${actualLabel}. Die Quelle wird nicht still umgestellt.`,
     );
   } else if (
     expected.family === "alpaca" &&
@@ -338,13 +338,13 @@ export function compareHandoffSource(
   ) {
     diverges = true;
     notes.push(
-      `Feed-Abweichung: D00 wünschte ${expected.venueFeed.toUpperCase()}, der Chart liefert ${actualLabel}.`,
+      `Quellen-Abweichung: Heute wünschte ${expected.venueFeed.toUpperCase()}, der Chart liefert ${actualLabel}.`,
     );
   }
   if (actual.replacement) {
     diverges = true;
     notes.push(
-      `Der Chart nutzt eine markierte Ersatzhistorie (${actual.feed ?? "unbekannt"}); D00-Quelle war ${expected.label}.`,
+      `Der Chart nutzt eine markierte Ersatzhistorie (${actual.feed ?? "unbekannt"}); Heute-Quelle war ${expected.label}.`,
     );
   }
   return {
@@ -371,7 +371,7 @@ export function applyHandoffMark(chart: Vela, handoff: ChartHandoff): boolean {
       time: handoff.markTime,
       glyph: { shape: "pin", color: "#86acff", letter: "D" },
       title: handoff.markLabel ?? "Zeitpunkt aus Heute",
-      tooltip: `D00-Übergabe · ${handoff.symbol}${
+      tooltip: `Übergabe aus Heute · ${handoff.symbol}${
         handoff.markLabel ? ` · ${handoff.markLabel}` : ""
       }`,
       group: HANDOFF_MARK_GROUP,

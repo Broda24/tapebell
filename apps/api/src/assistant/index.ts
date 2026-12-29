@@ -36,6 +36,12 @@ import {
   setServerToolPermission,
   toggleServer,
 } from "./mcp-routes";
+import {
+  getProvider,
+  resolveAssistantProvider,
+  updateProvider,
+  withProviderConfig,
+} from "./provider";
 import { publicToolInfo, TOOL_DEFINITIONS } from "./tools";
 
 function normalizePath(pathname: string): string {
@@ -45,7 +51,9 @@ function normalizePath(pathname: string): string {
 }
 
 async function getStatus(ctx: Context, owner: string): Promise<Response> {
-  const cfg = readConfig(ctx.env);
+  const baseCfg = readConfig(ctx.env);
+  const provider = await resolveAssistantProvider(ctx, owner);
+  const cfg = withProviderConfig(baseCfg, provider);
   const now = nowSeconds();
   const settings = await loadSettings(ctx, owner);
   const usage = await getUsage(ctx, owner, now);
@@ -158,6 +166,7 @@ export async function handle(ctx: Context): Promise<Response> {
 
     if (method === "GET") {
       if (route === "/status") return await getStatus(ctx, owner);
+      if (route === "/provider") return await getProvider(ctx, owner);
       if (route === "/approvals")
         return await listApprovals(ctx, owner, ctx.url);
       if (route === "/permissions") return await listPermissions(ctx, owner);
@@ -168,6 +177,7 @@ export async function handle(ctx: Context): Promise<Response> {
     }
 
     if (route === "/settings") return await updateSettings(ctx, owner);
+    if (route === "/provider") return await updateProvider(ctx, owner);
     if (route === "/chat") return await handleChat(ctx, owner);
     if (route === "/permissions") return await setPermission(ctx, owner);
     if (route === "/mcp/clients") return await createClient(ctx, owner);

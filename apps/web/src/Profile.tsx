@@ -29,6 +29,12 @@ const steps = [
 ];
 const icons = [Settings2, Globe2, Star, Wallet, ShieldCheck];
 const tabs = ["Allgemein", "Darstellung", "Märkte", "Speicher & Sync"];
+const zones = {
+  "Europe/Berlin": "Berlin",
+  "Europe/Zurich": "Zürich",
+  "America/New_York": "New York",
+  UTC: "UTC",
+};
 export function ProfilePage({
   initial,
   setup,
@@ -56,6 +62,35 @@ export function ProfilePage({
   const [error, setError] = useState("");
   const [capital, setCapital] = useState(String(initial.capital));
   const submitting = useRef(false);
+  const editable: (keyof Profile)[] = [
+    "locale",
+    "zone",
+    "currency",
+    "clock24",
+    "start",
+    "compact",
+    "privacy",
+    "shortcut",
+    "market",
+    "provider",
+    "capital",
+    "watchlist",
+    "left",
+    "right",
+  ];
+  const changed =
+    editable.some(
+      (key) => JSON.stringify(draft[key]) !== JSON.stringify(initial[key]),
+    ) ||
+    list !== initial.watchlist.join(", ") ||
+    capital !== String(initial.capital);
+  function discard() {
+    setDraft(initial);
+    setList(initial.watchlist.join(", "));
+    setCapital(String(initial.capital));
+    setError("");
+    clearSaveError();
+  }
   const patch = (change: Partial<Profile>) => setDraft({ ...draft, ...change });
   function choice<K extends keyof Profile>(
     label: string,
@@ -108,6 +143,7 @@ export function ProfilePage({
       ],
     });
     if (!parsed.success) {
+      if (!setup) setStep(2);
       setError(
         parsed.error.issues[0]?.path[0] === "capital"
           ? "Bitte 1 bis 1.000.000.000 ganze USD eingeben."
@@ -128,7 +164,10 @@ export function ProfilePage({
           return;
         setStep(step + 1);
       } else {
-        await commit(parsed.data);
+        if (await commit(parsed.data)) {
+          setList(parsed.data.watchlist.join(", "));
+          setCapital(String(parsed.data.capital));
+        }
       }
     } finally {
       submitting.current = false;
@@ -141,7 +180,7 @@ export function ProfilePage({
           <option>Deutsch</option>
         </select>
       </Field>
-      {choice("Zeitzone", "zone", profile.shape.zone.options)}
+      {choice("Zeitzone", "zone", profile.shape.zone.options, zones)}
       {choice("Basiswährung", "currency", profile.shape.currency.options)}
       {choice("Zahlen und Datum", "locale", profile.shape.locale.options, {
         "de-DE": "1.234,56 · 31.12.2026",
@@ -159,24 +198,7 @@ export function ProfilePage({
         "provider",
         profile.shape.provider.options,
       )}
-      {!setup && (
-        <div className="sources-hint">
-          <p>
-            Die bevorzugte Quelle ist nur eine Präferenz. Welche Quelle
-            tatsächlich antwortet, welche Schlüssel fehlen und wie das Routing
-            steht, zeigt D20.
-          </p>
-          <a
-            className="sources-link"
-            href="#D20"
-            title="Datenquellen und Routing in D20 öffnen"
-          >
-            <Database />
-            Datenquellen
-            <small>D20</small>
-          </a>
-        </div>
-      )}
+      {!setup && <p>Unter „Datenquellen“ siehst du, welcher Anbieter die Kurse liefert.</p>}
       <Field label="Symbole deiner Watchlist">
         <textarea
           value={list}
@@ -185,8 +207,8 @@ export function ProfilePage({
         />
       </Field>
       <p>
-        Trenne Symbole mit Kommas. Weitere Listen verwaltest du in der
-        Symbolsuche. Die tatsächliche Kursquelle siehst du unter Datenrouting.
+        Trenne bis zu 100 Symbole mit Kommas. Weitere Listen verwaltest du in der
+        Symbolsuche.
       </p>
     </>
   );
@@ -205,8 +227,8 @@ export function ProfilePage({
         />
       </Field>
       <p>
-        Das Startkapital gilt für neue Paper-Konten. Persönliche Depots bleiben
-        getrennt. TAPEBELL sendet keine Orders an Broker.
+        Das Startkapital gilt für neue Simulationskonten. Persönliche Depots
+        bleiben getrennt. Es werden keine Orders an einen Broker gesendet.
       </p>
     </>
   );
@@ -230,7 +252,7 @@ export function ProfilePage({
   const review = (
     <div className="summary">
       <span>Zeitzone</span>
-      <strong>{draft.zone}</strong>
+      <strong>{zones[draft.zone]}</strong>
       <span>Basiswährung</span>
       <strong>{draft.currency}</strong>
       <span>Markt</span>
@@ -276,15 +298,14 @@ export function ProfilePage({
     </>,
     <>
       <p>
-        Profil und Watchlist liegen in IndexedDB. Der manuelle Abgleich benötigt
-        eine konfigurierte, geschützte Profil-API. Speichere Änderungen vor dem
-        Abgleich.
+        Dein Browser speichert Profil und Watchlist lokal. Für den manuellen
+        Abgleich brauchst du einen eingerichteten, geschützten Profilserver.
       </p>
       <div className="row">
-        <Button disabled={busy} onClick={() => synchronize(true)}>
+        <Button disabled={busy || changed} onClick={() => synchronize(true)}>
           Profil hochladen
         </Button>
-        <Button disabled={busy} onClick={() => synchronize(false)}>
+        <Button disabled={busy || changed} onClick={() => synchronize(false)}>
           Serverstand laden
         </Button>
       </div>
@@ -294,7 +315,7 @@ export function ProfilePage({
     </>,
   ];
   return (
-    <article className="profile">
+    <article className={setup ? "profile" : "profile settings"}>
       {!setup && (
         <>
           <div className="profile-head">
@@ -302,14 +323,14 @@ export function ProfilePage({
             <a
               className="sources-link"
               href="#D20"
-              title="Datenquellen und Routing in D20 öffnen"
+              title="Datenquellen anzeigen"
             >
               <Database />
               Datenquellen
-              <small>D20</small>
             </a>
           </div>
           <Tabs
+            label="Einstellungen"
             items={tabs}
             active={step}
             select={(index) => {
@@ -334,14 +355,18 @@ export function ProfilePage({
             })}
           </ol>
         )}
-        <form onSubmit={submit}>
+        <form onSubmit={submit} className={!setup || step === 1 || step === 2 ? "profile-grid" : undefined}>
+          {!setup && <h2>{tabs[step]}</h2>}
+          {setup && <p className="progress">Schritt {step + 1} von {steps.length}</p>}
           {setup && step > 0 && <h1>{steps[step]}</h1>}
           {setup ? views[step] : settings[step]}
           {(error || saveError) && <p role="alert">{error || saveError}</p>}
-          {(setup || step !== 3) && (
+          {(setup || step !== 3 || changed) && (
             <div className="row actions">
+              {!setup && changed && <Button disabled={busy} onClick={discard}>Verwerfen</Button>}
               {setup && step > 0 && (
                 <Button
+                  disabled={busy}
                   onClick={() => {
                     setStep(step - 1);
                     setError("");
@@ -358,7 +383,7 @@ export function ProfilePage({
                     ? "Dashboard öffnen"
                     : "Weiter"
                   : "Speichern"}
-                <ArrowRight />
+                {setup && <ArrowRight />}
               </Button>
             </div>
           )}

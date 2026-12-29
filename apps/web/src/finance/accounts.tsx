@@ -110,8 +110,8 @@ export function AccountCreator({
       <h2>Neues Papier- oder Replay-Konto</h2>
       <p>
         Interne Simulation ohne Broker. Paper-Konten nutzen aktuelle Kurse
-        (unverzögert), Replay-Konten ausschließlich historische Bars bis zur
-        Replay-Uhrzeit. Gebühren und Slippage werden je Fill angewendet.
+        (unverzögert), Replay-Konten ausschließlich historische Kurse bis zur
+        Replay-Uhrzeit. Gebühren und Slippage werden je Ausführung angewendet.
       </p>
       <div className="fin-grid">
         <Field label="Kontotyp">
@@ -197,9 +197,8 @@ export function AccountCreator({
       <p className="fin-hint">
         Der Liquiditätsanteil begrenzt Fills im Replay auf Anteil × Bar-Volumen
         und erzeugt damit Teilfüllungen über mehrere Bars. Im Paper-Konto werden
-        Fills durch verfügbares Guthaben bzw. Stückzahl begrenzt. FX im
-        Paper-Handel wird nicht unterstützt: Konto- und Instrumentwährung müssen
-        übereinstimmen.
+        Fills durch verfügbares Guthaben bzw. Stückzahl begrenzt. FX im Paper-Handel wird nicht unterstützt: Konto- und Instrumentwährung
+        müssen übereinstimmen.
       </p>
       {error && <FinNotice tone="danger">{error}</FinNotice>}
       <div className="fin-row">

@@ -1,8 +1,8 @@
 .assistant {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 22px var(--pad, 24px) 32px;
+  gap: 12px;
+  padding: 16px var(--pad, 24px) 24px;
   min-width: 0;
   color: var(--text);
 }
@@ -46,13 +46,13 @@
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 24px;
+  gap: 8px 18px;
 }
 
 .assistant-head > div:first-child {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   flex: 1 1 420px;
 }
@@ -112,29 +112,29 @@
 .assistant-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.85fr);
-  gap: 16px;
+  gap: 12px;
   align-items: start;
 }
 
 .assistant-side {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
 .assistant-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
 .assistant-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
+  gap: 10px;
+  padding: 14px;
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -177,7 +177,7 @@
 }
 
 .assistant-optin {
-  gap: 16px;
+  gap: 12px;
 }
 
 .assistant-list {
@@ -219,7 +219,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
   max-width: none;
   margin: 0;

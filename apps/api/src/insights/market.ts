@@ -160,7 +160,7 @@ const INTERNAL_REASON_TEXT: Record<string, string> = {
   no_provider_configured:
     "Kein Marktdatenanbieter konfiguriert (Alpaca-Schlüssel fehlen und yfinance Companion nicht konfiguriert).",
   no_provider_enabled:
-    "Kein Marktdatenanbieter aktiviert (Anbietereinstellungen D20/D21 prüfen).",
+    "Kein Marktdatenanbieter aktiviert (Anbietereinstellungen prüfen).",
   yfinance_disabled:
     "yfinance Companion ist in den Anbietereinstellungen deaktiviert.",
   alpaca_not_configured:

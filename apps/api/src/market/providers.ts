@@ -1,3 +1,4 @@
+import { resolveAssistantProvider } from "../assistant/provider";
 import type { Context } from "../context";
 import { buildAlpacaConfig, alpacaDelayed, alpacaQuote } from "./alpaca";
 import { candidateGaps } from "./bars";
@@ -47,8 +48,8 @@ export async function probeProvider(
       detail = resolved.credentials
         ? "Alpaca-Daten-URL ist ungültig (ALPACA_DATA_URL muss https://data.alpaca.markets sein)."
         : resolved.status.stored && !resolved.status.storedReadable
-          ? "Alpaca ist nicht konfiguriert: Gespeicherte Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden (in D20 ersetzen oder löschen); ENV-Fallback fehlt."
-          : "Alpaca ist nicht konfiguriert (Schlüssel in D20 verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen).";
+          ? "Alpaca ist nicht konfiguriert: Gespeicherte Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden (in den Datenquellen ersetzen oder löschen); ENV-Fallback fehlt."
+          : "Alpaca ist nicht konfiguriert (Schlüssel in den Datenquellen verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen).";
     } else {
       const settings = await loadSettings(ctx);
       const result = await alpacaQuote(config, "AAPL", settings.alpacaFeed);
@@ -124,6 +125,7 @@ export async function providerHub(
   const settings = await loadSettings(ctx);
   const states = await loadProviderStates(ctx);
   const resolvedAlpaca = await resolveAlpacaCredentials(ctx);
+  const assistantProvider = await resolveAssistantProvider(ctx, ctx.owner);
   const alpacaRuntime = buildAlpacaConfig(ctx, resolvedAlpaca.credentials);
   const configured = {
     alpaca: alpacaRuntime !== null,
@@ -146,12 +148,12 @@ export async function providerHub(
       return "Datenbank nicht erreichbar; gespeicherte Alpaca-Schlüssel können nicht gelesen werden. ENV-Fallback ALPACA_API_KEY/ALPACA_API_SECRET fehlt.";
     }
     if (credentialStatus.stored && !credentialStatus.storedReadable) {
-      return "Gespeicherte Alpaca-Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden. Schlüssel in D20 ersetzen oder löschen; ENV-Fallback fehlt.";
+      return "Gespeicherte Alpaca-Schlüssel können mit dem aktuellen Masterkey nicht entschlüsselt werden. Schlüssel in den Datenquellen ersetzen oder löschen; ENV-Fallback fehlt.";
     }
     if (credentialStatus.envPartial) {
-      return "ENV-Fallback unvollständig: ALPACA_API_KEY und ALPACA_API_SECRET müssen gemeinsam gesetzt sein. Alternativ Schlüssel in D20 verschlüsselt speichern.";
+      return "ENV-Fallback unvollständig: ALPACA_API_KEY und ALPACA_API_SECRET müssen gemeinsam gesetzt sein. Alternativ Schlüssel in den Datenquellen verschlüsselt speichern.";
     }
-    return "Alpaca ist nicht konfiguriert: Schlüssel in D20 verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen.";
+    return "Alpaca ist nicht konfiguriert: Schlüssel in den Datenquellen verschlüsselt speichern oder ALPACA_API_KEY und ALPACA_API_SECRET serverseitig setzen.";
   };
   const effectiveStatus = (
     id: ProviderId,
@@ -181,7 +183,12 @@ export async function providerHub(
     preferred: settings.preferred,
     updatedAt: settings.updatedAt,
     credentialWrite: credentialWritePolicy(ctx),
-    configurationPaths: configurationPaths(ctx, credentialStatus, settings),
+    configurationPaths: configurationPaths(
+      ctx,
+      credentialStatus,
+      settings,
+      assistantProvider.status,
+    ),
     providers: [
       {
         id: "alpaca",
@@ -191,7 +198,7 @@ export async function providerHub(
         enabled: settings.alpacaEnabled,
         feed: settings.alpacaFeed,
         configPath:
-          "D20 verschlüsselt (AES-256-GCM; Masterkey im persistenten Volume oder Stack-Secret MARKET_MASTER_KEY) mit ENV-Fallback ALPACA_API_KEY/ALPACA_API_SECRET",
+          "In den Datenquellen verschlüsselt (AES-256-GCM; Masterkey im persistenten Volume oder Stack-Secret MARKET_MASTER_KEY) mit ENV-Fallback ALPACA_API_KEY/ALPACA_API_SECRET",
         docs: ["docs/market.md", "docs/betrieb.md", "compose.yaml"],
         credentials: credentialStatus,
         feeds: [
@@ -282,7 +289,7 @@ export async function providerHub(
     futureModules: [
       {
         id: "depth",
-        label: "Markttiefe / Level 2 / Time & Sales (D12)",
+        label: "Markttiefe / Level 2 / Time & Sales",
         status: "disabled",
         reason:
           "Kein freigegebener Feed; Rechte, Tiefe und Kosten offen (I05).",

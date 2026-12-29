@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, CheckCircle2, Plus, Search } from "lucide-react";
 import { symbols as symbolList } from "@tapebell/contracts";
 import { Button, Panel } from "@tapebell/ui";
@@ -32,9 +32,23 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
   const [manual, setManual] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const prefetched = useRef<{
+    symbol: string;
+    meta: InstrumentMeta;
+    instruments: InstrumentRecord[];
+  } | null>(null);
 
   useEffect(() => {
     if (!selectedSymbol) return;
+    if (prefetched.current?.symbol === selectedSymbol) {
+      const cached = prefetched.current;
+      prefetched.current = null;
+      setMeta(cached.meta);
+      setMetaError(null);
+      setInstruments(cached.instruments);
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     setMetaError(null);
@@ -45,7 +59,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
             return null;
           return error instanceof Error
             ? error
-            : new Error("Metadaten nicht verfügbar");
+            : new Error("Instrumentdaten nicht verfügbar");
         },
       ),
       getInstruments(selectedSymbol).catch(() => ({
@@ -62,7 +76,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
             ? reasonLabel(metaResult.reason) || metaResult.message
             : metaResult
               ? describeMarketError(metaResult)
-              : "Metadaten nicht verfügbar",
+              : "Instrumentdaten nicht verfügbar",
         );
       }
       setInstruments(instrumentResult.instruments);
@@ -87,7 +101,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
       source:
         picked?.source ??
         (meta
-          ? `Route ${meta.provider} (${meta.feed})`
+          ? `${meta.provider} · ${meta.feed}`
           : (tracked?.source ?? null)),
     };
   }, [instruments, meta, picked]);
@@ -180,11 +194,23 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
     setManualBusy(true);
     setMessage(null);
     try {
-      const result = await getMeta(clean);
+      const [result, instrumentResult] = await Promise.all([
+        getMeta(clean),
+        getInstruments(clean).catch(() => ({
+          instruments: [] as InstrumentRecord[],
+        })),
+      ]);
+      prefetched.current = {
+        symbol: clean,
+        meta: result,
+        instruments: instrumentResult.instruments,
+      };
       setSelectedSymbol(clean);
       setPicked(null);
       setMeta(result);
       setMetaError(null);
+      setInstruments(instrumentResult.instruments);
+      setLoading(false);
       await saveInstrument({
         symbol: clean,
         name: result.name,
@@ -196,7 +222,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
         source: "manual",
       }).catch(() => undefined);
       setMessage(
-        `${clean} wurde über ${result.provider} (${result.feed}) aufgelöst.`,
+        `${clean} wurde mit Handelsplatz und Währung aufgelöst.`,
       );
     } catch (error) {
       setMessage(
@@ -216,7 +242,6 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
           <h1>Symbolsuche</h1>
           <span className="market-muted">
             Handelsplatz, Währung und Quelle je Instrument · benannte Watchlists
-            im Profil
           </span>
         </div>
       </div>
@@ -242,9 +267,9 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
               <div className="market-manual">
                 <h2>Symbol direkt prüfen</h2>
                 <p className="market-muted market-small">
-                  Exaktes Tickerkürzel (z. B. SAP.DE oder AAPL). Die Prüfung
-                  fragt die Metadaten der konfigurierten Provider ab; ohne
-                  Datenquelle wird nichts aufgenommen.
+                  Exaktes Tickerkürzel (z. B. SAP.DE oder AAPL). Die Prüfung fragt die
+                  Instrumentdaten der Datenquelle ab; ohne Datenquelle wird
+                  nichts aufgenommen.
                 </p>
                 <div className="market-row">
                   <input
@@ -287,7 +312,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                     <strong>{merged.name ?? "Name unbekannt"}</strong>
                     {loading && (
                       <span className="market-muted">
-                        Metadaten werden geladen …
+                        Instrumentdaten werden geladen …
                       </span>
                     )}
                   </div>
@@ -312,7 +337,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                       <dd>{merged.source ?? "unbekannt"}</dd>
                     </div>
                     <div>
-                      <dt>Provider-Feed</dt>
+                      <dt>Datenquelle</dt>
                       <dd>
                         {meta
                           ? `${meta.provider} · ${meta.feed}${meta.replacement ? " (Ersatzhistorie)" : ""}`
@@ -325,7 +350,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                         {meta
                           ? meta.delayed
                             ? "verzögert / nicht echtzeitfähig"
-                            : "laut Provider-Konfiguration nicht verzögert"
+                            : "laut Quelle-Konfiguration nicht verzögert"
                           : "—"}
                       </dd>
                     </div>
@@ -354,7 +379,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                   )}
                   {metaError && (
                     <p className="market-error" role="alert">
-                      Metadaten nicht verfügbar: {metaError}
+                      Instrumentdaten nicht verfügbar: {metaError}
                     </p>
                   )}
                   <div className="market-row">
@@ -418,7 +443,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                       <th>Instrument</th>
                       <th>Handelsplatz</th>
                       <th>Währung</th>
-                      <th>Provider</th>
+                      <th>Quelle</th>
                       <th>Herkunft</th>
                     </tr>
                   </thead>
@@ -439,10 +464,9 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                   </tbody>
                 </table>
                 <p className="market-muted market-small">
-                  Instrument-Metadaten aus Auswahl/Prüfung (PostgreSQL). Die
-                  aktive Watchlist liegt als Tickerliste in{" "}
-                  <span className="market-mono">p.watchlist</span>; weitere
-                  benannte Listen und ihre Reihenfolge stehen im Profil.
+                  Instrumentdaten stammen aus der letzten Auswahl oder Prüfung.
+                  Weitere Watchlists und ihre Reihenfolge werden lokal
+                  gespeichert.
                 </p>
               </div>
             </Panel>
