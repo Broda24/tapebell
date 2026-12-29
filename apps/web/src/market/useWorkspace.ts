@@ -93,6 +93,7 @@ export interface WorkspaceController {
   showNotice: (message: string) => void;
   searchRequest: HostSearchRequest | null;
   closeSearch: () => void;
+  openSymbolSearch: (onSelect: (symbol: string) => void) => void;
   pickSearch: (symbol: string) => void;
   addCompare: (symbol: string, placement: ComparePlacement) => void;
   removeCompare: (id: string) => void;
@@ -652,6 +653,14 @@ export function useWorkspace(
 
   const clearConflict = useCallback(() => setConflict(null), []);
 
+  const openSymbolSearch = useCallback((onSelect: (symbol: string) => void) => {
+    const request: HostSearchRequest = {
+      id: ++searchSeq.current, mode: "symbol", query: "", onSelect,
+    };
+    searchRef.current = request;
+    setSearchRequest(request);
+  }, []);
+
   const closeSearch = useCallback(() => {
     searchRef.current = null;
     setSearchRequest(null);
@@ -719,6 +728,7 @@ export function useWorkspace(
     clearConflict,
     showNotice,
     searchRequest,
+    openSymbolSearch,
     closeSearch,
     pickSearch,
     addCompare,

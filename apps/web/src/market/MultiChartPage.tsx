@@ -5,6 +5,7 @@ import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { FeedStatusPill, WorkspaceActions } from "./components";
 import { HostSearchModal } from "./HostSearch";
+import { openCellPicker } from "./cellPicker";
 import { bareSymbol, velaSymbol } from "./provider";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
 
@@ -52,7 +53,7 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     followSymbol: navigationSymbol !== "",
     drawingToolbar: true,
   });
-  const { containerRef, ws, store, ready, initError } = controller;
+  const { containerRef, ws, store, ready, initError, openSymbolSearch } = controller;
   const [layoutId, setLayoutId] = useState("4");
   const [cellInfos, setCellInfos] = useState<CellInfo[]>([]);
   const [grouped, setGrouped] = useState<Record<string, boolean>>({});
@@ -114,35 +115,14 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     const root = containerRef.current;
     if (!root || !ws || !ready) return;
     const infoById = new Map(cellInfos.map((cell) => [cell.id, cell]));
-    const openPicker = (cellId: string) => {
-      try {
-        ws.setActiveCell(cellId);
-      } catch {
-        // The cell may have changed; the shared picker still opens.
-      }
-      const symbolButton = root.querySelector<HTMLButtonElement>(
-        ".vela-widget-topbar .vela-widget-symbol, .vela-widget-symbol",
-      );
-      if (symbolButton) {
-        symbolButton.click();
-        return;
-      }
-      try {
-        const internals = ws as unknown as {
-          symbolPicker?: { open?: () => void };
-        };
-        internals.symbolPicker?.open?.();
-      } catch {
-        // No picker available; keep the placeholder inert.
-      }
-    };
     const syncEmptyCells = () => {
       root
         .querySelectorAll<HTMLElement>(".vela-cell[data-cell-id]")
         .forEach((cellEl) => {
           const cellId = cellEl.dataset.cellId ?? "";
           const info = infoById.get(cellId);
-          const empty = Boolean(info && !info.symbol);
+          if (!info) return;
+          const empty = !info.symbol;
           const existing = cellEl.querySelector<HTMLElement>(
             ":scope > .market-cell-empty",
           );
@@ -163,7 +143,7 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             button.addEventListener("click", (event) => {
               event.preventDefault();
               event.stopPropagation();
-              openPicker(cellId);
+              openCellPicker(ws, cellId, openSymbolSearch);
             });
             overlay.append(strong, button);
             cellEl.appendChild(overlay);
@@ -202,13 +182,19 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     const grid = root.querySelector(".vela-ws-grid") ?? root;
     const observer = new MutationObserver(syncEmptyCells);
     observer.observe(grid, { childList: true });
+    return () => observer.disconnect();
+  }, [containerRef, ws, ready, cellInfos, openSymbolSearch]);
+
+  // Pointer-down can activate a cell before click. Keep its actual button mounted.
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root || !ws) return;
     return () => {
-      observer.disconnect();
       root
         .querySelectorAll(".market-cell-empty")
         .forEach((element) => element.remove());
     };
-  }, [containerRef, ws, ready, cellInfos]);
+  }, [containerRef, ws]);
 
   const applySync = useCallback(
     (nextGrouped: Record<string, boolean>) => {
