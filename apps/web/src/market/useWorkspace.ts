@@ -49,6 +49,7 @@ export interface UseWorkspaceOptions {
   symbol?: string;
   /** Applied together with `symbol` when following navigation (e.g. D00 handoff). */
   followTimeframe?: string;
+  onFollowError?: () => void;
   timeframe?: string;
   p: Profile;
   drawingToolbar?: boolean;
@@ -468,6 +469,7 @@ export function useWorkspace(
         ? liveMarket.bars < targetBars
         : liveMarket.bars !== targetBars);
     if (current === target && !timeframe && !needsDepth) return;
+    let cancelled = false;
     // One combined setMarket avoids follow + depth fighting on restore/handoff.
     void chart
       .setMarket({
@@ -475,7 +477,10 @@ export function useWorkspace(
         ...(timeframe ? { timeframe } : {}),
         ...(needsDepth ? { bars: targetBars } : {}),
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) optionsRef.current.onFollowError?.();
+      });
+    return () => { cancelled = true; };
   }, [
     symbol,
     followSymbol,

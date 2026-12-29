@@ -58,7 +58,9 @@ import {
   applyHandoffMark,
   compareHandoffSource,
   consumeChartHandoff,
+  describeHandoffSource,
   handoffFocusSpanMs,
+  handoffMatches,
   removeHandoffMark,
   type ActualSource,
   type ChartHandoffConsume,
@@ -87,8 +89,7 @@ export function ChartsPage({
   chartRequest,
   onActiveSymbol,
 }: FeatureProps) {
-  // D00 handoff is read and removed once per mount; invalid fields never switch
-  // anything silently and stay visible in the handoff banner.
+  // Keep the navigation seed stable even after the initial check has finished.
   const [arrival] = useState<ChartHandoffConsume>(() =>
     consumeChartHandoff(),
   );
@@ -98,7 +99,7 @@ export function ChartsPage({
   const handoff = handoffResult?.handoff ?? null;
   const consumedNavigation = useNavigationSymbol(symbol, p);
   // An invalid handoff never falls back to the shell's navigation symbol for
-  // this arrival; the banner explains why nothing was switched.
+  // this arrival; the status explains why nothing was switched.
   const navigationSymbol =
     handoffResult?.status === "invalid"
       ? ""
@@ -106,6 +107,8 @@ export function ChartsPage({
   const explicitSymbol = handoff?.symbol ?? navigationSymbol;
   const seedSymbol = explicitSymbol || p.watchlist[0] || "";
   const seedTimeframe = handoff?.interval || "D";
+  const [handoffDismissed, setHandoffDismissed] = useState(false);
+  const [handoffFailed, setHandoffFailed] = useState(false);
   const controller = useWorkspace({
     id: "desk",
     layout: false,
@@ -114,6 +117,7 @@ export function ChartsPage({
     followSymbol: explicitSymbol !== "",
     chartRequest,
     followTimeframe: handoff?.interval || undefined,
+    onFollowError: handoff ? () => setHandoffFailed(true) : undefined,
     timeframe: seedTimeframe,
     p,
     drawingToolbar: true,
@@ -136,14 +140,15 @@ export function ChartsPage({
   const [searchOpen, setSearchOpen] = useState(false);
   const [handoffMeta, setHandoffMeta] = useState<InstrumentMeta | null>(null);
   const [handoffMetaError, setHandoffMetaError] = useState<string | null>(null);
-  const [handoffDismissed, setHandoffDismissed] = useState(false);
   const [markState, setMarkState] = useState<"none" | "applied" | "failed">(
     "none",
   );
   const framedRef = useRef(false);
   const savedHandoffRef = useRef(false);
   const deepenedHistoryRef = useRef("");
-  const handoffFeed = useTickerFeed(store, handoff?.symbol ?? null);
+  const [retired, setRetired] = useState(false);
+  const [sourceNotes, setSourceNotes] = useState<string[] | null>(null);
+  const checking = handoff && !retired && !handoffDismissed ? handoff : null;
   const selectedFeed = useTickerFeed(store, selected || null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
@@ -462,11 +467,11 @@ export function ChartsPage({
 
   // Resolve the current route/feed once for deviation display (never switches it silently).
   useEffect(() => {
-    if (!handoff) return;
+    if (!checking || sourceNotes || !describeHandoffSource(checking).label) return;
     const abort = new AbortController();
     setHandoffMeta(null);
     setHandoffMetaError(null);
-    void getMeta(handoff.symbol, undefined, abort.signal)
+    void getMeta(checking.symbol, undefined, abort.signal)
       .then((meta) => {
         if (!abort.signal.aborted) setHandoffMeta(meta);
       })
@@ -477,7 +482,7 @@ export function ChartsPage({
         setHandoffMetaError(describeMarketError(error));
       });
     return () => abort.abort();
-  }, [handoff]);
+  }, [checking, sourceNotes]);
 
   // Show the handoff timestamp as a timeline mark and frame it once.
   useEffect(() => {
@@ -529,22 +534,20 @@ export function ChartsPage({
 
   // Persist the applied handoff state locally even if Vela emits no state:changed.
   useEffect(() => {
-    if (
-      !handoff ||
-      !ready ||
-      savedHandoffRef.current ||
-      selected !== handoff.symbol ||
-      (handoff.interval && selectedTimeframe !== handoff.interval)
-    ) {
+    if (!handoff || !ready || retired) return;
+    if (!handoffMatches(handoff, selected, selectedTimeframe)) {
+      if (savedHandoffRef.current) setRetired(true);
       return;
     }
+    if (savedHandoffRef.current) return;
     savedHandoffRef.current = true;
     void saveNow();
-  }, [handoff, ready, selected, selectedTimeframe, saveNow]);
+  }, [handoff, ready, selected, selectedTimeframe, saveNow, retired]);
 
   function openSymbol(next: string) {
     const clean = next.trim().toUpperCase();
     if (!clean) return;
+    if (handoff && clean !== handoff.symbol) setRetired(true);
     setSelected(clean);
     if (ws)
       void ws.chart
@@ -579,56 +582,29 @@ export function ChartsPage({
     setSearchOpen(true);
   }
 
-  const feedName = handoffMeta?.feed ?? handoffFeed?.feed ?? null;
-  const actualSource: ActualSource = {
-    known: Boolean(handoffMeta) || Boolean(handoffFeed?.feed),
-    provider:
-      handoffMeta?.provider ??
-      (feedName?.startsWith("alpaca")
+  useEffect(() => {
+    if (!ready || !checking || sourceNotes ||
+        !handoffMatches(checking, selected, selectedTimeframe)) return;
+    const feed = selectedFeed?.feed ?? handoffMeta?.feed ?? null;
+    const actual: ActualSource = {
+      known: Boolean(handoffMeta || feed),
+      provider: feed?.startsWith("alpaca")
         ? "alpaca"
-        : feedName?.startsWith("yfinance")
-          ? "yfinance"
-          : null),
-    feed: feedName,
-    replacement:
-      handoffMeta?.replacement ??
-      (handoffMeta === null && feedName?.includes("replacement") === true),
-  };
-  const sourceComparison = handoff
-    ? compareHandoffSource(handoff, actualSource)
-    : null;
-
-  const deviations: string[] = [];
-  if (handoffResult && handoffResult.status !== "ok") {
-    deviations.push(...handoffResult.warnings);
-  }
-  if (handoff && sourceComparison?.diverges) {
-    deviations.push(...sourceComparison.notes);
-  }
-  if (handoff && ready && selected && selected !== handoff.symbol) {
-    deviations.push(
-      `Symbol-Abweichung: Heute wünscht ${handoff.symbol}, der Chart zeigt ${selected}.`,
-    );
-  }
-  if (
-    handoff &&
-    ready &&
-    handoff.interval &&
-    selected === handoff.symbol &&
-    selectedTimeframe &&
-    selectedTimeframe !== handoff.interval
-  ) {
-    deviations.push(
-      `Intervall-Abweichung: Heute wünscht ${handoff.interval}, der Chart läuft mit ${selectedTimeframe}.`,
-    );
-  }
-  if (handoff && markState === "failed") {
-    deviations.push(
-      "Zeitpunkt konnte nicht als Markierung gesetzt werden (Renderer ohne Markierungsunterstützung).",
-    );
-  }
-  if (handoffMetaError) {
-    deviations.push(`Quelle konnte nicht geprüft werden: ${handoffMetaError}`);
+        : feed?.startsWith("yfinance") ? "yfinance" : handoffMeta?.provider ?? null,
+      feed,
+      replacement: feed?.includes("replacement") ?? handoffMeta?.replacement ?? false,
+    };
+    const comparison = compareHandoffSource(checking, actual);
+    if (!comparison.pending) setSourceNotes(comparison.notes);
+    else if (handoffMetaError) setSourceNotes(["Kursquelle konnte nicht geprüft werden."]);
+  }, [ready, checking, sourceNotes, selected, selectedTimeframe, selectedFeed?.feed, handoffMeta, handoffMetaError]);
+  const deviations = [...(handoffResult?.warnings ?? [])];
+  if (checking && handoffFailed) {
+    deviations.push(`Chart für ${checking.symbol} konnte nicht übernommen werden.`);
+  } else if (checking && ready && handoffMatches(checking, selected, selectedTimeframe)) {
+    deviations.push(...(sourceNotes ?? []));
+    if (markState === "failed")
+      deviations.push(`Zeitmarke für ${formatTime(checking.markTime, p.zone, p.locale)} nicht verfügbar.`);
   }
 
   const status = sideStatusLabel(selectedFeed, p);
@@ -755,86 +731,6 @@ export function ChartsPage({
       <div className="market-desk">
         <div className="market-desk-left">
           <div className="market-desk-chart">
-            {handoffResult && !handoffDismissed && (
-              <div className="market-desk-banners">
-                <div
-                  className={
-                    deviations.length
-                      ? "market-banner market-banner-warn market-handoff"
-                      : "market-banner market-handoff"
-                  }
-                  role={deviations.length ? "alert" : "status"}
-                >
-                  <div className="market-handoff-text market-grow">
-                    <div className="market-row market-wrap">
-                      <strong>Übergabe aus Heute</strong>
-                      {handoff ? (
-                        <span className="market-small">
-                          Symbol <span className="market-mono">{handoff.symbol}</span> ·
-                          Intervall{" "}
-                          <span className="market-mono">
-                            {handoff.interval ||
-                              handoffResult.requestedInterval ||
-                              "unverändert"}
-                          </span>
-                          {handoff.markTime !== null && (
-                            <>
-                              {" "}
-                              · Zeitpunkt{" "}
-                              <span className="market-mono">
-                                {formatTime(handoff.markTime, p.zone, p.locale)}
-                              </span>
-                              {handoff.markLabel ? ` (${handoff.markLabel})` : ""}
-                            </>
-                          )}{" "}
-                          · Quelle Heute:{" "}
-                          <span className="market-mono">
-                            {sourceComparison?.expectedLabel ?? "nicht angegeben"}
-                          </span>{" "}
-                          · Chart:{" "}
-                          <span className="market-mono">
-                            {selected || "—"} · {selectedTimeframe || "—"} ·{" "}
-                            {sourceComparison?.actualLabel ?? "—"}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="market-small">
-                          Die Übergabe war ungültig; es wurde nichts umgestellt.
-                        </span>
-                      )}
-                    </div>
-                    {handoff && markState === "applied" && (
-                      <small className="market-muted market-small">
-                        Zeitpunkt als Markierung im Chart gesetzt; Ansicht einmalig um
-                        den Zeitpunkt ausgerichtet.
-                      </small>
-                    )}
-                    {sourceComparison?.pending && handoff && (
-                      <small className="market-muted market-small">
-                        Tatsächliche Chart-Quelle wird ermittelt …
-                      </small>
-                    )}
-                    {deviations.length > 0 && (
-                      <ul className="market-handoff-deviations">
-                        {deviations.map((item) => (
-                          <li key={item}>
-                            <AlertTriangle />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <Tool
-                    label="Übergabehinweis schließen"
-                    onClick={() => setHandoffDismissed(true)}
-                  >
-                    <X />
-                  </Tool>
-                </div>
-              </div>
-            )}
-
             {initError && (
               <p className="market-desk-error" role="alert">
                 Chart konnte nicht gestartet werden: {initError}
@@ -982,6 +878,18 @@ export function ChartsPage({
             </div>
           </div>
 
+          {!retired && !handoffDismissed && deviations.length > 0 && (
+            <div className="market-banner market-banner-warn market-handoff" role="alert">
+              <ul className="market-handoff-deviations market-grow">
+                {deviations.map((item) => (
+                  <li key={item}><AlertTriangle aria-hidden="true" />{item}</li>
+                ))}
+              </ul>
+              <Tool label="Übergabehinweis schließen" onClick={() => setHandoffDismissed(true)}>
+                <X />
+              </Tool>
+            </div>
+          )}
           <TradingPanel p={p} onOpenSymbol={openSymbol} go={go} />
         </div>
 

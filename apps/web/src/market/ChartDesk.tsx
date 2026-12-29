@@ -12,6 +12,7 @@ import { Button, Tool } from "@tapebell/ui";
 import { api, type SimulationContext } from "../feature";
 import { getMeta, getQuote, marketRequest, saveInstrument } from "./client";
 import { assetLabel } from "./components";
+import { chartFeedLabel } from "./handoff";
 import { searchResultProvider } from "../symbolSearch";
 import type {
   InstrumentMeta,
@@ -1254,7 +1255,7 @@ export function sideStatusLabel(
   }
   return {
     dot: "ok",
-    text: `${feed.feed ?? "Daten"}${feed.delayed ? " · verzögert" : ""}`,
-    title: `${feed.feed ?? "Daten"}${feed.lastFetch ? ` · ${fmtDate(feed.lastFetch, { locale: p.locale, zone: p.zone, clock24: p.clock24 })}` : ""}`,
+    text: `${chartFeedLabel(feed.feed)}${feed.delayed ? " · verzögert" : ""}`,
+    title: `${chartFeedLabel(feed.feed)}${feed.lastFetch ? ` · ${fmtDate(feed.lastFetch, { locale: p.locale, zone: p.zone, clock24: p.clock24 })}` : ""}`,
   };
 }

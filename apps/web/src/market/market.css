@@ -1383,13 +1383,12 @@
 
 .market-handoff {
   align-items: flex-start;
-}
-
-.market-handoff-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  flex-wrap: nowrap;
+  flex: none;
+  max-height: 7rem;
+  overflow: auto;
+  padding: 4px 10px;
+  border-radius: 0;
 }
 
 .market-handoff-deviations {
@@ -1674,17 +1673,6 @@
   min-height: 320px;
   border: 0;
   border-radius: 0;
-}
-
-.market-desk-banners {
-  position: absolute;
-  top: 8px;
-  left: 52px;
-  right: 8px;
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .market-desk-error {

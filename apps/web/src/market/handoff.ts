@@ -239,14 +239,31 @@ export function describeHandoffSource(
   let venueFeed: "iex" | "sip" | null = null;
   if (/\bsip\b|delayed_sip/.test(combined) || feed === "sip") venueFeed = "sip";
   else if (/\biex\b/.test(combined) || feed === "iex") venueFeed = "iex";
-  const parts: string[] = [];
-  if (handoff.source) parts.push(handoff.source);
-  if (handoff.feed) parts.push(`Feed ${handoff.feed}`);
   return {
     family,
     venueFeed,
-    label: parts.length ? parts.join(" · ") : null,
+    label: family || venueFeed ? sourceName(family, venueFeed) : null,
   };
+}
+
+function sourceName(family: SourceExpectation["family"], feed: string | null) {
+  const venue = feed?.toLowerCase().match(/iex|sip/)?.[0].toUpperCase();
+  if (family === "yfinance") return "Yahoo Finance";
+  if (family === "alpaca") return venue ? `Alpaca (${venue})` : "Alpaca";
+  return venue ?? "unbekannte Quelle";
+}
+
+export function chartFeedLabel(feed: string | null | undefined) {
+  if (!feed) return "Daten";
+  const family = feed.startsWith("alpaca") ? "alpaca"
+    : feed.startsWith("yfinance") ? "yfinance" : null;
+  return family ? sourceName(family, feed) +
+    (feed.includes("replacement") ? " · Ersatzhistorie" : "") : feed;
+}
+
+export function handoffMatches(handoff: ChartHandoff, symbol: string, interval: string) {
+  return symbol === handoff.symbol &&
+    (!handoff.interval || toApiInterval(interval) === handoff.interval);
 }
 
 export interface ActualSource {
@@ -269,11 +286,7 @@ export function compareHandoffSource(
   actual: ActualSource,
 ): SourceComparison {
   const expected = describeHandoffSource(handoff);
-  const actualLabel = actual.feed
-    ? `${actual.feed}${actual.provider ? ` (${actual.provider})` : ""}`
-    : actual.known
-      ? "unbekannt"
-      : "wird ermittelt …";
+  const actualLabel = sourceName(actual.provider, actual.feed);
   const notes: string[] = [];
   if (!expected.label) {
     return {
@@ -290,18 +303,6 @@ export function compareHandoffSource(
       actualLabel,
       diverges: false,
       pending: true,
-      notes,
-    };
-  }
-  if (expected.family === null) {
-    notes.push(
-      `Quelle „${expected.label}“ aus Heute ist nicht eindeutig zuordenbar; keine automatische Umleitung, Chart liefert ${actualLabel}.`,
-    );
-    return {
-      expectedLabel: expected.label,
-      actualLabel,
-      diverges: true,
-      pending: false,
       notes,
     };
   }
@@ -326,25 +327,24 @@ export function compareHandoffSource(
       notes,
     };
   }
-  if (actualFamily !== expected.family) {
+  if (expected.family && actualFamily !== expected.family) {
     diverges = true;
     notes.push(
-      `Quellen-Abweichung: Heute wünschte ${expected.label}, der Chart liefert ${actualLabel}. Die Quelle wird nicht still umgestellt.`,
+      `Andere Kursquelle: ${actualLabel} im Chart, ${expected.label} im Dashboard.`,
     );
   } else if (
-    expected.family === "alpaca" &&
     expected.venueFeed !== null &&
     !actualFeedLower.includes(expected.venueFeed)
   ) {
     diverges = true;
     notes.push(
-      `Quellen-Abweichung: Heute wünschte ${expected.venueFeed.toUpperCase()}, der Chart liefert ${actualLabel}.`,
+      `Anderer Kursfeed: ${actualLabel} im Chart, ${expected.label} im Dashboard.`,
     );
   }
   if (actual.replacement) {
     diverges = true;
     notes.push(
-      `Der Chart nutzt eine markierte Ersatzhistorie (${actual.feed ?? "unbekannt"}); Heute-Quelle war ${expected.label}.`,
+      `Der Chart verwendet eine Ersatzhistorie von ${actualLabel}.`,
     );
   }
   return {
