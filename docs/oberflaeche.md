@@ -1,6 +1,6 @@
-# Oberfläche, Routen und Datenwelle 0.9.7
+# Oberfläche, Routen und Datenwelle 0.9.8
 
-Stand: 29.12.2026. Implementierungsstand dieser Welle, kein neuer Release-Tag und kein Push.
+Stand: 29.12.2026. Implementierungsstand 0.9.8.
 
 ## Lesbare Routen
 

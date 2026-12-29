@@ -3,7 +3,7 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Neue Regressionstests (Welle 0.9.7)
+## Neue Regressionstests (Welle 0.9.8)
 
 - `routes.test.ts`: lesbare Routen, kanonische Legacy-Auflösung, D08-Merge,
   Alias-Routen und Eindeutigkeit.

@@ -973,7 +973,7 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/blob/v0.9.7/LICENSE"
+                href="https://github.com/Broda24/tapebell/blob/v0.9.8/LICENSE"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -984,13 +984,13 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/tree/v0.9.7"
+                href="https://github.com/Broda24/tapebell/tree/v0.9.8"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 <span>
                   <strong>Quellcode</strong>
-                  <small>Version 0.9.7</small>
+                  <small>Version 0.9.8</small>
                 </span>
                 <ExternalLink />
               </a>
