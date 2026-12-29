@@ -8,7 +8,19 @@ import {
 import { credentialWritePolicy, requestOriginAllowed } from "./configuration";
 import { fail, json, objectBody, readJsonBody } from "./http";
 import { feedStatus, probeProvider, providerHub } from "./providers";
-import { loadMeta, loadQuote, loadSeries } from "./routing";
+import {
+  historyBackfill,
+  historyStatus,
+  loadMeta,
+  loadQuote,
+  loadSeries,
+} from "./routing";
+import type { HistoryInterval } from "./history";
+import {
+  searchLocalCatalog,
+  upsertCatalogEntries,
+  type CatalogEntry,
+} from "./search";
 import {
   deleteAlpacaCredentials,
   saveAlpacaCredentials,
@@ -84,11 +96,15 @@ async function bars(ctx: Context): Promise<Response> {
   }
   const limit = parseBoundedInt(params.get("limit"), 1, 5000) ?? 500;
   if (limit === "invalid") return fail("invalid", 400, { reason: "limit" });
+  const live = params.get("live") === "1";
+  const full = params.get("full") === "1";
   const outcome = await loadSeries(ctx, symbol, interval, {
     from,
     to,
     limit,
     provider,
+    live,
+    full,
   });
   if (!outcome.ok) {
     return fail(outcome.error, outcome.status, {
@@ -97,7 +113,94 @@ async function bars(ctx: Context): Promise<Response> {
       ...(outcome.feed ? { feed: outcome.feed } : {}),
     });
   }
+  await upsertCatalogEntries(ctx, [
+    {
+      symbol,
+      exchange: "",
+      exchangeCode: null,
+      name: null,
+      currency: outcome.series.currency ?? null,
+      assetClass: null,
+      quoteType: null,
+      provider: outcome.meta.provider,
+      providerSymbol: symbol,
+      source: "bars",
+    },
+  ]);
   return json(outcome.series);
+}
+
+function historyIntervalOf(value: unknown): HistoryInterval | null {
+  return value === "D" || value === "W" || value === "M" ? value : null;
+}
+
+async function historyStatusRoute(ctx: Context): Promise<Response> {
+  const params = ctx.url.searchParams;
+  const symbol = parseSymbol(params);
+  if (!symbol) return fail("invalid", 400, { reason: "symbol" });
+  const parsed = parseInterval(params.get("interval"));
+  if (!parsed || parsed.minutes !== null) {
+    return fail("invalid", 400, { reason: "interval" });
+  }
+  const provider = parseProvider(params.get("provider"));
+  if (provider === "invalid") {
+    return fail("invalid", 400, { reason: "provider" });
+  }
+  const outcome = await historyStatus(
+    ctx,
+    symbol,
+    historyIntervalOf(parsed.interval)!,
+    provider,
+  );
+  if (!outcome.ok) {
+    return fail(outcome.error, outcome.status, {
+      reason: outcome.reason,
+      ...(outcome.provider ? { provider: outcome.provider } : {}),
+      ...(outcome.feed ? { feed: outcome.feed } : {}),
+    });
+  }
+  return json(outcome.status);
+}
+
+async function historyBackfillRoute(ctx: Context): Promise<Response> {
+  const body = await readJsonBody(ctx, 4096);
+  if (!body.ok) return body.response;
+  const input = objectBody(body.value);
+  if (!input) return fail("invalid", 400, { reason: "body" });
+  const rawSymbol =
+    typeof input.symbol === "string" ? input.symbol.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/.test(rawSymbol)) {
+    return fail("invalid", 400, { reason: "symbol" });
+  }
+  const parsed = parseInterval(
+    typeof input.interval === "string" ? input.interval : "D",
+  );
+  if (!parsed || parsed.minutes !== null) {
+    return fail("invalid", 400, { reason: "interval" });
+  }
+  const provider =
+    input.provider === undefined
+      ? null
+      : parseProvider(String(input.provider));
+  if (provider === "invalid") {
+    return fail("invalid", 400, { reason: "provider" });
+  }
+  const outcome = await historyBackfill(
+    ctx,
+    rawSymbol,
+    historyIntervalOf(parsed.interval)!,
+    provider,
+  );
+  if (!outcome.ok) {
+    const response = fail(outcome.error, outcome.status, {
+      reason: outcome.reason,
+      ...(outcome.provider ? { provider: outcome.provider } : {}),
+      ...(outcome.feed ? { feed: outcome.feed } : {}),
+    });
+    if (outcome.status === 429) response.headers.set("Retry-After", "30");
+    return response;
+  }
+  return json(outcome);
 }
 
 async function quote(ctx: Context): Promise<Response> {
@@ -129,6 +232,21 @@ async function meta(ctx: Context): Promise<Response> {
   if (!outcome.ok) {
     return fail(outcome.error, outcome.status, { reason: outcome.reason });
   }
+  await upsertCatalogEntries(ctx, [
+    {
+      symbol,
+      exchange: outcome.meta.exchange ?? "",
+      exchangeCode: outcome.meta.exchange ?? null,
+      name: outcome.meta.name,
+      currency: outcome.meta.currency,
+      assetClass: outcome.meta.assetClass,
+      quoteType: outcome.meta.assetClass,
+      provider: outcome.meta.provider,
+      providerSymbol: symbol,
+      timezone: outcome.meta.timezone,
+      source: "meta",
+    },
+  ]);
   return json(outcome.meta);
 }
 
@@ -146,30 +264,89 @@ async function search(ctx: Context): Promise<Response> {
   if (limitRaw === "invalid") return fail("invalid", 400, { reason: "limit" });
   const limit = limitRaw ?? 10;
   const config = companionConfig(ctx);
-  if (!config) {
-    return fail("unavailable", 503, { reason: "companion_not_configured" });
+  const localPromise = searchLocalCatalog(ctx, query, 20);
+  const externalPromise = config
+    ? companionSearch(config, query, Math.max(limit, 10))
+    : Promise.resolve({
+        ok: false as const,
+        reason: "companion_not_configured" as const,
+        status: 0,
+      });
+  const [local, result] = await Promise.all([localPromise, externalPromise]);
+  const externalResults = result.ok
+    ? result.data.map((item) => ({
+        symbol: item.symbol,
+        name: item.name,
+        exchange: item.exchange,
+        exchangeCode: item.exchangeCode,
+        currency: item.currency,
+        assetClass: item.assetClass,
+        quoteType: item.quoteType,
+        source: "yfinance",
+      }))
+    : [];
+  if (result.ok && externalResults.length) {
+    const catalogEntries: CatalogEntry[] = externalResults.map((item) => ({
+      symbol: item.symbol,
+      exchange: item.exchange ?? "",
+      exchangeCode: item.exchangeCode,
+      name: item.name,
+      currency: item.currency,
+      assetClass: item.assetClass,
+      quoteType: item.quoteType,
+      provider: "yfinance",
+      providerSymbol: item.symbol,
+      source: "search",
+    }));
+    await upsertCatalogEntries(ctx, catalogEntries);
   }
-  const result = await companionSearch(config, query, limit);
-  if (!result.ok) return companionFailureResponse(result.reason);
-  const results = result.data.map((item) => ({
-    symbol: item.symbol,
-    name: item.name,
-    exchange: item.exchange,
-    exchangeCode: item.exchangeCode,
-    currency: item.currency,
-    assetClass: item.assetClass,
-    quoteType: item.quoteType,
-    source: "yfinance",
-  }));
+  if (!result.ok && local.entries.length === 0) {
+    return companionFailureResponse(result.reason);
+  }
+  const externalSymbols = new Set(externalResults.map((item) => item.symbol));
+  const localOnly = local.entries
+    .filter((item) => !externalSymbols.has(item.symbol))
+    .map((item) => ({
+      symbol: item.symbol,
+      name: item.name,
+      exchange: item.exchange,
+      exchangeCode: item.exchangeCode,
+      currency: item.currency,
+      assetClass: item.assetClass,
+      quoteType: item.quoteType,
+      source: "local",
+    }));
+  const results = [...externalResults, ...localOnly].slice(0, limit);
   const missing = results
     .filter((item) => item.currency === null)
     .map((item) => `currency:${item.symbol}`);
+  const degraded = !result.ok;
+  const sources = [
+    ...(result.ok ? ["yfinance"] : []),
+    ...(localOnly.length ? ["local"] : []),
+  ];
+  if (!sources.length && local.catalogSize > 0) sources.push("local");
   return json({
     query,
-    source: "yfinance",
+    source: result.ok
+      ? localOnly.length
+        ? "yfinance+local"
+        : "yfinance"
+      : "local",
     fetchedAt: Date.now(),
     results,
     missing,
+    degraded,
+    sources,
+    localCount: localOnly.length,
+    catalogSize: local.catalogSize,
+    ...(degraded
+      ? {
+          degradedReason: result.reason,
+          message:
+            "Externe Symbolsuche nicht verfügbar; lokale SQL-Instrumente als Fallback.",
+        }
+      : {}),
   });
 }
 
@@ -417,6 +594,8 @@ const ROUTES: Record<string, Route> = {
   "/quote": { GET: quote },
   "/meta": { GET: meta },
   "/search": { GET: search },
+  "/history": { GET: historyStatusRoute },
+  "/history/backfill": { POST: historyBackfillRoute },
   "/research": { GET: research },
   "/providers": { GET: getProviders, POST: updateProviders },
   "/providers/credentials": { POST: credentials },

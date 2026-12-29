@@ -387,7 +387,7 @@ function AccountSimulation({
   async function cancel(order: OrderView) {
     if (
       !confirm(
-        `Order ${order.id} (${order.symbol}) im Paper-Konto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
+        `Order ${order.id} (${order.symbol}) im Handelskonto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
       )
     )
       return;
@@ -578,7 +578,7 @@ function AccountSimulation({
   }
 
   if (state.loading && !snapshot)
-    return <FinLoading label="Konto und Simulation werden geladen …" />;
+    return <FinLoading label="Konto und Handelsdaten werden geladen …" />;
   if (state.error && !snapshot)
     return <FinErrorBox message={state.error} retry={state.reload} />;
   if (!snapshot || !account) return null;
@@ -595,7 +595,7 @@ function AccountSimulation({
           <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
             {account.mode === "replay"
               ? "Replay-Konto (eigene Uhr)"
-              : "Paper-Konto (Live-Kurse)"}
+              : "Handelskonto (Live-Kurse)"}
           </FinBadge>
           <span>
             {account.name} · {account.currency}
@@ -887,7 +887,7 @@ function AccountSimulation({
             title="Orders & Journal"
             action={
               <FinTabs
-                label="Simulationsdetails"
+                label="Kontodetails"
                 active={orderTab}
                 onChange={setOrderTab}
                 items={[
@@ -934,7 +934,7 @@ function AccountSimulation({
         <aside className="fin-stack fin-sim-side">
           <Panel
             title="Ticket"
-            action={<FinBadge tone="muted">Paper only</FinBadge>}
+
           >
             <div className="fin-ticket-panel">
               {account.mode === "paper" ? (
@@ -1033,7 +1033,7 @@ function AccountSimulation({
 
           {account.mode === "paper" ? (
             <Panel
-              title="Live-Simulation (Paper)"
+              title="Live-Handel (intern)"
               action={<small>nur aktuelle, unverzögerte Kurse</small>}
             >
               <div className="fin-sim-actions fin-sim-actions-compact">
@@ -1200,8 +1200,8 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
   return (
     <div className="fin">
       <FinPageHead
-        title="Paper Trading & Simulation"
-        subtitle="Paper-Simulation mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Keine Broker-Anbindung."
+        title="Handel & Replay"
+        subtitle="Interne Orderausführung mit Market, Limit, Stop, Bracket, Teilfüllungen, Gebühren, Slippage und getrenntem Replay. Keine Broker-Anbindung."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -1248,14 +1248,14 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
 
       {notice && <FinNotice tone="ok">{notice}</FinNotice>}
       {accountsState.loading && !accountsState.data && (
-        <FinLoading label="Paper-Konten werden geladen …" />
+        <FinLoading label="Konten werden geladen …" />
       )}
 
       {accountsState.data && accounts.length === 0 && !creating && (
         <FinEmpty>
           <p>
-            Noch kein Paper- oder Replay-Konto vorhanden. Lege ein Paper-Konto
-            für die Live-Simulation mit aktuellen Kursen oder ein Replay-Konto
+            Noch kein Handels- oder Replay-Konto vorhanden. Lege ein Handelskonto
+            für den Live-Handel mit aktuellen Kursen oder ein Replay-Konto
             mit eigener Uhr und historischen Bars an. Beide Konten sind
             getrennt.
           </p>
@@ -1278,8 +1278,8 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
           <small>
             {current
               ? current.mode === "replay"
-                ? "Replay-Konto: eigene Uhr, keine Live-Kurse, keine Änderung am Paper-Konto."
-                : "Paper-Konto: Ausführung mit aktuellen, unverzögerten Kursen."
+                ? "Replay-Konto: eigene Uhr, keine Live-Kurse, keine Änderung am Handelskonto."
+                : "Handelskonto: Ausführung mit aktuellen, unverzögerten Kursen."
               : ""}
           </small>
         </div>

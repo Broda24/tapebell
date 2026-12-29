@@ -1,0 +1,2333 @@
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowRight,
+  CalendarDays,
+  ExternalLink,
+  Layers,
+  Maximize2,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Settings2,
+  X,
+} from "lucide-react";
+import type { Profile } from "@tapebell/contracts";
+import { Button, Modal, Tool } from "@tapebell/ui";
+import { api, bars, type FeatureProps } from "../feature";
+import { SymbolSearchPanel } from "../market/components";
+import {
+  buildWatchlistProfile,
+  readWatchlists,
+} from "../market/watchlists";
+import { Sparkline } from "./charts";
+import {
+  IMPORTANCE_LABELS,
+  fmtCompact,
+  fmtDate,
+  fmtMoney,
+  fmtNumber,
+  fmtSignedPercent,
+  fmtTime,
+  openChart,
+  operatorLabel,
+  toneClass,
+  type LocaleProfile,
+} from "./format";
+import { ErrorNote, Loading, useResource } from "./shared";
+import type {
+  CalendarResponse,
+  DashboardData,
+  EarningsEvent,
+  MarketCell,
+  MarketData,
+  NewsResponse,
+  OpportunitiesResponse,
+  OptionActivityResponse,
+  PerformanceResponse,
+  WatchlistRow,
+} from "./types";
+import "./dashboardHome.css";
+
+interface FinanceSummaryView {
+  value: number | null;
+  day: number | null;
+  currency: string;
+  positions: { symbol: string; quantity: number }[];
+  asOf?: number | null;
+  dayBaseAsOf?: number | null;
+  dayBaseValue?: number | null;
+  source?: string | null;
+  stale?: boolean;
+  missing?: string[];
+  notes?: string[];
+  dayIncludesCashflows?: boolean;
+}
+
+const MODULE_KEYS = [
+  ["metrics", "Depotwert & Marktbreite"],
+  ["watchlist", "Watchlist"],
+  ["heatmap", "Sektor-Heatmap"],
+  ["events", "Heute wichtig"],
+  ["earnings", "Nächste Earnings"],
+  ["opportunities", "Chancen"],
+  ["news", "Nachrichten"],
+  ["movers", "Gewinner / Verlierer"],
+  ["options", "Optionsaktivität (geschätzt)"],
+  ["calendar", "Konjunktur"],
+] as const;
+type ModuleKey = (typeof MODULE_KEYS)[number][0];
+type Visibility = Record<ModuleKey, boolean>;
+const DEFAULT_VISIBILITY: Visibility = Object.fromEntries(
+  MODULE_KEYS.map(([key]) => [key, true]),
+) as Visibility;
+const VISIBILITY_KEY = "tapebell:dashboard:visibility:v1";
+
+function loadVisibility(): Visibility {
+  try {
+    const raw = window.localStorage.getItem(VISIBILITY_KEY);
+    if (!raw) return DEFAULT_VISIBILITY;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Object.fromEntries(
+      MODULE_KEYS.map(([key]) => [key, parsed[key] !== false]),
+    ) as Visibility;
+  } catch {
+    return DEFAULT_VISIBILITY;
+  }
+}
+
+function dayOfMonth(ms: number | null | undefined, p: Profile): string {
+  if (!ms) return "—";
+  return new Intl.DateTimeFormat(p.locale, {
+    timeZone: p.zone,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(ms));
+}
+
+function dayMonth(ms: number | null | undefined, p: Profile): string {
+  if (!ms) return "—";
+  return new Intl.DateTimeFormat(p.locale, {
+    timeZone: p.zone,
+    day: "2-digit",
+    month: "2-digit",
+  }).format(new Date(ms));
+}
+
+function longDate(ms: number, p: Profile): string {
+  try {
+    return new Intl.DateTimeFormat(p.locale, {
+      timeZone: p.zone,
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+function zoneShort(ms: number, p: Profile): string {
+  try {
+    const parts = new Intl.DateTimeFormat(p.locale, {
+      timeZone: p.zone,
+      timeZoneName: "short",
+    }).formatToParts(new Date(ms));
+    return parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function shortSource(source: string | null | undefined): string {
+  if (!source) return "Quelle unbekannt";
+  if (/alpaca/i.test(source)) return source.match(/alpaca[^\s·]*/i)?.[0] ?? "Alpaca";
+  if (/yfinance/i.test(source)) return "yfinance";
+  if (/market\.quote/i.test(source)) return "Marktroute";
+  return source.split(" (")[0]!.split(" · ")[0]!.slice(0, 24);
+}
+
+function formatTriggerValue(
+  field: string,
+  value: number | boolean | null,
+  unit: string | null,
+  locale: string,
+): string {
+  if (value === null) return "fehlt";
+  if (typeof value === "boolean") return value ? "ja" : "nein";
+  if (unit === "%") return `${fmtNumber(value, locale, 2)} %`;
+  if (unit === "x") return `${fmtNumber(value, locale, 2)}×`;
+  if (field === "volume" || field === "avgVolume20")
+    return `${fmtCompact(value, locale)} Stück`;
+  if (field === "dollarVolume") return fmtCompact(value, locale);
+  if (field === "rsi14") return `${fmtNumber(value, locale, 1)} Punkte`;
+  return fmtNumber(value, locale, 2);
+}
+
+const MODULE_HINTS: Record<ModuleKey, string> = {
+  metrics: "Depotwert, Vorbewertung, Indizes und Marktstimmung",
+  watchlist: "Favoriten mit Kurs, Verlauf und Tagesänderung",
+  heatmap: "Sektoren und Einzelwerte als Heatmap",
+  events: "Alarme, Risiken und offene Orders",
+  earnings: "Anstehende Termine für Depot und Watchlist",
+  opportunities: "Treffer aus gespeicherten Screener-Regeln",
+  news: "Meldungen mit Portfolio- oder Watchlist-Bezug",
+  movers: "Größte Tagesgewinner und -verlierer",
+  options: "Optionsketten-Aktivität nach Volumen × Markpreis",
+  calendar: "Makro- und Zentralbanktermine",
+};
+
+function useIndexSparklines(symbols: string[]): Record<string, number[] | null> {
+  const key = symbols.join(",");
+  const [map, setMap] = useState<Record<string, number[] | null>>({});
+  useEffect(() => {
+    if (!symbols.length) {
+      setMap({});
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    void Promise.all(
+      symbols.map(async (symbol) => {
+        try {
+          const series = await bars(symbol, "D", controller.signal);
+          const closes = series.bars
+            .map((bar) => bar.close)
+            .filter((value) => Number.isFinite(value))
+            .slice(-24);
+          return [symbol, closes.length >= 2 ? closes : null] as const;
+        } catch {
+          return [symbol, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!active) return;
+      setMap(Object.fromEntries(entries));
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [key]);
+  return map;
+}
+
+function Card({
+  title,
+  subtitle,
+  actions,
+  children,
+  className = "",
+  source,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  source?: ReactNode;
+}) {
+  return (
+    <section className={`dh-card ${className}`}>
+      <header className="dh-card-head">
+        <div className="dh-card-title">
+          <h2>{title}</h2>
+          {subtitle && <span className="dh-card-sub">{subtitle}</span>}
+        </div>
+        {actions && <div className="dh-card-actions">{actions}</div>}
+      </header>
+      <div className="dh-card-body">{children}</div>
+      {source && <footer className="dh-card-source">{source}</footer>}
+    </section>
+  );
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <div className="dh-empty">{children}</div>;
+}
+
+function sessionHeadline(session: DashboardData["session"] | undefined, market: string): string {
+  const state = session?.state ?? "closed";
+  if (state === "open") return market === "USA" ? "US-Handel geöffnet" : `${market}-Handel geöffnet`;
+  if (state === "pre") return "Vorbörse";
+  if (state === "post") return "Nachbörse";
+  return market === "USA" ? "US-Handel geschlossen" : `${market}-Handel geschlossen`;
+}
+
+function moversCurrency(cells: MarketCell[]): string {
+  const currencies = new Set(
+    cells
+      .filter((cell) => cell.price !== null)
+      .map((cell) => cell.currency?.toUpperCase() ?? ""),
+  );
+  if (currencies.size !== 1) return "";
+  const only = [...currencies][0]!;
+  return only;
+}
+
+function earningsName(event: EarningsEvent): string {
+  return event.name?.trim() ? event.name : "Name unbekannt";
+}
+
+function earningsStatusText(event: EarningsEvent): string {
+  const session =
+    event.session === "before"
+      ? "Vor Börsenstart"
+      : event.session === "after"
+        ? "Nach Börsenschluss"
+        : event.session === "during"
+          ? "Während der Sitzung"
+          : "Zeitlage unbekannt";
+  if (event.status === "estimated") return `${session} · geschätzt`;
+  if (event.status === "unknown") return `${session} · unbestätigt`;
+  return session;
+}
+
+function weekdayShort(event: { date: string | null; time: number | null }, p: Profile): string {
+  const ms = event.date
+    ? Date.parse(`${event.date}T12:00:00Z`)
+    : event.time;
+  if (!ms || !Number.isFinite(ms)) return "—";
+  try {
+    return new Intl.DateTimeFormat(p.locale, {
+      timeZone: event.date ? "UTC" : p.zone,
+      weekday: "short",
+    })
+      .format(new Date(ms))
+      .replace(".", "")
+      .slice(0, 2);
+  } catch {
+    return "—";
+  }
+}
+
+function earningsDay(event: EarningsEvent): string {
+  if (event.date) {
+    const parsed = Date.parse(`${event.date}T12:00:00Z`);
+    if (Number.isFinite(parsed)) {
+      return new Intl.DateTimeFormat("de-DE", {
+        timeZone: "UTC",
+        day: "2-digit",
+        month: "short",
+      })
+        .format(new Date(parsed))
+        .replace(".", "")
+        .toUpperCase();
+    }
+  }
+  if (event.time) {
+    return new Intl.DateTimeFormat("de-DE", {
+      day: "2-digit",
+      month: "short",
+    })
+      .format(new Date(event.time))
+      .replace(".", "")
+      .toUpperCase();
+  }
+  return "—";
+}
+
+export function DashboardHome({ p, go, commit }: FeatureProps) {
+  const symbolKey = p.watchlist.join(",");
+  const [visibility, setVisibility] = useState<Visibility>(loadVisibility);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [expandedHeat, setExpandedHeat] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
+  const [depotOpen, setDepotOpen] = useState(false);
+  const [newsTab, setNewsTab] = useState<"personal" | "market">("personal");
+  const [heatPeriod, setHeatPeriod] = useState<"1D" | "1W" | "1M">("1D");
+  const [heatWeight, setHeatWeight] = useState<"equal" | "volume">("volume");
+  const [addOpen, setAddOpen] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const [mutating, setMutating] = useState(false);
+  const [optionsSymbols, setOptionsSymbols] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VISIBILITY_KEY, JSON.stringify(visibility));
+    } catch {
+      // Visibility remains in memory when local storage is blocked.
+    }
+  }, [visibility]);
+
+  const dashboardResource = useResource<DashboardData>(
+    `dh:dashboard:${symbolKey}|${p.market}|${p.zone}`,
+    (signal) => {
+      const query = new URLSearchParams({
+        symbols: symbolKey,
+        market: p.market,
+        zone: p.zone,
+      });
+      return api<DashboardData>(
+        `insights/dashboard?${query.toString()}`,
+        undefined,
+        signal,
+      );
+    },
+    32_000,
+  );
+  const dash = dashboardResource.data;
+
+  const marketResource = useResource<MarketData>(
+    `dh:market:${symbolKey}|${p.market}|${heatPeriod}`,
+    (signal) => {
+      const query = new URLSearchParams({
+        symbols: symbolKey,
+        period: heatPeriod,
+        market: p.market,
+      });
+      return api<MarketData>(
+        `insights/market?${query.toString()}`,
+        undefined,
+        signal,
+      );
+    },
+    32_000,
+  );
+  const market = marketResource.data;
+
+  const financeResource = useResource<FinanceSummaryView>(
+    "dh:finance-summary",
+    (signal) =>
+      api<FinanceSummaryView>("finance/summary", undefined, signal),
+    15_000,
+  );
+
+  const portfolioSymbols = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...(financeResource.data?.positions ?? []).map((pos) => pos.symbol),
+          ...(dash?.portfolio.positions ?? []).map((pos) => pos.symbol),
+        ]),
+      ].join(","),
+    [financeResource.data, dash],
+  );
+
+  const calendarResource = useResource<CalendarResponse>(
+    `dh:calendar:${p.zone}`,
+    (signal) => {
+      const now = Date.now();
+      const from = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+      const to = new Date(now + 45 * 86_400_000).toISOString().slice(0, 10);
+      return api<CalendarResponse>(
+        `insights/calendar?${new URLSearchParams({ from, to })}`,
+        undefined,
+        signal,
+      );
+    },
+    25_000,
+  );
+
+  const newsResource = useResource<NewsResponse>(
+    `dh:news:${symbolKey}|${portfolioSymbols}`,
+    (signal) => {
+      const query = new URLSearchParams({
+        watchlist: symbolKey,
+        portfolio: portfolioSymbols,
+        market: p.market,
+        limit: "20",
+      });
+      return api<NewsResponse>(
+        `insights/news?${query.toString()}`,
+        undefined,
+        signal,
+      );
+    },
+    24_000,
+  );
+
+  const oppsResource = useResource<OpportunitiesResponse>(
+    `dh:opps:${symbolKey}|${portfolioSymbols}`,
+    (signal) => {
+      const query = new URLSearchParams({
+        watchlist: symbolKey,
+        portfolio: portfolioSymbols,
+      });
+      return api<OpportunitiesResponse>(
+        `insights/opportunities?${query.toString()}`,
+        undefined,
+        signal,
+      );
+    },
+    30_000,
+  );
+
+  const optionsSymbolKey = optionsSymbols.join(",");
+  const localeProfile: LocaleProfile = {
+    locale: p.locale,
+    zone: p.zone,
+    clock24: p.clock24,
+    currency: p.currency,
+    privacy: p.privacy,
+  };
+  useEffect(() => {
+    const candidates = [
+      ...p.watchlist,
+      ...(financeResource.data?.positions ?? []).map((pos) => pos.symbol),
+    ];
+    setOptionsSymbols([...new Set(candidates)].slice(0, 2));
+  }, [symbolKey, portfolioSymbols]);
+
+  const optionsResource = useResource<OptionActivityResponse>(
+    `dh:options:${optionsSymbolKey}`,
+    (signal) => {
+      if (!optionsSymbols.length) {
+        return Promise.resolve({
+          generatedAt: Date.now(),
+          basis: "option-chain-snapshot" as const,
+          items: [],
+          gaps: [
+            {
+              area: "options",
+              code: "unconfigured" as const,
+              message:
+                "Keine Watchlist- oder Depot-Symbole für Optionsaktivität vorhanden.",
+            },
+          ],
+          sources: [],
+        });
+      }
+      return api<OptionActivityResponse>(
+        `insights/options-activity?${new URLSearchParams({ symbols: optionsSymbols.join(",") })}`,
+        undefined,
+        signal,
+      );
+    },
+    35_000,
+  );
+
+  const benchmark = dash?.benchmark ?? "SPY";
+  const performanceResource = useResource<PerformanceResponse>(
+    `dh:performance:ytd:${p.currency}:${benchmark}`,
+    (signal) =>
+      api<PerformanceResponse>(
+        `insights/performance?${new URLSearchParams({ range: "YTD", benchmark, currency: p.currency })}`,
+        undefined,
+        signal,
+      ),
+    20_000,
+  );
+
+  const indices = market?.indices ?? dash?.indices ?? [];
+  const sp500 =
+    indices.find((item) => /S&P 500/i.test(item.label)) ?? indices[0] ?? null;
+  const nasdaq =
+    indices.find((item) => /Nasdaq/i.test(item.label)) ??
+    indices.find((item) => item.symbol === "QQQ") ??
+    indices[1] ??
+    null;
+  const indexSymbols = useMemo(
+    () =>
+      [sp500?.symbol, nasdaq?.symbol].filter(
+        (value): value is string => Boolean(value),
+      ),
+    [sp500?.symbol, nasdaq?.symbol],
+  );
+  const sparklines = useIndexSparklines(indexSymbols);
+
+
+
+  const flatCells = useMemo(
+    () => (market?.sectors ?? []).flatMap((sector) => sector.cells),
+    [market],
+  );
+  const quoteBySymbol = useMemo(() => {
+    const map = new Map<string, number | null>();
+    for (const row of dash?.watchlist ?? []) map.set(row.symbol, row.changePercent);
+    for (const cell of flatCells)
+      map.set(cell.symbol, cell.dailyChangePercent ?? cell.changePercent);
+    return map;
+  }, [dash, flatCells]);
+
+  const rowBySymbol = useMemo(
+    () => new Map((dash?.watchlist ?? []).map((row) => [row.symbol, row])),
+    [dash],
+  );
+
+  async function addSymbol(raw: string): Promise<boolean> {
+    const value = raw.trim().toUpperCase();
+    setWatchError(null);
+    if (!/^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/.test(value)) {
+      setWatchError("Symbol ungültig.");
+      return false;
+    }
+    if (p.watchlist.includes(value)) {
+      setWatchError(`${value} ist bereits in der Watchlist.`);
+      return false;
+    }
+    if (p.watchlist.length >= 100) {
+      setWatchError("Maximal 100 Symbole je Watchlist.");
+      return false;
+    }
+    setMutating(true);
+    const ok = await commit({ ...p, watchlist: [...p.watchlist, value] });
+    setMutating(false);
+    if (!ok) {
+      setWatchError("Lokales Speichern fehlgeschlagen.");
+      return false;
+    }
+    setAddOpen(false);
+    return true;
+  }
+
+  async function removeSymbol(symbol: string) {
+    if (!window.confirm(`${symbol} aus „${readWatchlists(p).active}“ entfernen?`))
+      return;
+    setWatchError(null);
+    setMutating(true);
+    const ok = await commit({
+      ...p,
+      watchlist: p.watchlist.filter((item) => item !== symbol),
+    });
+    setMutating(false);
+    if (!ok) setWatchError("Lokales Speichern fehlgeschlagen.");
+  }
+
+  function switchList(name: string) {
+    const state = readWatchlists(p);
+    if (name === state.active) return;
+    const built = buildWatchlistProfile(p, state.lists, name);
+    if (!built.ok) {
+      setWatchError(built.error);
+      return;
+    }
+    setWatchError(null);
+    setMutating(true);
+    void commit(built.profile).then((ok) => {
+      setMutating(false);
+      if (!ok) setWatchError("Lokales Speichern fehlgeschlagen.");
+    });
+  }
+
+  function openSymbol(
+    symbol: string,
+    quote?: { feed?: string | null; source?: string | null; changePercent?: number | null },
+  ) {
+    if (!symbol) return;
+    openChart(go, symbol, {
+      interval: "D",
+      feed: quote?.feed ?? null,
+      source: quote?.source ?? null,
+    });
+  }
+
+  // Portfolio values: prefer live finance summary, fallback to dashboard block.
+  const finance = financeResource.data;
+  const portfolio = dash?.portfolio;
+  const portfolioValue = finance ? finance.value : (portfolio?.value ?? null);
+  const portfolioCurrency =
+    finance?.currency ?? portfolio?.currency ?? p.currency;
+  const portfolioDay = finance ? finance.day : (portfolio?.day ?? null);
+  const dayBaseValue = finance
+    ? (finance.dayBaseValue ?? null)
+    : (portfolio?.dayBaseValue ?? null);
+  const dayBaseAsOf = finance
+    ? (finance.dayBaseAsOf ?? null)
+    : (portfolio?.dayBaseAsOf ?? null);
+  const dayIncludesCashflows = finance
+    ? Boolean(finance.dayIncludesCashflows)
+    : Boolean(portfolio?.dayIncludesCashflows);
+  const dayPercent =
+    portfolioDay !== null && dayBaseValue !== null && dayBaseValue > 0
+      ? (portfolioDay / dayBaseValue) * 100
+      : null;
+  const missingPortfolio = [
+    ...new Set([
+      ...(finance?.missing ?? []),
+      ...(portfolio?.missing ?? []),
+    ]),
+  ];
+  const portfolioNotes = [
+    ...new Set([...(finance?.notes ?? []), ...(portfolio?.notes ?? [])]),
+  ];
+
+  const performance = performanceResource.data;
+  const ytdSeries = performance?.available
+    ? [...performance.series]
+        .reverse()
+        .find((point) => point.portfolio !== null)?.portfolio ?? null
+    : null;
+
+  const sentiment = market?.sentiment ?? dash?.sentiment;
+  const breadth = sentiment?.components.breadth;
+  const breadthTotal =
+    breadth && breadth.available
+      ? breadth.advancers + breadth.decliners + breadth.unchanged
+      : 0;
+  const advancePct =
+    breadthTotal > 0 ? (breadth!.advancers / breadthTotal) * 100 : null;
+
+  const session = market?.session ?? dash?.session;
+  const sessionState = sessionHeadline(session, p.market);
+  const sessionClose =
+    session?.nextClose !== null && session?.nextClose !== undefined
+      ? `${fmtTime(session.nextClose, localeProfile)} ${zoneShort(session.nextClose, p)}`
+      : null;
+
+  const sectors = market?.sectors ?? [];
+
+  // Today's relevant events (alarms, risks, open orders, feed gaps).
+  const todayItems = useMemo(() => {
+    if (!dash) return [];
+    const items: Array<{
+      id: string;
+      kind: "Alarm" | "Risiko" | "Order" | "Feed";
+      title: string;
+      detail: string;
+      time: number | null;
+      symbol: string | null;
+    }> = [];
+    for (const alert of dash.today.alerts) {
+      items.push({
+        id: `alert-${alert.id}`,
+        kind: "Alarm",
+        title: alert.title,
+        detail: [
+          alert.symbol,
+          alert.lastMessage ?? alert.status ?? (alert.enabled === false ? "pausiert" : "aktiv"),
+          alert.lastValue !== null ? formatTriggerValue("price", alert.lastValue, null, p.locale) : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        time: alert.lastEventAt ?? alert.lastCheck,
+        symbol: alert.symbol,
+      });
+    }
+    for (const order of dash.today.orders) {
+      if (order.state !== "open" && order.state !== "partial") continue;
+      items.push({
+        id: `order-${order.id}`,
+        kind: "Order",
+        title: `${order.instrument} · ${order.state === "partial" ? "teilweise ausgeführt" : "offen"}`,
+        detail: `${order.accountName ?? order.account}${order.voidedQuantity ? ` · storniert ${order.voidedQuantity}` : ""}`,
+        time: order.updatedAt ?? order.createdAt,
+        symbol: order.instrument,
+      });
+    }
+    for (const risk of dash.today.risks) {
+      items.push({
+        id: `risk-${risk.id}`,
+        kind: "Risiko",
+        title: risk.title,
+        detail: risk.detail,
+        time: null,
+        symbol: null,
+      });
+    }
+    for (const gap of dash.today.feedFailures) {
+      items.push({
+        id: `feed-${gap.code}-${gap.message}`,
+        kind: "Feed",
+        title: gap.message,
+        detail: gap.symbols?.slice(0, 6).join(", ") ?? "Datenquelle",
+        time: null,
+        symbol: null,
+      });
+    }
+    return items.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+  }, [dash, p.locale]);
+
+  const calendarEvents = useMemo(() => {
+    const events = calendarResource.data?.events ?? [];
+    const now = Date.now();
+    const upcoming = events
+      .filter((event) => {
+        if (event.time !== null) return event.time >= now - 3_600_000;
+        if (!event.date) return false;
+        return Date.parse(`${event.date}T23:59:59Z`) >= now - 86_400_000;
+      })
+      .sort((a, b) => {
+        const at = a.time ?? Date.parse(`${a.date ?? ""}T12:00:00Z`);
+        const bt = b.time ?? Date.parse(`${b.date ?? ""}T12:00:00Z`);
+        return at - bt;
+      });
+    const pool = upcoming.length ? upcoming : events;
+    return pool.slice(0, 4);
+  }, [calendarResource.data]);
+
+  const newsItems = newsResource.data?.items ?? [];
+  const personalNews = newsItems.filter(
+    (item) => item.relevance.portfolio || item.relevance.watchlist,
+  );
+  const displayedNews =
+    newsTab === "personal" ? personalNews : newsItems;
+
+  const movers = useMemo(() => {
+    const valid = flatCells.filter(
+      (cell) =>
+        cell.price !== null &&
+        cell.dailyChangePercent !== null &&
+        Number.isFinite(cell.dailyChangePercent),
+    );
+    const sorted = [...valid].sort(
+      (a, b) => (b.dailyChangePercent ?? 0) - (a.dailyChangePercent ?? 0),
+    );
+    return {
+      gainers: sorted.slice(0, 4),
+      losers: [...sorted].reverse().slice(0, 4),
+      currency: moversCurrency(valid),
+    };
+  }, [flatCells]);
+
+  const heatColor = (value: number | null): string => {
+    if (value === null || !Number.isFinite(value)) return "#24262c";
+    const alpha = Math.min(0.88, Math.max(0.22, 0.22 + (Math.abs(value) / 3) * 0.6));
+    return value > 0.000001
+      ? `rgba(26, 157, 125, ${alpha})`
+      : value < -0.000001
+        ? `rgba(158, 48, 66, ${alpha})`
+        : "#2c3037";
+  };
+
+  const renderHeatmap = (expanded: boolean) => (
+    <div className={`dh-heat ${expanded ? "dh-heat-expanded" : ""}`}>
+      {sectors.length === 0 ? (
+        <Empty>
+          {marketResource.loading
+            ? "Marktbreite und Sektoren werden geladen …"
+            : marketResource.error
+              ? `Sektordaten nicht verfügbar: ${marketResource.error}`
+              : market?.gaps[0]?.message ??
+                "Kein Marktuniversum konfiguriert; keine Heatmap-Daten verfügbar."}
+        </Empty>
+      ) : (
+        sectors.map((sector) => (
+          <section
+            key={sector.sector}
+            className="dh-heat-sector"
+            aria-label={`Sektor ${sector.sector}`}
+          >
+            <header>
+              <span>{sector.sector}</span>
+              <small>
+                {sector.averageChangePercent === null
+                  ? "—"
+                  : fmtSignedPercent(sector.averageChangePercent, p.locale)}
+              </small>
+            </header>
+            <div className="dh-heat-tiles">
+              {sector.cells.map((cell) => {
+                const value =
+                  heatPeriod === "1D"
+                    ? cell.dailyChangePercent ?? cell.changePercent
+                    : cell.changePercent;
+                const weight =
+                  heatWeight === "volume" && cell.volume !== null && cell.volume > 0
+                    ? Math.max(1, Math.min(5, Math.log10(cell.volume + 10)))
+                    : 1;
+                return (
+                  <button
+                    key={cell.symbol}
+                    type="button"
+                    className="dh-heat-tile"
+                    style={{
+                      background: heatColor(value),
+                      flexGrow: weight,
+                      borderColor:
+                        cell.symbol === p.watchlist[0]
+                          ? "rgba(134,172,255,.75)"
+                          : "transparent",
+                    }}
+                    title={`${cell.name ?? cell.symbol} · ${value === null ? "keine Bewertung" : fmtSignedPercent(value, p.locale)} · Kurs ${cell.price === null ? "—" : fmtNumber(cell.price, p.locale, 2)}${cell.currency ? ` ${cell.currency}` : ""} · Quelle ${cell.source ?? "unbekannt"} · Stand ${cell.time ? fmtDate(cell.time, localeProfile) : "unbekannt"}${cell.delayed ? " · verzögert" : ""}`}
+                    onClick={() =>
+                      openChart(go, cell.symbol, {
+                        interval: "D",
+                        feed: null,
+                        source: cell.source,
+                      })
+                    }
+                  >
+                    <strong>{cell.symbol}</strong>
+                    <span>
+                      {value === null
+                        ? "keine Daten"
+                        : fmtSignedPercent(value, p.locale)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))
+      )}
+    </div>
+  );
+
+  const loadingDashboard =
+    dashboardResource.loading && !dash ? (
+      <Loading label="Dashboard-Daten werden geladen …" />
+    ) : null;
+
+  return (
+    <div className="insights-root dh-root">
+      <header className="dh-top">
+        <div className="dh-top-title">
+          <h1>Dashboard</h1>
+          <span className="dh-date">{longDate(Date.now(), p)}</span>
+          <span className="dh-session" title={session?.source ?? "Marktsitzung"}>
+            <i
+              className={`dh-session-dot dh-session-${session?.state ?? "closed"}`}
+              aria-hidden="true"
+            />
+            {sessionState}
+          </span>
+          {sessionClose && (
+            <span className="dh-close">Schluss {sessionClose}</span>
+          )}
+        </div>
+        <div className="dh-top-actions">
+          <button
+            type="button"
+            className="dh-depot-pill"
+            title={`Depotbasis ${portfolioCurrency} · Details anzeigen`}
+            onClick={() => setDepotOpen(true)}
+          >
+            Mein Depot · {portfolioCurrency}
+          </button>
+          <Button
+            type="button"
+            className="dh-adjust-btn"
+            onClick={() => setCustomizeOpen(true)}
+          >
+            <Settings2 aria-hidden="true" /> Dashboard anpassen
+          </Button>
+          <Tool
+            label="Datenquellen, Lücken und Optionen"
+            onClick={() => setMoreOpen(true)}
+          >
+            <MoreHorizontal />
+          </Tool>
+          <Tool
+            label="Alle Dashboard-Daten neu laden"
+            onClick={() => {
+              dashboardResource.reload();
+              marketResource.reload();
+              financeResource.reload();
+              calendarResource.reload();
+              newsResource.reload();
+              oppsResource.reload();
+              optionsResource.reload();
+              performanceResource.reload();
+            }}
+          >
+            <RefreshCw />
+          </Tool>
+        </div>
+      </header>
+
+      {(dashboardResource.error || marketResource.error || financeResource.error) && (
+        <div className="dh-error-row">
+          {dashboardResource.error && (
+            <ErrorNote
+              message={dashboardResource.error}
+              onRetry={dashboardResource.reload}
+              stale={Boolean(dash)}
+            />
+          )}
+          {marketResource.error && (
+            <ErrorNote
+              message={marketResource.error}
+              onRetry={marketResource.reload}
+              stale={Boolean(market)}
+            />
+          )}
+          {financeResource.error && !dash?.portfolio && (
+            <ErrorNote
+              message={financeResource.error}
+              onRetry={financeResource.reload}
+            />
+          )}
+        </div>
+      )}
+
+      {loadingDashboard}
+
+      {visibility.metrics && (
+        <section className="dh-metrics" aria-label="Depotwert und Marktbreite">
+          <div className="dh-metric dh-metric-wide">
+            <span className="dh-metric-label">Depotwert</span>
+            <strong className="dh-metric-value">
+              {portfolioValue !== null
+                ? fmtMoney(portfolioValue, portfolioCurrency, localeProfile)
+                : "—"}
+            </strong>
+            <span
+              className={`dh-metric-sub ${
+                ytdSeries === null ? "" : toneClass(ytdSeries)
+              }`}
+              title={
+                performance?.reason ??
+                performance?.method ??
+                "Veränderung der Depotbewertung seit Jahresbeginn inkl. Zahlungsflüsse – keine Rendite."
+              }
+            >
+              {ytdSeries !== null
+                ? `Depotwertentwicklung seit Jahresbeginn ${fmtSignedPercent(ytdSeries, p.locale)} · keine Rendite (inkl. Zahlungsflüsse)`
+                : performanceResource.loading
+                  ? "Depotwertentwicklung seit Jahresbeginn wird geprüft …"
+                  : "Depotwertentwicklung seit Jahresbeginn: keine Daten"}
+            </span>
+            <span className="dh-metric-note">
+              Basis {portfolioCurrency}
+              {missingPortfolio.length > 0
+                ? ` · fehlende Kurse/FX: ${missingPortfolio.length}`
+                : ""}
+              {finance?.stale ? " · gespeicherter Stand (nicht live)" : ""}
+            </span>
+          </div>
+          <div className="dh-metric dh-metric-wide">
+            <span className="dh-metric-label">Heute</span>
+            <strong
+              className={`dh-metric-value ${
+                portfolioDay === null ? "" : toneClass(portfolioDay)
+              }`}
+            >
+              {portfolioDay !== null
+                ? fmtMoney(portfolioDay, portfolioCurrency, localeProfile)
+                : "—"}
+            </strong>
+            <span
+              className={`dh-metric-sub ${
+                dayPercent === null ? "" : toneClass(dayPercent)
+              }`}
+              title={
+                portfolioDay === null
+                  ? "Keine Vorbewertung vorhanden."
+                  : `Veränderung zur Vorbewertung${dayBaseAsOf ? ` vom ${dayOfMonth(dayBaseAsOf < 1e12 ? dayBaseAsOf * 1000 : dayBaseAsOf, p)}` : ""}${dayBaseValue !== null ? ` (${fmtMoney(dayBaseValue, portfolioCurrency, localeProfile)})` : ""}${dayIncludesCashflows ? " inkl. Zahlungsflüsse, keine Tagesrendite" : ""}.`
+              }
+            >
+              {portfolioDay !== null && dayPercent !== null
+                ? `${fmtSignedPercent(dayPercent, p.locale)} · `
+                : ""}
+              {portfolioDay === null
+                ? "Keine Vorbewertung vorhanden"
+                : `Vorbewertung${dayBaseAsOf ? ` ${dayMonth(dayBaseAsOf < 1e12 ? dayBaseAsOf * 1000 : dayBaseAsOf, p)}` : ""}${dayBaseValue !== null ? ` (${fmtMoney(dayBaseValue, portfolioCurrency, localeProfile)})` : ""}${dayIncludesCashflows ? " · inkl. Zahlungsflüsse" : ""}`}
+            </span>
+            {missingPortfolio.length > 0 && (
+              <span
+                className="dh-metric-note dh-metric-warn"
+                title={missingPortfolio.slice(0, 8).join("\n")}
+              >
+                Depotbasis unvollständig: {missingPortfolio[0]}
+                {missingPortfolio.length > 1
+                  ? ` (+${missingPortfolio.length - 1} weitere)`
+                  : ""}
+              </span>
+            )}
+            {portfolioNotes.length > 0 && !missingPortfolio.length && (
+              <span className="dh-metric-note" title={portfolioNotes.join("\n")}>
+                {portfolioNotes[0]}
+              </span>
+            )}
+          </div>
+          {[sp500, nasdaq].map((quote, index) => {
+            if (!quote) {
+              return (
+                <div key={`index-missing-${index}`} className="dh-metric">
+                  <span className="dh-metric-label">
+                    {index === 0 ? "S&P 500" : "Nasdaq 100"}
+                  </span>
+                  <strong className="dh-metric-value">—</strong>
+                  <span className="dh-metric-sub">
+                    Indexkurs nicht verfügbar
+                  </span>
+                </div>
+              );
+            }
+            const label = quote.label.replace(/\s*\([^)]*\)\s*$/, "");
+            return (
+              <div key={quote.symbol} className="dh-metric dh-metric-index">
+                <span className="dh-metric-label">{label}</span>
+                <strong className="dh-metric-value">
+                  {quote.price === null
+                    ? "—"
+                    : fmtNumber(quote.price, p.locale, 2)}
+                </strong>
+                <div className="dh-index-row">
+                  <span
+                    className={`dh-metric-sub ${toneClass(quote.changePercent)}`}
+                  >
+                    {quote.changePercent === null
+                      ? "—"
+                      : fmtSignedPercent(quote.changePercent, p.locale)}
+                  </span>
+                  <Sparkline
+                    values={sparklines[quote.symbol] ?? null}
+                    width={72}
+                    height={26}
+                    label={`${label} Verlauf`}
+                  />
+                </div>
+                <span
+                  className="dh-metric-note"
+                  title={`Quelle ${quote.source} · Feed ${quote.feed ?? "unbekannt"} · Stand ${quote.time ? fmtDate(quote.time, localeProfile) : "unbekannt"}${quote.currency ? ` · ${quote.currency}` : ""}`}
+                >
+                  {quote.currency ?? ""} · {shortSource(quote.source)}
+                  {quote.delayed ? " · verzögert" : ""}
+                </span>
+              </div>
+            );
+          })}
+          <div className="dh-metric dh-metric-sentiment">
+            <span className="dh-metric-label">Marktstimmung</span>
+            <strong
+              className={`dh-metric-value dh-sentiment-value ${
+                sentimentToneText(sentiment?.label ?? "")
+              }`}
+            >
+              {breadth?.available || sentiment?.basis === "market"
+                ? (sentiment?.label ?? "—")
+                : "Nicht verfügbar"}
+            </strong>
+            <span className="dh-metric-sub">
+              {breadth?.available && breadthTotal > 0
+                ? `${fmtNumber(advancePct, p.locale, 0)} % steigen · ${breadthTotal} Titel${breadth.coverage < breadth.total ? ` von ${breadth.total} (Stichprobe)` : ""}`
+                : breadth?.reason ?? "Marktbreite nicht verfügbar"}
+            </span>
+            <div className="dh-breadth-bar" aria-hidden="true">
+              <span
+                className="dh-breadth-up"
+                style={{
+                  width: breadthTotal ? `${(breadth!.advancers / breadthTotal) * 100}%` : "0%",
+                }}
+              />
+              <span
+                className="dh-breadth-flat"
+                style={{
+                  width: breadthTotal ? `${(breadth!.unchanged / breadthTotal) * 100}%` : "0%",
+                }}
+              />
+              <span
+                className="dh-breadth-down"
+                style={{
+                  width: breadthTotal ? `${(breadth!.decliners / breadthTotal) * 100}%` : "0%",
+                }}
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      <div className="dh-main-grid">
+        {visibility.watchlist && (
+          <Card
+            title="Watchlist"
+            className="dh-watchlist"
+            source={
+              <span>
+                {dash?.watchlist.length
+                  ? `${shortSource(dash.watchlist[0]?.source)} · ${dash.watchlist[0]?.time ? fmtTime(dash.watchlist[0].time, localeProfile) : "ohne Zeit"}`
+                  : "Kurse aus der konfigurierten Marktroute"}
+              </span>
+            }
+            subtitle={
+              <label className="dh-watch-select">
+                <span className="dh-sr">Watchlist wählen</span>
+                <select
+                  aria-label="Watchlist wählen"
+                  value={readWatchlists(p).active}
+                  disabled={mutating}
+                  onChange={(event) => switchList(event.target.value)}
+                >
+                  {readWatchlists(p).lists.map((list) => (
+                    <option key={list.name} value={list.name}>
+                      {list.name} ({list.name === readWatchlists(p).active ? p.watchlist.length : list.symbols.length})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            }
+            actions={
+              <Tool
+                label="Symbol zur Watchlist hinzufügen"
+                onClick={() => {
+                  setWatchError(null);
+                  setAddOpen(true);
+                }}
+              >
+                <Plus />
+              </Tool>
+            }
+          >
+            {p.watchlist.length === 0 ? (
+              <Empty>
+                <strong>Deine Watchlist ist leer.</strong>
+                <p>
+                  Füge ein Symbol hinzu, um Kurse, Sparklines und Marktbewegungen
+                  im Dashboard zu sehen.
+                </p>
+                <Button
+                  type="button"
+                  className="primary"
+                  onClick={() => setAddOpen(true)}
+                >
+                  <Plus aria-hidden="true" /> Symbol hinzufügen
+                </Button>
+              </Empty>
+            ) : (
+              <div className="dh-watch-scroll">
+                <table className="dh-table dh-watch-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Symbol</th>
+                      <th scope="col">Verlauf</th>
+                      <th scope="col">
+                        Kurs
+                        {dash?.watchlist.find((row) => row.currency)?.currency
+                          ? ` · ${dash.watchlist.find((row) => row.currency)!.currency}`
+                          : ""}
+                      </th>
+                      <th scope="col">Heute</th>
+                      <th scope="col">
+                        <span className="dh-sr">Entfernen</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.watchlist.map((symbol) => {
+                      const row: WatchlistRow | undefined = rowBySymbol.get(symbol);
+                      const change = row?.changePercent ?? null;
+                      return (
+                        <tr
+                          key={symbol}
+                          className="dh-watch-row"
+                          onClick={() => openSymbol(symbol, row)}
+                        >
+                          <td>
+                            <button
+                              type="button"
+                              className="dh-symbol-link"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openSymbol(symbol, row);
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  openSymbol(symbol, row);
+                                }
+                              }}
+                              title={`${symbol} im Chart öffnen${row?.time ? ` · Stand ${fmtDate(row.time, localeProfile)}` : ""}${row?.delayed ? " · verzögert" : ""}`}
+                            >
+                              {symbol}
+                            </button>
+                          </td>
+                          <td>
+                            <Sparkline
+                              values={row?.sparkline ?? null}
+                              width={58}
+                              height={18}
+                              label={`${symbol} Verlauf`}
+                            />
+                          </td>
+                          <td className="dh-num">
+                            {row?.price !== null && row?.price !== undefined
+                              ? fmtNumber(row.price, p.locale, 2)
+                              : "—"}
+                          </td>
+                          <td className={`dh-num ${toneClass(change)}`}>
+                            {fmtSignedPercent(change, p.locale)}
+                          </td>
+                          <td className="dh-row-action">
+                            <Tool
+                              label={`${symbol} aus Watchlist entfernen`}
+                              disabled={mutating}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void removeSymbol(symbol);
+                              }}
+                            >
+                              <X />
+                            </Tool>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {watchError && (
+              <p className="dh-inline-error" role="alert">
+                {watchError}
+              </p>
+            )}
+            {dash?.gaps.some((gap) => gap.area === "watchlist") && (
+              <p className="dh-inline-warn">
+                {dash.gaps.find((gap) => gap.area === "watchlist")!.message}
+              </p>
+            )}
+            <div className="dh-card-foot-row">
+              {p.watchlist.length > 0 ? (
+                <button
+                  type="button"
+                  className="dh-link"
+                  onClick={() => go("D03")}
+                >
+                  Alle {p.watchlist.length} Titel anzeigen
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="dh-foot-meta">Keine Symbole</span>
+              )}
+              <span className="dh-foot-meta">
+                {dash?.watchlist[0]?.feed ?? dash?.watchlist[0]?.source ?? "—"}
+              </span>
+            </div>
+          </Card>
+        )}
+
+        {visibility.heatmap && (
+          <Card
+            title="Sektor-Heatmap"
+            className="dh-heatmap"
+            subtitle={p.market}
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="dh-chip"
+                  title="Zeitraum wechseln: 1 Tag, 1 Woche, 1 Monat"
+                  onClick={() =>
+                    setHeatPeriod((current) =>
+                      current === "1D" ? "1W" : current === "1W" ? "1M" : "1D",
+                    )
+                  }
+                >
+                  <CalendarDays aria-hidden="true" />
+                  {heatPeriod === "1D"
+                    ? "1 Tag"
+                    : heatPeriod === "1W"
+                      ? "1 Woche"
+                      : "1 Monat"}
+                </button>
+                <button
+                  type="button"
+                  className="dh-chip"
+                  aria-pressed={heatWeight === "volume"}
+                  title="Flächengröße nach Volumen oder gleichmäßig"
+                  onClick={() =>
+                    setHeatWeight((current) =>
+                      current === "volume" ? "equal" : "volume",
+                    )
+                  }
+                >
+                  <Layers aria-hidden="true" /> Gewichtung
+                </button>
+                <Tool
+                  label="Heatmap vergrößern"
+                  onClick={() => setExpandedHeat(true)}
+                >
+                  <Maximize2 />
+                </Tool>
+              </>
+            }
+            source={
+              market ? (
+                <span>
+                  Quelle {market.sources.find((s) => s.role === "Kurse")?.name ?? market.sources[0]?.name ?? "unbekannt"} · Stand{" "}
+                  {fmtDate(market.generatedAt, localeProfile)} · Abdeckung{" "}
+                  {market.universe.covered}/{market.universe.total}
+                  {market.universe.complete ? "" : " (unvollständig)"}
+                  {market.gaps.length ? ` · ${market.gaps.length} Hinweise` : ""}
+                </span>
+              ) : (
+                "Sektordaten werden geladen"
+              )
+            }
+          >
+            <PanelState
+              loading={marketResource.loading && !market}
+              error={marketResource.error}
+              onRetry={marketResource.reload}
+            >
+              {renderHeatmap(false)}
+              <div className="dh-heat-legend" aria-hidden="true">
+                <span>Tagesveränderung</span>
+                <span>−3 %</span>
+                <span className="dh-legend-blocks">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+                    <i key={index} className={`dh-legend-block dh-legend-${index}`} />
+                  ))}
+                </span>
+                <span>+3 %</span>
+              </div>
+            </PanelState>
+          </Card>
+        )}
+
+        <div className="dh-side-stack">
+          {visibility.events && (
+            <Card
+              title="Heute wichtig"
+              subtitle={
+                <span className="dh-link-inline">
+                  <button
+                    type="button"
+                    className="dh-link"
+                    onClick={() => setEventsOpen(true)}
+                  >
+                    Alle Ereignisse
+                  </button>
+                </span>
+              }
+              source={
+                dash ? (
+                  <span>
+                    {dash.today.alerts.length} Alarme · {dash.today.orders.length} Orders ·{" "}
+                    {dash.today.risks.length} Risiken
+                  </span>
+                ) : undefined
+              }
+            >
+              {!dash && dashboardResource.loading ? (
+                <Loading label="Ereignisse werden geladen …" />
+              ) : todayItems.length === 0 ? (
+                <Empty>Keine wichtigen Ereignisse vorhanden.</Empty>
+              ) : (
+                <ul className="dh-event-list">
+                  {todayItems.slice(0, 4).map((item) => (
+                    <li key={item.id}>
+                      <span className={`dh-event-kind dh-event-${item.kind.toLowerCase()}`}>
+                        {item.kind}
+                      </span>
+                      <span className="dh-event-text" title={item.detail}>
+                        <button
+                          type="button"
+                          className="dh-event-title"
+                          onClick={() =>
+                            item.symbol ? openSymbol(item.symbol) : setEventsOpen(true)
+                          }
+                        >
+                          {item.title}
+                        </button>
+                        {item.detail && <small>{item.detail}</small>}
+                      </span>
+                      <time>
+                        {item.time ? fmtTime(item.time, localeProfile) : "—"}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {visibility.earnings && (
+            <Card
+              title="Nächste Earnings"
+              subtitle="Depot + Watchlist"
+              source={
+                dash ? (
+                  <span>
+                    {dash.earnings.length} kommende Termine · Quelle yfinance Companion
+                  </span>
+                ) : undefined
+              }
+            >
+              {!dash && dashboardResource.loading ? (
+                <Loading label="Earnings werden geladen …" />
+              ) : (dash?.earnings ?? []).length === 0 ? (
+                <Empty>
+                  {dash?.gaps.find((gap) => gap.area === "earnings")?.message ??
+                    "Keine anstehenden Earnings-Termine für Depot und Watchlist."}
+                </Empty>
+              ) : (
+                <ul className="dh-earnings-list">
+                  {(dash?.earnings ?? []).slice(0, 4).map((event) => (
+                    <li key={`${event.symbol}-${event.date ?? event.time}`}>
+                      <span className="dh-earnings-date">{earningsDay(event)}</span>
+                      <span className="dh-earnings-name">
+                        <button
+                          type="button"
+                          className="dh-event-title"
+                          onClick={() => openSymbol(event.symbol)}
+                        >
+                          {event.symbol}
+                        </button>
+                        <small>{earningsName(event)}</small>
+                      </span>
+                      <span
+                        className={`dh-earnings-session ${
+                          event.status === "estimated" ? "dh-earnings-estimated" : ""
+                        }`}
+                      >
+                        {earningsStatusText(event)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {(visibility.opportunities || visibility.news) && (
+        <div className="dh-two-grid">
+          {visibility.opportunities && (
+            <Card
+              title="Chancen"
+              subtitle="Meine Screener"
+              actions={
+                <button
+                  type="button"
+                  className="dh-link"
+                  onClick={() => go("D09")}
+                >
+                  Zum Screener
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              }
+              source={
+                oppsResource.data ? (
+                  <span>
+                    {oppsResource.data.rules} gespeicherte Regel(n) ·{" "}
+                    {oppsResource.data.hits.length} Treffer · Stand{" "}
+                    {fmtDate(oppsResource.data.generatedAt, localeProfile)}
+                  </span>
+                ) : undefined
+              }
+            >
+              <PanelState
+                loading={oppsResource.loading && !oppsResource.data}
+                error={oppsResource.error}
+                onRetry={oppsResource.reload}
+              >
+                {(oppsResource.data?.hits ?? []).length === 0 ? (
+                  <Empty>
+                    {oppsResource.data && oppsResource.data.rules === 0 ? (
+                      <>
+                        Noch keine gespeicherten Screener-Regeln. Lege im
+                        Screener eine Regel an, damit Treffer hier erscheinen.
+                      </>
+                    ) : oppsResource.data?.gaps[0]?.message ? (
+                      oppsResource.data.gaps[0].message
+                    ) : (
+                      "Keine Treffer aus gespeicherten Screener-Regeln."
+                    )}
+                  </Empty>
+                ) : (
+                  <div className="dh-table-scroll">
+                    <table className="dh-table dh-opps-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Symbol</th>
+                          <th scope="col">Auslöser</th>
+                          <th scope="col">Messwert</th>
+                          <th scope="col">Heute</th>
+                          <th scope="col">{p.zone === "Europe/Berlin" ? "MEZ" : p.zone}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(oppsResource.data?.hits ?? []).slice(0, 6).map((hit) => {
+                          const change = quoteBySymbol.get(hit.symbol) ?? null;
+                          const measure = `${hit.trigger.label} ${operatorLabel(hit.trigger.operator)} ${formatTriggerValue(hit.trigger.field, hit.trigger.threshold, hit.trigger.unit, p.locale)}${
+                            hit.trigger.observed !== null
+                              ? ` · beobachtet ${formatTriggerValue(hit.trigger.field, hit.trigger.observed, hit.trigger.unit, p.locale)}`
+                              : ""
+                          }`;
+                          return (
+                            <tr
+                              key={hit.id}
+                              onClick={() =>
+                                openChart(go, hit.symbol, {
+                                  interval: "D",
+                                  feed: null,
+                                  source: hit.source,
+                                  markTime: hit.time,
+                                  markLabel: hit.ruleName,
+                                })
+                              }
+                            >
+                              <td>
+                                <strong className="dh-sym">{hit.symbol}</strong>
+                              </td>
+                              <td>
+                                <span className="dh-opps-rule">{hit.ruleName}</span>
+                              </td>
+                              <td className="dh-muted-cell" title={measure}>
+                                {measure}
+                              </td>
+                              <td className={`dh-num ${toneClass(change)}`}>
+                                {fmtSignedPercent(change, p.locale)}
+                              </td>
+                              <td className="dh-num">
+                                {hit.time ? fmtTime(hit.time, localeProfile) : "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </PanelState>
+            </Card>
+          )}
+
+          {visibility.news && (
+            <Card
+              title="Nachrichten"
+              subtitle={
+                <span className="dh-tabs" role="tablist" aria-label="Nachrichtenfilter">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={newsTab === "personal"}
+                    className={newsTab === "personal" ? "dh-tab-active" : ""}
+                    onClick={() => setNewsTab("personal")}
+                  >
+                    Für mich
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={newsTab === "market"}
+                    className={newsTab === "market" ? "dh-tab-active" : ""}
+                    onClick={() => setNewsTab("market")}
+                  >
+                    Gesamtmarkt
+                  </button>
+                </span>
+              }
+              actions={
+                <button
+                  type="button"
+                  className="dh-link"
+                  onClick={() => setNewsOpen(true)}
+                >
+                  Alle Meldungen
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              }
+              source={
+                newsResource.data ? (
+                  <span>
+                    Quelle {newsResource.data.source?.name ?? "unbekannt"} ·{" "}
+                    {newsResource.data.source?.asOf
+                      ? fmtDate(newsResource.data.source.asOf, localeProfile)
+                      : "Stand unbekannt"}
+                    {newsResource.data.gaps.length
+                      ? ` · ${newsResource.data.gaps.length} Hinweise`
+                      : ""}
+                  </span>
+                ) : undefined
+              }
+            >
+              <PanelState
+                loading={newsResource.loading && !newsResource.data}
+                error={newsResource.error}
+                onRetry={newsResource.reload}
+              >
+                {displayedNews.length === 0 ? (
+                  <Empty>
+                    {newsResource.data?.gaps[0]?.message ??
+                      (newsTab === "personal"
+                        ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
+                        : "Keine Nachrichten verfügbar.")}
+                  </Empty>
+                ) : (
+                  <ul className="dh-news-list">
+                    {displayedNews.slice(0, 4).map((item) => (
+                      <li key={item.id}>
+                        <time>
+                          {item.publishedAt
+                            ? fmtTime(item.publishedAt, localeProfile)
+                            : "—"}
+                        </time>
+                        <div className="dh-news-text">
+                          {item.url ? (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={item.summary ?? item.title}
+                            >
+                              {item.title}
+                              <ExternalLink aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <span className="dh-news-title" title={item.title}>
+                              {item.title}
+                            </span>
+                          )}
+                          <small>
+                            {[
+                              item.symbols.slice(0, 3).join(" · "),
+                              item.source,
+                              item.relevance.portfolio
+                                ? "Depot"
+                                : item.relevance.watchlist
+                                  ? "Watchlist"
+                                  : "Markt",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </small>
+                        </div>
+                        <span className="dh-news-arrow" aria-hidden="true">
+                          <ArrowRight />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </PanelState>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {visibility.movers && (
+        <div className="dh-two-grid">
+          <MoversCard
+            title="Gewinner"
+            items={movers.gainers}
+            currency={movers.currency}
+            profile={p}
+            subtitle={`${sessionState} · ${p.market}`}
+            loading={marketResource.loading && !market}
+            error={marketResource.error}
+            onRetry={marketResource.reload}
+            emptyReason={
+              market?.gaps.find((gap) => gap.area === "universe")?.message ??
+              "Keine Marktbewegungen verfügbar (Marktuniversum nicht konfiguriert oder Quote fehlt)."
+            }
+            source={
+              market
+                ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
+                : undefined
+            }
+            onOpen={(cell) =>
+              openChart(go, cell.symbol, {
+                interval: "D",
+                feed: null,
+                source: cell.source,
+              })
+            }
+          />
+          <MoversCard
+            title="Verlierer"
+            items={movers.losers}
+            currency={movers.currency}
+            profile={p}
+            subtitle={`${sessionState} · ${p.market}`}
+            loading={marketResource.loading && !market}
+            error={marketResource.error}
+            onRetry={marketResource.reload}
+            emptyReason={
+              market?.gaps.find((gap) => gap.area === "universe")?.message ??
+              "Keine Marktbewegungen verfügbar (Marktuniversum nicht konfiguriert oder Quote fehlt)."
+            }
+            source={
+              market
+                ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
+                : undefined
+            }
+            onOpen={(cell) =>
+              openChart(go, cell.symbol, {
+                interval: "D",
+                feed: null,
+                source: cell.source,
+              })
+            }
+          />
+        </div>
+      )}
+
+      {(visibility.options || visibility.calendar) && (
+        <div className="dh-two-grid">
+          {visibility.options && (
+            <Card
+              title="Optionsaktivität (geschätzt)"
+              subtitle="Kettensnapshot · keine Tick-Handelsdaten"
+              actions={
+                <button
+                  type="button"
+                  className="dh-link"
+                  onClick={() => go("D27")}
+                >
+                  Optionen öffnen
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              }
+              source={
+                optionsResource.data ? (
+                  <span>
+                    Schätzung aus Kettensnapshot: Volumen × Preis (Mark oder
+                    Letzter) × Multiplikator, kein Tick-Handel ·{" "}
+                    {optionsSymbolKey || "keine Symbole"}
+                    {optionsResource.data.gaps.length
+                      ? ` · ${optionsResource.data.gaps.length} Hinweise`
+                      : ""}
+                  </span>
+                ) : undefined
+              }
+            >
+              <PanelState
+                loading={optionsResource.loading && !optionsResource.data}
+                error={optionsResource.error}
+                onRetry={optionsResource.reload}
+              >
+                {(optionsResource.data?.items ?? []).length === 0 ? (
+                  <Empty>
+                    {optionsResource.data?.gaps[0]?.message ??
+                      "Keine Optionsdaten für die aktuellen Watchlist- oder Depot-Symbole verfügbar."}
+                  </Empty>
+                ) : (
+                  <div className="dh-table-scroll">
+                    <table className="dh-table dh-options-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Symbol</th>
+                          <th scope="col">Kontrakt</th>
+                          <th scope="col">Verfall</th>
+                          <th scope="col">Prämienvolumen (geschätzt)</th>
+                          <th scope="col">Stand</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(optionsResource.data?.items ?? []).slice(0, 4).map((item) => (
+                          <tr
+                            key={item.id}
+                            title={`Geschätzt aus Kettensnapshot: Volumen ${item.volume} × ${item.priceBasis === "last" ? "Letzter Kurs" : "Markpreis"} ${item.price} × Multiplikator; kein Tick-Handel.`}
+                            onClick={() => openSymbol(item.symbol)}
+                          >
+                            <td>
+                              <strong className="dh-sym">{item.symbol}</strong>
+                            </td>
+                            <td>{item.contract}</td>
+                            <td>{formatExpiry(item.expiration)}</td>
+                            <td className="dh-num">
+                              {formatPremium(item.premium, item.currency, p.locale)}
+                            </td>
+                            <td className="dh-num">
+                              {item.asOf ? fmtTime(item.asOf, localeProfile) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </PanelState>
+            </Card>
+          )}
+
+          {visibility.calendar && (
+            <Card
+              title="Konjunktur"
+              actions={
+                <button
+                  type="button"
+                  className="dh-link"
+                  onClick={() => go("D25")}
+                >
+                  Zum Kalender
+                  <ArrowRight aria-hidden="true" />
+                </button>
+              }
+              source={
+                calendarResource.data ? (
+                  <span>
+                    {calendarResource.data.sources[0]?.name ?? "Kalenderquelle"} ·{" "}
+                    {calendarResource.data.sources[0]?.asOf
+                      ? fmtDate(calendarResource.data.sources[0].asOf!, localeProfile)
+                      : "Stand unbekannt"}
+                    {calendarResource.data.gaps.length
+                      ? ` · ${calendarResource.data.gaps.length} Hinweise`
+                      : ""}
+                  </span>
+                ) : undefined
+              }
+            >
+              <PanelState
+                loading={calendarResource.loading && !calendarResource.data}
+                error={calendarResource.error}
+                onRetry={calendarResource.reload}
+              >
+                {calendarEvents.length === 0 ? (
+                  <Empty>
+                    {calendarResource.data?.gaps[0]?.message ??
+                      "Keine Konjunktur- oder Kalendertermine verfügbar."}
+                  </Empty>
+                ) : (
+                  <table className="dh-table dh-calendar-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Tag</th>
+                        <th scope="col">Ereignis</th>
+                        <th scope="col">UTC</th>
+                        <th scope="col">Relevanz</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {calendarEvents.map((event) => (
+                        <tr key={event.id}>
+                          <td>{weekdayShort(event, p)}</td>
+                          <td>
+                            <span title={`${event.title} · Quelle ${event.source}${event.country ? ` · ${event.country}` : ""}`}>
+                              {event.title}
+                            </span>
+                          </td>
+                          <td className="dh-num">
+                            {event.time
+                              ? new Intl.DateTimeFormat("de-DE", {
+                                  timeZone: "UTC",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  hourCycle: "h23",
+                                }).format(new Date(event.time))
+                              : "—"}
+                          </td>
+                          <td
+                            className={`dh-importance dh-importance-${event.importance}`}
+                          >
+                            {IMPORTANCE_LABELS[event.importance] ?? event.importance}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </PanelState>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {depotOpen && (
+        <Modal title="Mein Depot" close={() => setDepotOpen(false)}>
+          <div className="dh-more-modal">
+            <p>
+              Basiswährung {portfolioCurrency} · Quelle{" "}
+              {finance?.source ?? portfolio?.source ?? "unbekannt"}
+              {finance?.stale ? " · gespeicherter Stand (nicht live)" : ""}
+            </p>
+            <p>
+              Depotwert:{" "}
+              {portfolioValue !== null
+                ? fmtMoney(portfolioValue, portfolioCurrency, localeProfile)
+                : "—"}
+              {" · "}Heute:{" "}
+              {portfolioDay !== null
+                ? fmtMoney(portfolioDay, portfolioCurrency, localeProfile)
+                : "—"}
+              {dayBaseAsOf && dayBaseValue !== null
+                ? ` (Vorbewertung ${dayOfMonth(dayBaseAsOf < 1e12 ? dayBaseAsOf * 1000 : dayBaseAsOf, p)}: ${fmtMoney(dayBaseValue, portfolioCurrency, localeProfile)}; inkl. Zahlungsflüsse, keine Tagesrendite)`
+                : ""}
+            </p>
+            {(finance?.positions?.length ?? portfolio?.positions.length ?? 0) > 0 ? (
+              <table className="dh-table dh-depot-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Symbol</th>
+                    <th scope="col">Stück</th>
+                    <th scope="col">Kurs</th>
+                    <th scope="col">Wert</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(portfolio?.positions ?? []).map((pos) => (
+                    <tr key={pos.symbol}>
+                      <td>
+                        <strong className="dh-sym">{pos.symbol}</strong>
+                      </td>
+                      <td className="dh-num">
+                        {p.privacy
+                          ? "••••"
+                          : fmtNumber(pos.quantity, p.locale, 2)}
+                      </td>
+                      <td className="dh-num">
+                        {pos.price === null
+                          ? "—"
+                          : p.privacy
+                            ? "••••"
+                            : `${fmtNumber(pos.price, p.locale, 2)} ${pos.currency ?? ""}`}
+                      </td>
+                      <td className="dh-num">
+                        {pos.value === null
+                          ? "—"
+                          : p.privacy
+                            ? "••••"
+                            : fmtNumber(pos.value, p.locale, 2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p>Keine offenen Positionen in der Depotübersicht.</p>
+            )}
+            {missingPortfolio.length > 0 && (
+              <>
+                <h3>Fehlende Kurse oder FX-Kurse</h3>
+                <ul>
+                  {missingPortfolio.slice(0, 10).map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {portfolioNotes.map((note) => (
+              <p key={note} className="dh-modal-note">
+                {note}
+              </p>
+            ))}
+            <div className="dh-modal-actions">
+              <Button type="button" onClick={() => go("D13")}>
+                Depot öffnen
+              </Button>
+              <Button
+                type="button"
+                className="primary"
+                onClick={() => setDepotOpen(false)}
+              >
+                Schließen
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {customizeOpen && (
+        <Modal title="Dashboard anpassen" close={() => setCustomizeOpen(false)}>
+          <p className="dh-modal-note">
+            Module ein- oder ausblenden. Die Auswahl wird lokal in diesem
+            Browser gespeichert.
+          </p>
+          <div className="dh-customize-list">
+            {MODULE_KEYS.map(([key, label]) => (
+              <label key={key} className="dh-customize-item">
+                <input
+                  type="checkbox"
+                  checked={visibility[key]}
+                  onChange={(event) =>
+                    setVisibility((previous) => ({
+                      ...previous,
+                      [key]: event.target.checked,
+                    }))
+                  }
+                />
+                <span>
+                  <strong>{label}</strong>
+                  <small>{MODULE_HINTS[key]}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="dh-modal-actions">
+            <Button
+              type="button"
+              onClick={() => setVisibility(DEFAULT_VISIBILITY)}
+            >
+              Standard wiederherstellen
+            </Button>
+            <Button
+              type="button"
+              className="primary"
+              onClick={() => setCustomizeOpen(false)}
+            >
+              Fertig
+            </Button>
+          </div>
+        </Modal>
+      )}
+
+      {moreOpen && (
+        <Modal title="Datenquellen und Hinweise" close={() => setMoreOpen(false)}>
+          <div className="dh-more-modal">
+            <h3>Depot</h3>
+            <p>
+              Basiswährung {portfolioCurrency} · Quelle{" "}
+              {finance?.source ?? portfolio?.source ?? "unbekannt"}
+              {finance?.stale ? " · gespeicherter Stand" : ""}
+            </p>
+            {missingPortfolio.length > 0 && (
+              <ul>
+                {missingPortfolio.slice(0, 8).map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+            {portfolioNotes.map((note) => (
+              <p key={note} className="dh-modal-note">
+                {note}
+              </p>
+            ))}
+            <h3>Markt und Datenlücken</h3>
+            {dash?.sources.map((source) => (
+              <p key={source.name}>
+                {source.role}: {source.name} ·{" "}
+                {source.configured ? (source.ok ? "OK" : "nicht verfügbar") : "nicht konfiguriert"}
+                {source.message ? ` · ${source.message}` : ""}
+              </p>
+            ))}
+            {market?.sources.map((source) => (
+              <p key={`m-${source.name}`}>
+                {source.role}: {source.name} ·{" "}
+                {source.configured ? (source.ok ? "OK" : "nicht verfügbar") : "nicht konfiguriert"}
+                {source.message ? ` · ${source.message}` : ""}
+              </p>
+            ))}
+            {[...(dash?.gaps ?? []), ...(market?.gaps ?? [])]
+              .slice(0, 12)
+              .map((gap, index) => (
+                <p key={`gap-${index}`} className="dh-modal-note">
+                  {gap.area}: {gap.message}
+                </p>
+              ))}
+            <div className="dh-modal-actions">
+              <Button type="button" onClick={() => setMoreOpen(false)}>
+                Schließen
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {expandedHeat && (
+        <Modal title="Sektor-Heatmap" close={() => setExpandedHeat(false)}>
+          <div className="dh-heat-modal">{renderHeatmap(true)}</div>
+        </Modal>
+      )}
+
+      {eventsOpen && (
+        <Modal title="Heute wichtig" close={() => setEventsOpen(false)}>
+          {todayItems.length === 0 ? (
+            <Empty>Keine wichtigen Ereignisse vorhanden.</Empty>
+          ) : (
+            <ul className="dh-event-list dh-event-list-all">
+              {todayItems.map((item) => (
+                <li key={item.id}>
+                  <span className={`dh-event-kind dh-event-${item.kind.toLowerCase()}`}>
+                    {item.kind}
+                  </span>
+                  <span className="dh-event-text">
+                    <button
+                      type="button"
+                      className="dh-event-title"
+                      onClick={() => {
+                        if (item.symbol) {
+                          setEventsOpen(false);
+                          openSymbol(item.symbol);
+                        }
+                      }}
+                    >
+                      {item.title}
+                    </button>
+                    <small>{item.detail}</small>
+                  </span>
+                  <time>{item.time ? fmtDate(item.time, localeProfile) : "—"}</time>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Modal>
+      )}
+
+      {newsOpen && (
+        <Modal title="Nachrichten" close={() => setNewsOpen(false)}>
+          {newsItems.length === 0 ? (
+            <Empty>
+              {newsResource.data?.gaps[0]?.message ?? "Keine Nachrichten verfügbar."}
+            </Empty>
+          ) : (
+            <ul className="dh-news-list dh-news-list-all">
+              {newsItems.map((item) => (
+                <li key={item.id}>
+                  <time>
+                    {item.publishedAt ? fmtDate(item.publishedAt, localeProfile) : "—"}
+                  </time>
+                  <div className="dh-news-text">
+                    {item.url ? (
+                      <a href={item.url} target="_blank" rel="noopener noreferrer">
+                        {item.title}
+                        <ExternalLink aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span className="dh-news-title">{item.title}</span>
+                    )}
+                    <small>
+                      {item.symbols.slice(0, 5).join(" · ")}
+                      {item.source ? ` · ${item.source}` : ""}
+                    </small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Modal>
+      )}
+
+      {addOpen && (
+        <Modal title="Symbol hinzufügen" close={() => setAddOpen(false)}>
+          <SymbolSearchPanel
+            p={p}
+            onPick={(result) => {
+              void addSymbol(result.symbol);
+            }}
+          />
+          <p className="dh-modal-note">
+            Die Watchlist wird lokal gespeichert (max. 100 Symbole je Liste).
+          </p>
+          {watchError && (
+            <p className="dh-inline-error" role="alert">
+              {watchError}
+            </p>
+          )}
+          <div className="dh-modal-actions">
+            <Button type="button" onClick={() => setAddOpen(false)}>
+              Abbrechen
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function sentimentToneText(label: string): string {
+  const lower = label.toLowerCase();
+  if (lower.includes("positiv")) return "dh-up";
+  if (lower.includes("negativ")) return "dh-down";
+  return "dh-muted";
+}
+
+function PanelState({
+  loading,
+  error,
+  onRetry,
+  children,
+}: {
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
+  if (loading) return <Loading label="Daten werden geladen …" />;
+  if (error)
+    return (
+      <div className="dh-panel-error">
+        <ErrorNote message={error} onRetry={onRetry} />
+      </div>
+    );
+  return <>{children}</>;
+}
+
+function formatExpiry(expiration: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiration);
+  if (!match) return expiration;
+  return `${match[3]}.${match[2]}.${match[1].slice(2)}`;
+}
+
+function formatPremium(
+  value: number,
+  currency: string | null | undefined,
+  locale: string,
+): string {
+  if (currency && /^[A-Z]{3}$/.test(currency)) {
+    try {
+      return new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency,
+        notation: "compact",
+        maximumFractionDigits: 1,
+      }).format(value);
+    } catch {
+      // Fall through.
+    }
+  }
+  return `${new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value)}${currency ? ` ${currency}` : ""}`;
+}
+
+function MoversCard({
+  title,
+  items,
+  currency,
+  profile,
+  subtitle,
+  loading,
+  error,
+  onRetry,
+  emptyReason,
+  source,
+  onOpen,
+}: {
+  title: string;
+  items: MarketCell[];
+  currency: string;
+  profile: Profile;
+  subtitle: string;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  emptyReason: string;
+  source?: string;
+  onOpen: (cell: MarketCell) => void;
+}) {
+  return (
+    <Card title={title} subtitle={subtitle} source={source}>
+      <PanelState loading={loading} error={error} onRetry={onRetry}>
+        {items.length === 0 ? (
+          <Empty>{emptyReason}</Empty>
+        ) : (
+          <div className="dh-table-scroll">
+            <table className="dh-table dh-movers-table">
+              <thead>
+                <tr>
+                  <th scope="col">Symbol</th>
+                  <th scope="col">Unternehmen</th>
+                  <th scope="col">Marktkap.</th>
+                  <th scope="col">Kurs{currency ? ` · ${currency}` : ""}</th>
+                  <th scope="col">Heute</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((cell) => (
+                  <tr key={cell.symbol} onClick={() => onOpen(cell)}>
+                    <td>
+                      <strong className="dh-sym">{cell.symbol}</strong>
+                    </td>
+                    <td className="dh-company" title={cell.name ?? "Name unbekannt"}>
+                      {cell.name ?? "Name unbekannt"}
+                    </td>
+                    <td
+                      className="dh-num dh-muted-cell"
+                      title="Marktkapitalisierung wird von der aktuellen Quelle nicht geliefert"
+                    >
+                      —
+                    </td>
+                    <td className="dh-num">
+                      {cell.price === null
+                        ? "—"
+                        : fmtNumber(cell.price, profile.locale, 2)}
+                    </td>
+                    <td
+                      className={`dh-num ${toneClass(cell.dailyChangePercent)}`}
+                    >
+                      {fmtSignedPercent(cell.dailyChangePercent, profile.locale)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </PanelState>
+    </Card>
+  );
+}

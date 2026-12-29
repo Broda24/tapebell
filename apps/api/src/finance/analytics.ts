@@ -77,6 +77,14 @@ export class FxBook {
       )
         inverse = row;
     }
+    // Use the newest observation across direct and inverse quotes; a newer
+    // inverse quote must not be shadowed by an older direct quote. On the same
+    // day the direct quote keeps precedence.
+    if (direct && inverse) {
+      if (inverse.as_of > direct.as_of)
+        return new Decimal(1).div(inverse.rate);
+      return new Decimal(direct.rate);
+    }
     if (direct) return new Decimal(direct.rate);
     if (inverse) return new Decimal(1).div(inverse.rate);
     return null;
@@ -618,7 +626,10 @@ export function computeAnalytics(
         value: pos._marketValueBase as Decimal,
       });
     }
-    if (cashBase.gt(0))
+    // Negative cash (margin/debt) belongs into the weights as well so that all
+    // weights still sum to 100 % of the total value and HHI is not computed from
+    // a partial, unnormalised subset.
+    if (!cashBase.isZero())
       entries.push({ key: "CASH", label: "Liquidität", value: cashBase });
     entries.sort((a, b) => b.value.comparedTo(a.value));
     let hhi = new Decimal(0);
@@ -669,8 +680,12 @@ export function computeAnalytics(
         const posShock = marketPct.plus(
           input.shocks.positions.get(pos.symbol) ?? new Decimal(0),
         );
+        // The base currency cannot move against itself; ignore any base-currency
+        // shock input instead of applying it to base-currency positions.
         const ccyShock =
-          input.shocks.currencies.get(pos.currency) ?? new Decimal(0);
+          pos.currency === base
+            ? new Decimal(0)
+            : (input.shocks.currencies.get(pos.currency) ?? new Decimal(0));
         const stressed = value
           .mul(new Decimal(1).plus(posShock.div(100)))
           .mul(new Decimal(1).plus(ccyShock.div(100)));
@@ -690,7 +705,9 @@ export function computeAnalytics(
         if (!cashBaseByCurrency.get(row.currency)) continue;
         const value = cashBaseByCurrency.get(row.currency) as Decimal;
         const ccyShock =
-          input.shocks.currencies.get(row.currency) ?? new Decimal(0);
+          row.currency === base
+            ? new Decimal(0)
+            : (input.shocks.currencies.get(row.currency) ?? new Decimal(0));
         const stressed = value.mul(new Decimal(1).plus(ccyShock.div(100)));
         stressedTotal = stressedTotal.plus(stressed);
         stressCash.push({
@@ -1022,8 +1039,34 @@ export async function summaryData(ctx: Context): Promise<unknown> {
   const today = utcDayStartSec(now);
   let value: number | null = null;
   let day: number | null = null;
+  let asOf: number | null = null;
+  let dayBaseAsOf: number | null = null;
+  let dayBaseValue: number | null = null;
+  let source: string | null = null;
+  let stale = false;
+  let missing: string[] = [];
+  let notes: string[] = [];
 
-  if (ctx.readInternal && bookings.length > 0) {
+  if (bookings.length === 0) {
+    // No bookings means no current valuation. Never surface an old stored
+    // valuation after all bookings were removed.
+    return {
+      value: null,
+      day: null,
+      currency: baseCurrency,
+      positions: [],
+      asOf: null,
+      dayBaseAsOf: null,
+      dayBaseValue: null,
+      source: "finance.bookings",
+      stale: false,
+      missing: [],
+      notes: ["Keine Buchungen im Depot; keine aktuelle Bewertung vorhanden."],
+      dayIncludesCashflows: false,
+    };
+  }
+
+  if (ctx.readInternal) {
     // Live-Bewertung über die interne Marktroute (echte Kurse, keine Demo-Werte).
     const fetched = await fetchInternalQuotes(ctx, heldSymbols(net));
     const fx = await loadFxBook(ctx);
@@ -1033,38 +1076,80 @@ export async function summaryData(ctx: Context): Promise<unknown> {
       fx,
       now,
     });
+    missing = analytics.missing;
+    notes = analytics.notes;
+    source = "finance.bookings + market.quotes";
     if (analytics.totalValueBase !== null) {
       const current = new Decimal(analytics.totalValueBase);
       value = Number(moneyValue(current).toFixed(2));
+      asOf = now;
       const previous = await ctx.db
         .prepare(
-          `SELECT "value" FROM finance_valuations WHERE owner=? AND as_of<CAST(? AS BIGINT) AND currency=? ORDER BY as_of DESC LIMIT 1`,
+          `SELECT as_of, "value" FROM finance_valuations WHERE owner=? AND as_of<CAST(? AS BIGINT) AND currency=? ORDER BY as_of DESC LIMIT 1`,
         )
         .bind(ctx.owner, today, baseCurrency)
-        .first<{ value: string }>();
-      if (previous)
-        day = Number(moneyValue(current.minus(previous.value)).toFixed(2));
+        .first<{ as_of: number; value: string }>();
+      if (previous) {
+        day = Number(
+          moneyValue(current.minus(new Decimal(previous.value))).toFixed(2),
+        );
+        dayBaseAsOf = previous.as_of;
+        dayBaseValue = Number(
+          moneyValue(new Decimal(previous.value)).toFixed(2),
+        );
+      }
     }
   } else {
-    // Fallback ohne interne Marktroute: zuletzt gespeicherte Tagesbewertung.
+    // Fallback without internal market route: latest stored valuation, clearly
+    // labelled as a stored (not live) value. Only reached while bookings exist.
     const latest = await ctx.db
       .prepare(
-        `SELECT as_of, currency, "value" FROM finance_valuations WHERE owner=? ORDER BY as_of DESC LIMIT 1`,
+        `SELECT as_of, currency, "value" FROM finance_valuations WHERE owner=? AND currency=? ORDER BY as_of DESC LIMIT 1`,
       )
-      .bind(ctx.owner)
+      .bind(ctx.owner, baseCurrency)
       .first<{ as_of: number; currency: string; value: string }>();
-    if (latest && latest.currency === baseCurrency) {
+    if (latest) {
       const current = new Decimal(latest.value);
       value = Number(moneyValue(current).toFixed(2));
+      asOf = latest.as_of;
+      source = "finance_valuations (gespeicherter Stand)";
+      stale = true;
+      notes = [
+        "Live-Bewertung nicht verfügbar; angezeigt wird die zuletzt gespeicherte Tagesbewertung.",
+      ];
       const previous = await ctx.db
         .prepare(
-          `SELECT "value" FROM finance_valuations WHERE owner=? AND as_of<CAST(? AS BIGINT) AND currency=? ORDER BY as_of DESC LIMIT 1`,
+          `SELECT as_of, "value" FROM finance_valuations WHERE owner=? AND as_of<CAST(? AS BIGINT) AND currency=? ORDER BY as_of DESC LIMIT 1`,
         )
         .bind(ctx.owner, latest.as_of, baseCurrency)
-        .first<{ value: string }>();
-      if (previous)
-        day = Number(moneyValue(current.minus(previous.value)).toFixed(2));
+        .first<{ as_of: number; value: string }>();
+      if (previous) {
+        day = Number(
+          moneyValue(current.minus(new Decimal(previous.value))).toFixed(2),
+        );
+        dayBaseAsOf = previous.as_of;
+        dayBaseValue = Number(
+          moneyValue(new Decimal(previous.value)).toFixed(2),
+        );
+      }
+    } else {
+      notes = ["Keine gespeicherte Depotbewertung vorhanden."];
     }
   }
-  return { value, day, currency: baseCurrency, positions };
+  return {
+    value,
+    day,
+    currency: baseCurrency,
+    positions,
+    asOf,
+    dayBaseAsOf,
+    dayBaseValue,
+    source,
+    stale,
+    missing,
+    notes,
+    // day is the difference to the previous stored daily valuation and includes
+    // cash flows (deposits/withdrawals/dividends/fees), not a clean daily return.
+    dayIncludesCashflows: day !== null,
+  };
 }

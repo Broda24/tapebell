@@ -59,6 +59,14 @@ function HostSearchDialog({
     setTick((value) => value + 1);
   }
 
+  let activeSymbol = "";
+  try {
+    const raw = controller.ws?.active.chart.market.symbol ?? "";
+    activeSymbol = raw.replace(/^tapebell:/i, "").toUpperCase();
+  } catch {
+    activeSymbol = "";
+  }
+
   return (
     <Modal
       title={mode === "compare" ? "Vergleich hinzufügen" : "Symbolsuche"}
@@ -109,6 +117,7 @@ function HostSearchDialog({
       <SymbolSearchPanel
         p={p}
         initialQuery={initialQuery}
+        selectedSymbol={activeSymbol}
         onPick={(result) => {
           if (mode === "compare") {
             controller.addCompare(result.symbol, placement);

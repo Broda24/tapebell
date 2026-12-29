@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const screens = {
-  D00: "Heute",
+  D00: "Dashboard",
   D01: "Charts",
   D02: "Multi-Chart",
   D03: "Symbolsuche",
@@ -11,11 +11,11 @@ export const screens = {
   D07: "Bar Replay",
   D08: "Märkte",
   D09: "Screener",
-  D10: "Paper-Orders",
+  D10: "Orders",
   D11: "Orderprüfung",
   D12: "Orderbuch",
   D13: "Portfolio",
-  D14: "Paper Trading",
+  D14: "Handel & Replay",
   D15: "KI-Copilot",
   D16: "Freigaben",
   D17: "MCP",

@@ -281,6 +281,7 @@ export interface AlpacaQuoteData {
   bid: number;
   ask: number;
   price: number;
+  previousClose: number | null;
   time: number;
   currency: "USD";
 }
@@ -309,9 +310,17 @@ export async function alpacaQuote(
       ? payload.latestQuote
       : null
   ) as Record<string, unknown> | null;
+  const prevDailyBar = (
+    payload.prevDailyBar && typeof payload.prevDailyBar === "object"
+      ? payload.prevDailyBar
+      : null
+  ) as Record<string, unknown> | null;
   const tradePrice = trade ? num(trade.p) : null;
   const bid = quote ? num(quote.bp) : null;
   const ask = quote ? num(quote.ap) : null;
+  const previousCloseRaw = prevDailyBar ? num(prevDailyBar.c) : null;
+  const previousClose =
+    previousCloseRaw !== null && previousCloseRaw > 0 ? previousCloseRaw : null;
   if (bid === null || ask === null || bid <= 0 || ask <= 0) {
     return { ok: false, reason: "quote_incomplete", status: 0 };
   }
@@ -327,6 +336,6 @@ export async function alpacaQuote(
     return { ok: false, reason: "quote_incomplete", status: 0 };
   return {
     ok: true,
-    data: { bid, ask, price, time, currency: "USD" },
+    data: { bid, ask, price, previousClose, time, currency: "USD" },
   };
 }

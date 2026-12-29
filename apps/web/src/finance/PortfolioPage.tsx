@@ -1116,7 +1116,7 @@ function PortfolioDetailView({
           </span>
           <small>
             {detail.bookings.length} Buchungen · {detail.imports.length} Importe
-            · getrennt vom Paper-Konto
+            · getrennt vom Handelskonto
           </small>
         </div>
         <div className="fin-row fin-wrap">
@@ -1626,7 +1626,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Portfolio"
-        subtitle="Persönliche Depots manuell und per CSV, getrennt vom Paper-Konto. Originaldateien bleiben lokal."
+        subtitle="Persönliche Depots manuell und per CSV, getrennt vom Handelskonto. Originaldateien bleiben lokal."
       >
         <Button onClick={listState.reload} disabled={listState.loading}>
           <RefreshCw />
@@ -1675,7 +1675,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
             </Field>
           </div>
           <p className="fin-hint">
-            Depots und Paper-Konten werden getrennt gespeichert. Buchungen
+            Depots und Handelskonten werden getrennt gespeichert. Buchungen
             können in Fremdwährung erfasst werden; Umrechnung und FX-Effekt
             zeigt die Risikoübersicht mit manuell gepflegten FX-Kursen.
           </p>
@@ -1695,7 +1695,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
           <p>
             Noch kein manuelles Depot vorhanden. Lege ein Depot an, um Buchungen
             manuell zu erfassen oder eine CSV-Datei zu importieren. Das
-            Paper-Konto bleibt davon getrennt.
+            Handelskonto bleibt davon getrennt.
           </p>
           <Button className="primary" onClick={() => setCreating(true)}>
             <Plus />

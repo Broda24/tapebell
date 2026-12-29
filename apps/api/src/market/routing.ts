@@ -1,15 +1,34 @@
 import type { ApiError } from "@tapebell/contracts";
 import type { Context } from "../context";
-import { alpacaBars, alpacaConfig, alpacaDelayed, alpacaQuote } from "./alpaca";
+import {
+  alpacaBars,
+  alpacaConfig,
+  alpacaDelayed,
+  alpacaQuote,
+  type AlpacaConfig,
+} from "./alpaca";
 import {
   companionBars,
   companionConfig,
   companionConfigured,
   companionMeta,
   companionQuote,
+  type CompanionConfig,
   type CompanionFailureReason,
 } from "./companion";
 import { rangeBars } from "./bars";
+import {
+  backfillHistory,
+  buildHistoryStatus,
+  loadHistoryBars,
+  persistIntradayBars,
+  type HistoryBackfillOutcome,
+  type HistoryFetchFailure,
+  type HistoryFetcher,
+  type HistoryInterval,
+  type HistorySource,
+  type MarketAdjustment,
+} from "./history";
 import { loadSettings } from "./settings";
 import type {
   InstrumentMeta,
@@ -313,7 +332,7 @@ export interface SeriesMeta {
   routeReason: string;
   delayed: boolean;
   currency: string;
-  adjustment: "raw" | "split";
+  adjustment: MarketAdjustment;
   received: number;
   invalidDropped: number;
   duplicatesDropped: number;
@@ -322,6 +341,105 @@ export interface SeriesMeta {
 
 export type SeriesOutcome =
   { ok: true; series: Series; meta: SeriesMeta } | DataFailure;
+
+function historySourceFor(plan: RoutePlan): HistorySource {
+  return {
+    provider: plan.provider,
+    feed: plan.feed,
+    currency: plan.provider === "alpaca" ? "USD" : null,
+    // yfinance auto_adjust=False is not proof that splits are unadjusted; label
+    // the source honestly instead of claiming verified raw prices.
+    adjustment: plan.provider === "alpaca" ? "split" : "unverified",
+  };
+}
+
+function historyFailure(failure: HistoryFetchFailure): DataFailure {
+  return {
+    ok: false,
+    error: failure.error,
+    status: failure.status,
+    reason: failure.reason,
+    ...(failure.provider ? { provider: failure.provider } : {}),
+    ...(failure.feed ? { feed: failure.feed } : {}),
+  };
+}
+
+function makeHistoryFetcher(
+  ctx: Context,
+  plan: RoutePlan,
+  settings: { alpacaFeed: "iex" | "sip" },
+): HistoryFetcher {
+  const brief = { provider: plan.provider, feed: plan.feed };
+  let alpacaPromise: Promise<AlpacaConfig | null> | null = null;
+  let companionPromise: Promise<CompanionConfig | null> | null = null;
+  return async (window) => {
+    if (plan.provider === "alpaca") {
+      alpacaPromise ??= alpacaConfig(ctx);
+      const config = await alpacaPromise;
+      if (!config) {
+        return alpacaFailure("not_configured", brief) as HistoryFetchFailure;
+      }
+      const parsed: ParsedInterval =
+        window.interval === "D"
+          ? { interval: "D", minutes: null }
+          : window.interval === "W"
+            ? { interval: "W", minutes: null }
+            : { interval: "M", minutes: null };
+      const result = await alpacaBars(
+        config,
+        window.symbol,
+        parsed,
+        { from: window.from, to: window.to, limit: window.limit },
+        settings.alpacaFeed,
+      );
+      if (!result.ok) {
+        return alpacaFailure(result.reason, brief) as HistoryFetchFailure;
+      }
+      const data = result.data;
+      return {
+        ok: true,
+        bars: data.bars,
+        currency: data.currency,
+        adjustment: data.adjustment,
+        received: data.received,
+        invalidDropped: data.invalidDropped,
+        duplicatesDropped: data.duplicatesDropped,
+      };
+    }
+    companionPromise ??= Promise.resolve(companionConfig(ctx));
+    const config = await companionPromise;
+    if (!config) {
+      return companionFailure(
+        "companion_not_configured",
+        brief,
+      ) as HistoryFetchFailure;
+    }
+    const result = await companionBars(
+      config,
+      {
+        symbol: window.symbol,
+        interval: window.interval,
+        limit: String(window.limit),
+        from: String(window.from),
+        to: String(window.to),
+      },
+      20_000,
+    );
+    if (!result.ok) {
+      return companionFailure(result.reason, brief) as HistoryFetchFailure;
+    }
+    const data = result.data;
+    return {
+      ok: true,
+      bars: data.bars,
+      currency: data.currency,
+      adjustment: data.adjustment,
+      received: data.received,
+      invalidDropped: data.invalidDropped,
+      duplicatesDropped: data.duplicatesDropped,
+    };
+  };
+}
 
 export async function loadSeries(
   ctx: Context,
@@ -332,6 +450,8 @@ export async function loadSeries(
     to: number | null;
     limit: number;
     provider: ProviderId | null;
+    live?: boolean;
+    full?: boolean;
   },
 ): Promise<SeriesOutcome> {
   const settings = await loadSettings(ctx);
@@ -340,6 +460,47 @@ export async function loadSeries(
   if (!resolved.ok) return resolved;
   const plan = resolved.plan;
   const brief = { provider: plan.provider, feed: plan.feed };
+  if (interval.minutes === null) {
+    const source = historySourceFor(plan);
+    const outcome = await loadHistoryBars(ctx, {
+      source,
+      symbol,
+      interval: interval.interval as HistoryInterval,
+      from: opts.from,
+      to: opts.to,
+      limit: opts.limit,
+      live: opts.live,
+      full: opts.full,
+      fetcher: makeHistoryFetcher(ctx, plan, settings),
+    });
+    if (!outcome.ok) return historyFailure(outcome);
+    const data = outcome.meta;
+    return {
+      ok: true,
+      series: {
+        symbol,
+        feed: plan.feed,
+        currency: data.currency,
+        delayed: plan.delayed,
+        bars: outcome.bars,
+        stale: data.stale,
+        history: data.history,
+      },
+      meta: {
+        provider: plan.provider,
+        feed: plan.feed,
+        replacement: plan.replacement,
+        routeReason: plan.routeReason,
+        delayed: plan.delayed,
+        currency: data.currency,
+        adjustment: data.adjustment,
+        received: data.received,
+        invalidDropped: data.invalidDropped,
+        duplicatesDropped: data.duplicatesDropped,
+        lastFetchAt: data.lastFetchAt || Date.now(),
+      },
+    };
+  }
   if (plan.provider === "alpaca") {
     const config = await alpacaConfig(ctx);
     if (!config) return alpacaFailure("not_configured", brief);
@@ -352,6 +513,13 @@ export async function loadSeries(
     );
     if (!result.ok) return alpacaFailure(result.reason, brief);
     const data = result.data;
+    await persistIntradayBars(
+      ctx,
+      historySourceFor(plan),
+      symbol,
+      interval.interval,
+      data.bars,
+    );
     return {
       ok: true,
       series: {
@@ -390,6 +558,13 @@ export async function loadSeries(
   const data = result.data;
   const bars = rangeBars(data.bars, opts.from, opts.to, opts.limit);
   const currency = data.currency ?? "UNKNOWN";
+  await persistIntradayBars(
+    ctx,
+    historySourceFor(plan),
+    symbol,
+    interval.interval,
+    bars,
+  );
   return {
     ok: true,
     series: {
@@ -412,6 +587,67 @@ export async function loadSeries(
       duplicatesDropped: data.duplicatesDropped,
       lastFetchAt: Date.now(),
     },
+  };
+}
+
+export type HistoryStatusOutcome =
+  | { ok: true; status: Awaited<ReturnType<typeof buildHistoryStatus>> }
+  | DataFailure;
+
+export async function historyStatus(
+  ctx: Context,
+  symbol: string,
+  interval: HistoryInterval,
+  provider: ProviderId | null,
+): Promise<HistoryStatusOutcome> {
+  const settings = await loadSettings(ctx);
+  const configured = await configuredProviders(ctx);
+  const resolved = planRoute(ctx, settings, configured, symbol, provider);
+  if (!resolved.ok) return resolved;
+  return {
+    ok: true,
+    status: await buildHistoryStatus(
+      ctx,
+      historySourceFor(resolved.plan),
+      symbol,
+      interval,
+    ),
+  };
+}
+
+export type HistoryBackfillOutcomeRoute =
+  | {
+      ok: true;
+      status: Awaited<ReturnType<typeof buildHistoryStatus>>;
+      fetchedUpstream: boolean;
+      window: { from: number; to: number; bars: number } | null;
+      warning: string | null;
+    }
+  | DataFailure;
+
+export async function historyBackfill(
+  ctx: Context,
+  symbol: string,
+  interval: HistoryInterval,
+  provider: ProviderId | null,
+): Promise<HistoryBackfillOutcomeRoute> {
+  const settings = await loadSettings(ctx);
+  const configured = await configuredProviders(ctx);
+  const resolved = planRoute(ctx, settings, configured, symbol, provider);
+  if (!resolved.ok) return resolved;
+  const outcome: HistoryBackfillOutcome = await backfillHistory(ctx, {
+    source: historySourceFor(resolved.plan),
+    symbol,
+    interval,
+    fetcher: makeHistoryFetcher(ctx, resolved.plan, settings),
+  });
+  if (!outcome.ok) return historyFailure(outcome);
+  return {
+    ok: true,
+    status: outcome.status,
+    fetchedUpstream: outcome.fetchedUpstream,
+    window: outcome.window,
+    warning: outcome.warning,
   };
 }
 
@@ -446,6 +682,8 @@ export async function loadQuote(
     const result = await alpacaQuote(config, symbol, settings.alpacaFeed);
     if (!result.ok) return alpacaFailure(result.reason, brief);
     const data = result.data;
+    const change =
+      data.previousClose !== null ? data.price - data.previousClose : null;
     return {
       ok: true,
       quote: {
@@ -453,6 +691,12 @@ export async function loadQuote(
         bid: data.bid,
         ask: data.ask,
         price: data.price,
+        previousClose: data.previousClose,
+        change,
+        changePercent:
+          change !== null && data.previousClose
+            ? (change / data.previousClose) * 100
+            : null,
         time: data.time,
         feed: plan.feed,
         delayed: plan.delayed,
@@ -492,6 +736,13 @@ export async function loadQuote(
   }
   const bid = data.bid !== null && data.bid > 0 ? data.bid : data.price;
   const ask = data.ask !== null && data.ask > 0 ? data.ask : data.price;
+  // Preserve the provider's previous close instead of dropping it here; the
+  // insights quote finalizer can then show day changes without a bar lookup.
+  const previousClose =
+    data.previousClose !== null && data.previousClose > 0
+      ? data.previousClose
+      : null;
+  const change = previousClose !== null ? data.price - previousClose : null;
   return {
     ok: true,
     quote: {
@@ -499,6 +750,12 @@ export async function loadQuote(
       bid,
       ask,
       price: data.price,
+      previousClose,
+      change,
+      changePercent:
+        change !== null && previousClose
+          ? (change / previousClose) * 100
+          : null,
       time: data.time,
       feed: plan.feed,
       delayed: true,
@@ -528,6 +785,36 @@ export async function loadMeta(
   const plan = resolved.plan;
   const brief = { provider: plan.provider, feed: plan.feed };
   if (plan.provider === "alpaca") {
+    // Alpaca's data API does not classify instruments; use the local catalog
+    // (filled by search/meta/saved instruments) instead of guessing "stock"
+    // for every symbol (which mislabels ETFs and funds).
+    let known:
+      | {
+          name: string | null;
+          exchange: string | null;
+          currency: string | null;
+          asset_class: string | null;
+        }
+      | null = null;
+    try {
+      known = await ctx.db
+        .prepare(
+          "SELECT name, exchange, currency, asset_class FROM market_instrument_catalog WHERE symbol=? ORDER BY CASE WHEN exchange<>'' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1",
+        )
+        .bind(symbol)
+        .first<{
+          name: string | null;
+          exchange: string | null;
+          currency: string | null;
+          asset_class: string | null;
+        }>();
+    } catch {
+      known = null;
+    }
+    const missing: string[] = [];
+    if (!known?.exchange) missing.push("exchange");
+    if (!known?.name) missing.push("name");
+    if (!known?.asset_class) missing.push("assetClass");
     return {
       ok: true,
       meta: {
@@ -536,10 +823,10 @@ export async function loadMeta(
         feed: plan.feed,
         replacement: plan.replacement,
         routeReason: plan.routeReason,
-        currency: "USD",
-        exchange: null,
-        name: null,
-        assetClass: "stock",
+        currency: known?.currency ?? "USD",
+        exchange: known?.exchange || null,
+        name: known?.name ?? null,
+        assetClass: known?.asset_class ?? null,
         timezone: "America/New_York",
         session: {
           regular: "0930-1600",
@@ -548,7 +835,7 @@ export async function loadMeta(
         },
         delayed: plan.delayed,
         fetchedAt: Date.now(),
-        missing: ["exchange", "name"],
+        missing,
       },
     };
   }

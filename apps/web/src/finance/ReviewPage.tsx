@@ -414,9 +414,9 @@ export function ReviewPage({
 
   const executionLabel = (value: Review["execution"]) => {
     if (value === "marketable")
-      return "Bei diesem Kurs sofort ausführbar (Paper-Simulation)";
+      return "Bei diesem Kurs sofort ausführbar (interne Ausführung)";
     if (value === "resting")
-      return "Wird als offene Order geführt, bis ein passender Kurs (Paper) erreicht ist";
+      return "Wird als offene Order geführt, bis ein passender Kurs erreicht ist";
     return "Wartet auf geschlossene Replay-Bars; Ausführung erst beim Fortschalten der Replay-Uhr";
   };
 
@@ -433,7 +433,7 @@ export function ReviewPage({
     <div className="fin" aria-busy={reviewing || submitting}>
       <FinPageHead
         title="Orderprüfung"
-        subtitle="Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst die ausdrückliche Bestätigung legt genau eine Paper- oder Replay-Order an – keine Broker-Order."
+        subtitle="Unverbindliche Prüfung von Market-, Limit-, Stop- und Bracket-Orders. Erst die ausdrückliche Bestätigung legt genau eine interne oder Replay-Order an – keine Broker-Order."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -490,11 +490,11 @@ export function ReviewPage({
       )}
 
       {accountsState.loading && !accountsState.data && (
-        <FinLoading label="Paper-Konten werden geladen …" />
+        <FinLoading label="Konten werden geladen …" />
       )}
       {accountsState.data && accounts.length === 0 && !creating && (
         <FinNotice tone="warn">
-          Noch kein Paper- oder Replay-Konto vorhanden. Lege zuerst ein Konto an
+          Noch kein Handels- oder Replay-Konto vorhanden. Lege zuerst ein Konto an
           – die Orderprüfung legt keine Order ohne Konto an.
         </FinNotice>
       )}
@@ -521,7 +521,7 @@ export function ReviewPage({
           <strong>
             {result.duplicate
               ? "Order war bereits angelegt (idempotent, keine Doppelbuchung)."
-              : "Order im Paper-Konto angelegt."}
+              : "Order im Handelskonto angelegt."}
           </strong>{" "}
           Order-ID {result.orderId}. Neue Fills: {result.fills?.length ?? 0}.
           Guthaben:{" "}
@@ -745,8 +745,8 @@ export function ReviewPage({
                   {submitting
                     ? "Order wird angelegt …"
                     : locked
-                      ? "Freigabe verbindlich bestätigen (Paper-Order)"
-                      : "Order verbindlich anlegen (Paper)"}
+                      ? "Freigabe verbindlich bestätigen (interne Order)"
+                      : "Order verbindlich anlegen"}
                 </Button>
               )}
             </div>
@@ -813,7 +813,7 @@ export function ReviewPage({
                     <small className="fin-hint">
                       Serverseitiger Kurs-Snapshot (Stand{" "}
                       {fmtDateTime(serverQuote.time, p.locale, p.zone)}).
-                      Verzögerte, ersetzte und veraltete Kurse werden für Paper
+                      Verzögerte, ersetzte und veraltete Kurse werden für die Ausführung
                       abgelehnt; bei Bestätigung gilt der Preisschutz.
                     </small>
                   </div>

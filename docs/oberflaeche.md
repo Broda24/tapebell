@@ -1,0 +1,184 @@
+# Oberfläche, Routen und Datenwelle 0.9.7
+
+Stand: 29.12.2026. Implementierungsstand dieser Welle, kein neuer Release-Tag und kein Push.
+
+## Lesbare Routen
+
+Alle 29 Ansichten besitzen stabile, lesbare Hash-Routen. Alte `#Dxx`-Links werden
+nur noch als Eingabe akzeptiert und sofort per `history.replaceState` auf die
+kanonische Route umgeschrieben (auch bei Start, Reload, Zurück/Vorwärts,
+internen Links und Such-/Chart-Übergaben). Die URL enthält danach kein `Dxx`.
+`D08` (Märkte) ist in das Dashboard integriert; alte `#D08`- und `#/markets`-Links
+landen kanonisch auf `#/dashboard`.
+
+| Ansicht | Kanonische Route | Inhalt |
+| --- | --- | --- |
+| D00 / D08 | `#/dashboard` | Zusammengeführtes Dashboard (Heute + Märkte) |
+| D01 | `#/charts` | Vela-Chart mit rechter Werkzeugleiste |
+| D02 | `#/charts/multi` | Multi-Chart |
+| D03 | `#/symbols` | Symbolsuche und Watchlist |
+| D04 | `#/charts/indicators` | Indikatoren und Chartarten |
+| D05 | `#/charts/drawings` | Zeichnungen und Objektbaum |
+| D06 | `#/alerts` | Alarme |
+| D07 | `#/replay` | Bar Replay |
+| D09 | `#/screener` | Screener |
+| D10 | `#/orders` | Orders |
+| D11 | `#/orders/review` | Orderprüfung |
+| D12 | `#/orders/depth` | Orderbuch |
+| D13 | `#/portfolio` | Portfolio |
+| D14 | `#/orders/simulation` | Handel/Replay |
+| D15 | `#/copilot` | KI-Copilot |
+| D16 | `#/copilot/approvals` | Freigaben |
+| D17 | `#/copilot/mcp` | MCP |
+| D18 | `#/studio` | Pine Studio |
+| D19 | `#/studio/debugger` | Debugger |
+| D20 | `#/system/providers` | Datenquellen |
+| D21 | `#/system/routing` | Datenrouting |
+| D22 | `#/settings` | Einstellungen |
+| D23 | `#/setup` | Einrichtung (nur ohne fertiges Profil) |
+| D24 | `#/portfolio/risk` | Risiko |
+| D25 | `#/calendar` | Kalender |
+| D26 | `#/fundamentals` | Fundamentaldaten |
+| D27 | `#/options` | Optionen |
+| D28 | `#/studio/backtests` | Backtests |
+
+Zusätzliche Lesbarkeits-Aliase: `#/heute`, `#/maerkte`, `#/markets` →
+`#/dashboard`; `#/multi-chart` → `#/charts/multi`; `#/search` → `#/symbols`;
+`#/paper` → `#/orders/simulation`; `#/data-providers` → `#/system/providers`;
+`#/data-routing` → `#/system/routing`. Ein fertiges Profil auf `#/setup` wird
+auf `#/dashboard` umgestellt.
+
+## Dashboard (D00 = Heute + Märkte)
+
+Das Dashboard folgt den OpenPencil-Frames `Dashboard · Desktop Pro · 1440`
+(`906227429:152`) und `1280` (`906227429:417`) sowie der Original-Desktop-Pro-
+Seite (`981628585:53826`): Tageskopf, Kennzahlenleiste, Watchlist,
+Sektor-Heatmap, Heute wichtig, Nächste Earnings, Chancen, Nachrichten, Gewinner,
+Verlierer, Optionsaktivität (geschätzt), Konjunktur. Es gibt keine zweite Chartansicht
+im Dashboard; Chartaktionen übergeben wie bisher Symbol/Quelle/Zeit an D01.
+„Anpassen“ blendet Module lokal ein/aus; „Mein Depot“ öffnet eine schließbare
+Depotübersicht; die Heatmap ist vergrößerbar und nach Zeitraum/Volumen
+umschaltbar.
+
+Datenwahrheit:
+
+- **Depotwert / Heute:** `finance/analytics.ts` liefert neben `value` und `day`
+  das Basisdatum `dayBaseAsOf`, den Basiswert `dayBaseValue` und
+  `dayIncludesCashflows`. `day` ist die Differenz zur letzten gespeicherten
+  Vorbewertung inklusive Zahlungsflüssen, keine bereinigte Tagesrendite. UI und
+  Tooltip nennen Basisdatum, Basiswert und den Hinweis auf Zahlungsflüsse.
+- **Kein Altwert nach Entfernen aller Buchungen:** Ohne Buchungen liefert
+  `summaryData` `value: null, day: null` und die Notiz „Keine Buchungen im
+  Depot; keine aktuelle Bewertung vorhanden.“; gespeicherte Altbewertungen
+  werden nicht mehr als aktueller Depotwert ausgegeben.
+- **Depotwertentwicklung statt Rendite:** `insights/performance?range=YTD`
+  bezeichnet die Kennzahl als Veränderung der Depotbewertung inkl.
+  Zahlungsflüsse ohne Renditeanspruch. Ein Benchmark in anderer Währung als die
+  Depotbasis wird nicht als vergleichbar dargestellt (`benchmarkComparable:
+  false`, `benchmarkNote`, Benchmark-Reihe `null`). Fehlende Bars werden weder
+  als flache Linie noch durch einen Future-Bar ersetzt.
+- **Depotbasis und fehlende FX:** Fehlende Kurse/FX-Raten stehen in `missing`
+  und `notes` (Summary, Dashboard, Depot-Dialog, Quellen-Dialog). Konzentration
+  und Gewichte werden nur bei vollständiger Bewertung berechnet.
+- **Negative Cash:** Liquidität (auch negativ) ist in Gewichten und HHI
+  enthalten; die Gewichte summieren sich weiterhin auf 100 % des Depotwerts.
+- **Basisschock:** Währungsschocks auf die Basiswährung werden für Positionen
+  und Cash in Basiswährung ignoriert (kein Schock gegen sich selbst).
+- **FX-Buch:** Bei Direkt- und Inverskurs zählt der neuere Kurs; bei gleichem
+  Datum hat der Direktkurs Vorrang.
+- **Optionsaktivität:** Die Dashboard-Karte „Optionsaktivität (geschätzt)“ ist ausdrücklich als Schätzung aus einem Optionsketten-Snapshot gekennzeichnet (Volumen × Preis – Mark oder Letzter – × Multiplikator, kein Tick-Handel); die Spalte heißt „Prämienvolumen (geschätzt)“, die Aktion „Optionen öffnen“.
+- **Optionen:** `normalizeContracts` übernimmt kein `bid <= 0`/`ask <= 0` als
+  gültigen Kurs und leitet aus Bid 0 keinen Phantom-Mid ab. Ein Verkaufs-Leg
+  benötigt einen positiven Bid (`optionsMath.ts`), sonst wird es deaktiviert.
+- **EPS:** Verwässertes EPS fällt nicht mehr auf „Basic EPS“ zurück.
+- **Quellen/Einheiten/Lücken:** Karten zeigen Quelle, Stand, Währung/Einheit und
+  Hinweise; fehlende Werte bleiben `—` bzw. „keine Daten“.
+
+## Rechte Werkzeugleiste im Chart
+
+Die senkrechte Leiste rechts in D01 enthält Watchlist, Suche, Alarme, Objekte,
+Layout, Kalender, Notizen, Chat, Statistik, Kamera, Verbindungen, Einstellungen,
+Speichern und Hilfe. Keine dieser Aktionen navigiert oder öffnet eine neue Seite
+oder einen Tab; der Vela-Chart bleibt im selben DOM-Knoten gemountet
+(Zeichnungen, Zoom und Zustand bleiben erhalten). Kontextuelle Panels sind
+schließbar (X oder Escape) und funktional: Alarme anlegen/pausieren,
+Zeichnungen/Indikatoren verwalten, Vorlagen/Server-Sync, Kalender aus
+`/api/insights/calendar`, lokale Notizen, KI-Chat mit Opt-in und Chartkontext,
+Session-Statistik, Screenshot Studio, Feed-/Historienstatus, lokale
+Schnelleinstellungen, direkte lokale Sicherung und Hilfe.
+
+## Symbolsuche
+
+Gemeinsame Quelle ist `GET /api/market/search?q=…&limit=…`. Der Server fragt die
+externe Companion-Suche und den lokalen PostgreSQL-Instrumentenkatalog
+(`market_instrument_catalog`, Migration 0009) parallel ab, führt Ergebnisse
+zusammen und bewertet lokale Treffer nach Ticker, Firmenname, Token-Präfix und
+kleinen Tippfehlern. Bei fehlender/fehlerhafter/ratenbegrenzter externer Quelle
+liefert er lokale Treffer mit `degraded: true` und `message`; ohne lokale
+Treffer bleibt der echte Fehlerstatus erhalten. Kopfpalette, Vela-Suche,
+Watchlist, Vergleich, Symbolseite und Dashboard nutzen denselben Hook mit
+Debounce, AbortController/Sequenzschutz gegen Races, Pfeiltasten/Home/End/Enter
+und sichtbarem Fehler-/Retry-Zustand. Das aktiv gewählte Chart-Symbol wird über
+`onActiveSymbol` an die Kopfpalette und als `selectedSymbol` an die Suchdialoge
+weitergegeben.
+
+## Kurshistorie in PostgreSQL
+
+`db/migrations/0009_market_history.sql` ergänzt `market_bars`,
+`market_history_state`, `market_history_windows`, `market_history_gaps` und
+`market_instrument_catalog`. Der Cache-Schlüssel umfasst Provider, Feed,
+Adjustment, Symbol und Intervall. `adjustment` ist `split` (Alpaca, auch
+Insights-Standard; explizites `ALPACA_ADJUSTMENT` überschreibt und wird in der
+Quelle benannt) oder `unverified` (yfinance `auto_adjust=False` belegt keine
+fehlende Splitbereinigung; es wird keine zweite Anpassung angewandt) bzw.
+ausdrücklich `raw`.
+
+- `GET /api/market/bars` nutzt für D/W/M die Historie: frische Abdeckung wird
+  aus PostgreSQL beantwortet; fehlende Bereiche oder ein veralteter Tail werden
+  beim Anbieter geholt und per Upsert gespeichert. Tail-Frische ist über
+  `MARKET_HISTORY_TAIL_TTL_SEC` (Standard 60 s) begrenzt; `live=1` erzwingt
+  eine Tail-Aktualisierung für das Chart-Polling. `full=1` liefert alle
+  gespeicherten Bars. Ein fehlgeschlagener Refresh darf vorhandene Bars mit
+  `stale: true` und `lastFetchAt` des letzten Erfolgs ausliefern; ohne Cache
+  bleibt es beim Fehler. `last_success_at`/`last_fetched_at` werden nie durch
+  einen Fehlversuch vorgerückt.
+- `GET /api/market/history?symbol=…&interval=D|W|M` liefert Abdeckung,
+  Baranzahl, frühesten/spätesten Bar, Backfill-Zustand, Tail-Frische und
+  Kandidatenlücken. `POST /api/market/history/backfill` lädt gestaffelt einen
+  weiteren älteren Abschnitt (D: 5 Jahre, W: 10, M: 20) bis zur Erstnotiz
+  (oder leerer älterer Fenster) und liefert ehrliche Zähler ohne erfundenen
+  Fortschrittsprozent. Anbieterlimits: Alpaca max. 10.000 Bars je Seite,
+  yfinance Companion max. 5.000 je Aufruf; Fenster bleiben darunter.
+- Ein Provider-Limit wird beim Abriß nicht als Abdeckung ausgegeben: Beginnt ein geliefertes Fenster wegen des Limits später als angefragt, gilt die erste gelieferte Bar als untere Abdeckungsgrenze; der Backfill setzt exakt dort an und läuft weiter, statt Lücken zu überspringen. Gleichzeitige identische Loads teilen sich ein Promise (`inflightLoads`);
+  Schreib-/Backfill-Operationen je Quelle werden serialisiert; Fenster werden
+  in `market_history_windows` protokolliert, Lücken als Kandidaten in
+  `market_history_gaps`. Rate-Limits (HTTP 429) werden mit `Retry-After`
+  beantwortet und als Fehlerzustand mit Retry angeboten.
+- Orderprüfung: `/api/market/quote` bleibt ein Live-Abruf ohne DB- oder
+  Historien-Fallback. `alpacaQuote`/`loadQuote` erhalten den Vortag; die
+  Finanzprüfung lehnt weiterhin verzögerte, Ersatz- und veraltete Kurse ab.
+  Die Insights-Vortags-/Periodenberechnung nutzt Börsen-Handelstage über
+  `tradingDate` (z. B. Xetra `.DE` in `Europe/Berlin`) statt UTC-Kalendertage.
+- Chart-Ladeanzeige: dezente, nicht blockierende Linienanimation für Erstabruf
+  und gestaffeltes Nachladen mit echten Barzahlen/frühestem Datum, reduzierter
+  Bewegung unter `prefers-reduced-motion`, Fehlerhinweis mit Retry. Der Chart
+  bleibt währenddessen bedienbar.
+
+## Isolierter Testbetrieb / Browse-Hinweis
+
+Für einen isolierten Lauf ohne Veröffentlichung:
+
+```sh
+APP_ORIGIN=http://<browser-erreichbare-adresse>:8080 \
+PGHOST=/pfad/zum/socket PGPORT=<port> PGDATABASE=<testdb> PGUSER=<user> \
+node apps/api/dist/server.mjs
+```
+
+Der Server bindet auf `0.0.0.0:8080` und akzeptiert nur den exakten Host aus
+`APP_ORIGIN`. Im aktuellen Entwicklungscontainer ist `172.28.0.2:8080` vom
+Browse-Browser nicht erreichbar (`ERR_ADDRESS_UNREACHABLE`); `127.0.0.1:8080`
+des Browsers ist ein anderer Host (`ERR_CONNECTION_REFUSED`). Für eine
+Browse-Abnahme muss derselbe Build auf einem vom Browser aus erreichbaren Host
+laufen (z. B. direkt auf dem Browser-Host oder über eine private
+Container-Portfreigabe auf der Host-IP) und `APP_ORIGIN` exakt diese Adresse
+sein. Kein öffentlicher Tunnel, keine produktiven Zugriffe.

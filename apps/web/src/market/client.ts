@@ -2,6 +2,8 @@ import type { Profile, Screen } from "@tapebell/contracts";
 import type {
   FeedEvent,
   FeedStatus,
+  HistoryBackfillResponse,
+  HistoryStatusResponse,
   InstrumentMeta,
   InstrumentRecord,
   ProbeResult,
@@ -18,6 +20,7 @@ export class MarketError extends Error {
   readonly code: string;
   readonly reason: string;
   readonly body: Record<string, unknown> | null;
+  readonly retryAfterSec: number | null;
 
   constructor(
     status: number,
@@ -25,6 +28,7 @@ export class MarketError extends Error {
     reason: string,
     message: string,
     body: Record<string, unknown> | null = null,
+    retryAfterSec: number | null = null,
   ) {
     super(message);
     this.name = "MarketError";
@@ -32,6 +36,7 @@ export class MarketError extends Error {
     this.code = code;
     this.reason = reason;
     this.body = body;
+    this.retryAfterSec = retryAfterSec;
   }
 }
 
@@ -89,12 +94,18 @@ export async function marketRequest<T>(
     const reason = typeof payload?.reason === "string" ? payload.reason : "";
     const message =
       DEFAULT_MESSAGES[code] ?? `Dienst nicht verfügbar (${response.status})`;
+    const retryRaw = Number(response.headers.get("Retry-After"));
+    const retryAfterSec =
+      response.status === 429 && Number.isFinite(retryRaw) && retryRaw > 0
+        ? Math.min(3600, Math.ceil(retryRaw))
+        : null;
     throw new MarketError(
       response.status,
       code,
       reason,
       `${message}${reason ? ` (${reason})` : ""}`,
       payload,
+      retryAfterSec,
     );
   }
   return parsed as T;
@@ -158,6 +169,41 @@ export function saveProviders(body: {
 
 export function probeProvider(provider: "alpaca" | "yfinance") {
   return marketRequest<ProbeResult>("market/providers/probe", { provider });
+}
+
+export function getHistory(
+  symbol: string,
+  interval = "D",
+  provider?: string,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    symbol: symbol.trim().toUpperCase(),
+    interval,
+  });
+  if (provider) params.set("provider", provider);
+  return marketRequest<HistoryStatusResponse>(
+    `market/history?${params.toString()}`,
+    undefined,
+    signal,
+  );
+}
+
+export function backfillHistory(
+  symbol: string,
+  interval = "D",
+  provider?: string,
+  signal?: AbortSignal,
+) {
+  return marketRequest<HistoryBackfillResponse>(
+    "market/history/backfill",
+    {
+      symbol: symbol.trim().toUpperCase(),
+      interval,
+      ...(provider ? { provider } : {}),
+    },
+    signal,
+  );
 }
 
 export function getFeedStatus(

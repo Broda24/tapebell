@@ -360,7 +360,9 @@ def fetch_bars(
         "symbol": sym,
         "feed": "yfinance",
         "currency": currency,
-        "adjustment": "raw",
+        # auto_adjust=False alone does not prove that splits are unadjusted;
+        # label the price basis as unverified and never apply a second adjustment.
+        "adjustment": "unverified",
         "delayed": True,
         "fetchedAt": _now_ms(),
         "bars": rows,
@@ -584,7 +586,7 @@ FINANCIAL_LABELS: dict[str, list[str]] = {
         "Net Income Common Stockholders",
         "Net Income From Continuing Operation Net Minority Interest",
     ],
-    "epsDiluted": ["Diluted EPS", "Basic EPS"],
+    "epsDiluted": ["Diluted EPS"],
     "totalAssets": ["Total Assets"],
     "totalLiabilities": ["Total Liabilities Net Minority Interest", "Total Liabilities"],
     "totalEquity": ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"],

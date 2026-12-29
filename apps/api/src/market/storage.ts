@@ -3,6 +3,7 @@ import type { Result } from "../database";
 import { fail, json, objectBody } from "./http";
 import { parseSymbol, WORKSPACE_ID_RE } from "./validate";
 import { SYMBOL_RE } from "./validate";
+import { upsertCatalogEntries } from "./search";
 
 const MAX_DOCUMENT_BYTES = 524_288;
 const TEMPLATE_LIMIT = 20;
@@ -400,6 +401,20 @@ export async function saveInstrument(
       selectedAt,
     )
     .run();
+  await upsertCatalogEntries(ctx, [
+    {
+      symbol,
+      exchange: exchange ?? "",
+      exchangeCode: exchange,
+      name,
+      currency,
+      assetClass,
+      quoteType: assetClass,
+      provider,
+      providerSymbol,
+      source,
+    },
+  ]);
   return json({
     instrument: {
       instrumentId,

@@ -20,6 +20,7 @@ export interface FeatureProps {
   simulation?: SimulationContext;
   go: (page: Screen, symbol?: string, simulation?: SimulationContext) => void;
   commit: (profile: Profile) => Promise<boolean>;
+  onActiveSymbol?: (symbol: string) => void;
 }
 export type Bar = {
   time: number;
@@ -35,6 +36,8 @@ export type Series = {
   currency: string;
   delayed: boolean;
   bars: Bar[];
+  stale?: boolean;
+  history?: unknown;
 };
 export async function api<T>(
   path: string,

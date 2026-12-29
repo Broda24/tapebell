@@ -543,8 +543,10 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                     {status.adjustment === "split"
                       ? "split-bereinigt (Alpaca)"
                       : status.adjustment === "raw"
-                        ? "Rohkurse, nicht bereinigt (yfinance)"
-                        : "—"}
+                        ? "Rohkurse, ausdrücklich unangepasst"
+                        : status.adjustment === "unverified"
+                          ? "Preisbasis nicht verifiziert (yfinance, keine doppelte Anpassung)"
+                          : "—"}
                   </dd>
                 </div>
               </dl>

@@ -421,7 +421,6 @@ export function StatusBadges({ status }: { status: AssistantStatus }) {
       <Badge tone={status.settings.mcpEnabled ? "ok" : "neutral"}>
         MCP: {status.settings.mcpEnabled ? "Opt-in aktiv" : "aus (Opt-in)"}
       </Badge>
-      <Badge tone="info">Nur Paper</Badge>
       <Badge tone="neutral">
         KI-Kontingent {status.ai.used}/{status.ai.dailyLimit}
       </Badge>

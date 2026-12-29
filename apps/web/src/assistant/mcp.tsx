@@ -499,7 +499,6 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
         {data && <StatusBadges status={data} />}
         {!data && (
           <>
-            <Badge tone="info">Nur Paper</Badge>
             <Badge tone="neutral">Opt-in erforderlich</Badge>
           </>
         )}
@@ -815,7 +814,7 @@ export default function McpPage({ p }: Pick<FeatureProps, "p">) {
                               Ein Vorschlagsrecht erlaubt nur offene
                               Freigabevorschläge. Die Übergabe an die
                               Orderprüfung braucht eine Einzelfreigabe; eine
-                              direkte Order- oder Simulationsausführung gibt es
+                              direkte Order- oder Ausführungsfunktion gibt es
                               nicht.
                             </small>
                           </div>

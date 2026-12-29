@@ -140,7 +140,7 @@ export async function companionHealth(
 export interface CompanionBars {
   bars: Bar[];
   currency: string | null;
-  adjustment: "raw" | "split";
+  adjustment: "raw" | "split" | "unverified";
   received: number;
   invalidDropped: number;
   duplicatesDropped: number;
@@ -183,7 +183,12 @@ export async function companionBars(
     data: {
       bars: normalized.bars,
       currency: text(body.currency, 12)?.toUpperCase() ?? null,
-      adjustment: body.adjustment === "split" ? "split" : "raw",
+      adjustment:
+        body.adjustment === "split"
+          ? "split"
+          : body.adjustment === "raw"
+            ? "raw"
+            : "unverified",
       received: normalized.received,
       invalidDropped: normalized.invalidDropped,
       duplicatesDropped: normalized.duplicatesDropped,

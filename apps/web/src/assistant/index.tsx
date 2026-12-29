@@ -353,12 +353,11 @@ function CopilotPage({
     <div className="assistant assistant-copilot">
       <PageHeader
         title="KI-Copilot"
-        subtitle="Chart erklären und Pine-Entwürfe vorbereiten. Opt-in, nur Paper, keine Orderausführung."
+        subtitle="Chart erklären und Pine-Entwürfe vorbereiten. Opt-in, keine Orderausführung."
       >
         {data && <StatusBadges status={data} />}
         {!data && (
           <>
-            <Badge tone="info">Nur Paper</Badge>
             <Badge tone="neutral">Opt-in erforderlich</Badge>
           </>
         )}
@@ -968,7 +967,7 @@ function CopilotPage({
                           <dt>Orderentwurf</dt>
                           <dd>
                             {order.symbol} · {order.side} · {order.orderType} ·{" "}
-                            {order.price} · Menge {order.quantity} · Paper
+                            {order.price} · Menge {order.quantity} · Entwurf
                           </dd>
                           <dt>Freigabe-ID</dt>
                           <dd>
@@ -983,7 +982,7 @@ function CopilotPage({
                         <p className="assistant-privacy-note">
                           Der Vorschlag ist unverbindlich. Erst nach
                           Einzelfreigabe und Übergabe an die Orderprüfung kann
-                          die Paper-Simulation den Entwurf erneut prüfen.
+                          die Orderprüfung den Entwurf erneut prüfen.
                         </p>
                       </div>
                     )}
@@ -1070,7 +1069,6 @@ export default function Assistant(props: FeatureProps) {
   return (
     <div className="assistant">
       <PageHeader title="Assistent" subtitle="Keine Ansicht zugeordnet.">
-        <Badge tone="info">Nur Paper</Badge>
       </PageHeader>
       <section className="assistant-card">
         <p>Für diese Ansicht ist keine Assistentenfunktion zugeordnet.</p>

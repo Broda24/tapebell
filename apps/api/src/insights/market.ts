@@ -49,13 +49,15 @@ export function alpacaConfig(ctx: Context): AlpacaConfig | null {
   const feed = (
     ["iex", "sip", "delayed_sip", "otc"].includes(rawFeed) ? rawFeed : "iex"
   ) as AlpacaConfig["feed"];
+  // Default to split-adjusted prices, matching the market chart route. An
+  // explicit ALPACA_ADJUSTMENT still overrides and is named in the source.
   const rawAdjustment = (
-    envValue(ctx, "ALPACA_ADJUSTMENT") ?? "all"
+    envValue(ctx, "ALPACA_ADJUSTMENT") ?? "split"
   ).toLowerCase();
   const adjustment = (
     ["raw", "split", "dividend", "all"].includes(rawAdjustment)
       ? rawAdjustment
-      : "all"
+      : "split"
   ) as AlpacaConfig["adjustment"];
   const delayed =
     feed === "iex"
@@ -325,7 +327,38 @@ async function mapLimit<T, R>(
 /* Quotes                                                              */
 /* ------------------------------------------------------------------ */
 
-function parseAlpacaSnapshotQuote(
+/** Exchange-local time zone for trading-day comparisons (no UTC day drift). */
+export function exchangeTimeZoneForSymbol(symbol: string): string {
+  const s = symbol.trim().toUpperCase();
+  if (/\.(DE|F|SG|MI|PA|AS|BR|MC|VI|BE)$/.test(s)) return "Europe/Berlin";
+  if (s.endsWith(".LS")) return "Europe/Lisbon";
+  if (s.endsWith(".L")) return "Europe/London";
+  if (s.endsWith(".SW") || s.endsWith(".VX")) return "Europe/Zurich";
+  if (s.endsWith(".TO")) return "America/Toronto";
+  if (s.endsWith(".NS") || s.endsWith(".BO")) return "Asia/Kolkata";
+  if (s.endsWith(".KS")) return "Asia/Seoul";
+  if (s.endsWith(".TW")) return "Asia/Taipei";
+  if (s.endsWith(".SS") || s.endsWith(".SZ")) return "Asia/Shanghai";
+  if (s.endsWith(".HK")) return "Asia/Hong_Kong";
+  if (s.endsWith(".T")) return "Asia/Tokyo";
+  if (s.endsWith(".AX")) return "Australia/Sydney";
+  return "America/New_York";
+}
+
+export function tradingDate(ms: number, symbol: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: exchangeTimeZoneForSymbol(symbol),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+export function parseAlpacaSnapshotQuote(
   symbol: string,
   raw: Record<string, unknown>,
   cfg: AlpacaConfig,
@@ -364,7 +397,7 @@ function parseAlpacaSnapshotQuote(
     feed: cfg.feed,
     delayed: cfg.delayed,
     currency: "USD",
-    source: `Alpaca (${cfg.feed})`,
+    source: `Alpaca (${cfg.feed}, ${cfg.adjustment})`,
   };
 }
 
@@ -519,13 +552,23 @@ async function internalQuote(
     typeof rec.currency === "string"
       ? rec.currency.toUpperCase().slice(0, 12)
       : null;
+  const rawPreviousClose = finiteNumber(rec.previousClose);
+  const previousClose =
+    rawPreviousClose !== null && rawPreviousClose > 0
+      ? rawPreviousClose
+      : null;
+  const change = previousClose !== null ? price - previousClose : null;
+  const changePercent =
+    change !== null && previousClose !== null && previousClose > 0
+      ? (change / previousClose) * 100
+      : null;
   return {
     quote: {
       symbol,
       price,
-      previousClose: null,
-      change: null,
-      changePercent: null,
+      previousClose,
+      change,
+      changePercent,
       bid: finiteNumber(rec.bid),
       ask: finiteNumber(rec.ask),
       time,
@@ -590,7 +633,7 @@ export async function fetchQuotes(
       quotes,
       failed,
       omitted,
-      source: `Alpaca (${cfg.feed})`,
+      source: `Alpaca (${cfg.feed}, ${cfg.adjustment})`,
       configured: true,
       ok: Object.keys(quotes).length > 0,
       asOf,
@@ -794,7 +837,7 @@ async function alpacaBars(
 async function companionDailyBarsForSymbol(
   ctx: Context,
   symbol: string,
-): Promise<{ bars: DailyBar[]; message?: string }> {
+): Promise<{ bars: DailyBar[]; message?: string; currency?: string | null }> {
   const config = marketCompanionConfig(ctx);
   if (!config)
     return {
@@ -821,14 +864,14 @@ async function companionDailyBarsForSymbol(
     volume: bar.volume,
   }));
   return bars.length
-    ? { bars }
+    ? { bars, currency: result.data.currency }
     : { bars: [], message: "Keine Tagesbars geliefert." };
 }
 
 async function internalDailyBars(
   ctx: Context,
   symbol: string,
-): Promise<{ bars: DailyBar[]; message?: string }> {
+): Promise<{ bars: DailyBar[]; message?: string; currency?: string | null }> {
   if (symbol.startsWith("^")) return companionDailyBarsForSymbol(ctx, symbol);
   const result = await internalGetJson(
     ctx,
@@ -839,6 +882,10 @@ async function internalDailyBars(
   const root = asRecord(result.data);
   if (!root || !Array.isArray(root.bars))
     return { bars: [], message: "Ungültige Bars-Antwort." };
+  const currency =
+    typeof root.currency === "string"
+      ? root.currency.toUpperCase().slice(0, 12)
+      : null;
   const bars: DailyBar[] = [];
   for (const entry of root.bars) {
     const rec = asRecord(entry);
@@ -868,6 +915,7 @@ async function internalDailyBars(
   bars.sort((a, b) => a.time - b.time);
   return {
     bars: bars.filter((bar, i) => i === 0 || bar.time !== bars[i - 1].time),
+    currency,
   };
 }
 
@@ -990,14 +1038,16 @@ export async function fetchDailyBars(
  * do we step back to the bar before it.
  */
 function previousCloseForQuote(
+  symbol: string,
   quoteTime: number | null,
   bars: DailyBar[],
 ): number | null {
   if (!bars.length) return null;
   if (quoteTime !== null) {
-    const quoteDay = isoDate(quoteTime);
+    const quoteDay = tradingDate(quoteTime, symbol);
     for (let index = bars.length - 1; index >= 0; index -= 1) {
-      if (isoDate(bars[index]!.time) < quoteDay) return bars[index]!.close;
+      if (tradingDate(bars[index]!.time, symbol) < quoteDay)
+        return bars[index]!.close;
     }
   }
   return bars.length >= 2 ? bars[bars.length - 2]!.close : null;
@@ -1029,7 +1079,7 @@ export function finalizeQuotes(
     if (existing) {
       const quote: Quote = { ...existing };
       if (quote.previousClose === null && bars.length > 0) {
-        const previousClose = previousCloseForQuote(quote.time, bars);
+        const previousClose = previousCloseForQuote(symbol, quote.time, bars);
         const price = quote.price;
         if (price !== null && previousClose !== null && previousClose > 0) {
           quote.previousClose = previousClose;
@@ -1097,6 +1147,14 @@ export type FinanceSummary = {
   day: number | null;
   currency: string;
   positions: { symbol: string; quantity: number }[];
+  asOf: number | null;
+  dayBaseAsOf: number | null;
+  dayBaseValue: number | null;
+  source: string | null;
+  stale: boolean;
+  missing: string[];
+  notes: string[];
+  dayIncludesCashflows: boolean;
 };
 
 export async function fetchFinanceSummary(
@@ -1133,6 +1191,10 @@ export async function fetchFinanceSummary(
   }
   const value = finiteNumber(rec.value);
   const day = finiteNumber(rec.day);
+  const stringList = (raw: unknown): string[] =>
+    Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === "string").slice(0, 50)
+      : [];
   return {
     ok: true,
     summary: {
@@ -1140,6 +1202,14 @@ export async function fetchFinanceSummary(
       day: rec.day === null ? null : day,
       currency,
       positions,
+      asOf: finiteNumber(rec.asOf),
+      dayBaseAsOf: finiteNumber(rec.dayBaseAsOf),
+      dayBaseValue: finiteNumber(rec.dayBaseValue),
+      source: typeof rec.source === "string" ? rec.source : null,
+      stale: rec.stale === true,
+      missing: stringList(rec.missing),
+      notes: stringList(rec.notes),
+      dayIncludesCashflows: rec.dayIncludesCashflows === true,
     },
   };
 }
@@ -1155,6 +1225,9 @@ export type PerformancePayload = {
   range: string;
   currency: string | null;
   benchmark: string;
+  benchmarkCurrency: string | null;
+  benchmarkComparable: boolean | null;
+  benchmarkNote: string | null;
   method: string | null;
   unit: "percent" | "value" | null;
   series: PerformancePoint[];
@@ -1176,7 +1249,10 @@ async function benchmarkSeries(
   ctx: Context,
   benchmark: string,
   fromMs: number,
-): Promise<{ ok: true; bars: BenchmarkBar[] } | { ok: false; reason: string }> {
+): Promise<
+  | { ok: true; bars: BenchmarkBar[]; currency: string | null }
+  | { ok: false; reason: string }
+> {
   const result = await internalDailyBars(ctx, benchmark);
   if (!result.bars.length) {
     return {
@@ -1194,7 +1270,7 @@ async function benchmarkSeries(
       reason: `Benchmark-Bars ${benchmark} enthalten keine Kurse im Zeitraum.`,
     };
   }
-  return { ok: true, bars };
+  return { ok: true, bars, currency: result.currency ?? null };
 }
 
 /**
@@ -1214,15 +1290,20 @@ export async function fetchPortfolioPerformance(
     range,
     currency: null,
     benchmark,
+    benchmarkCurrency: null,
+    benchmarkComparable: null,
+    benchmarkNote: null,
     method: null,
     unit: "percent",
     series: [],
     source: "finance_valuations + market.bars",
     reason: null,
   };
-  const days = RANGE_DAYS[range] ?? 31;
   const now = Date.now();
-  const fromMs = now - days * DAY_MS;
+  const fromMs =
+    range === "YTD"
+      ? Date.UTC(new Date(now).getUTCFullYear(), 0, 1)
+      : now - (RANGE_DAYS[range] ?? 31) * DAY_MS;
   let rows: { as_of: number; currency: string; value: string }[] = [];
   try {
     const query = await ctx.db
@@ -1264,38 +1345,61 @@ export async function fetchPortfolioPerformance(
       reason: bench.reason,
     };
   }
-  const closeOnOrBefore = (time: number): number | null => {
-    const day = isoDate(time);
-    let found: number | null = null;
-    for (const bar of bench.bars) {
-      if (isoDate(bar.time) <= day) found = bar.close;
-      else break;
-    }
-    return found;
-  };
+  const benchmarkCurrency = bench.currency
+    ? bench.currency.toUpperCase()
+    : null;
+  const benchmarkComparable =
+    benchmarkCurrency !== null &&
+    benchmarkCurrency === currency.toUpperCase();
+  const benchmarkNote = benchmarkComparable
+    ? null
+    : `Benchmark ${benchmark} notiert in ${benchmarkCurrency ?? "unbekannter Währung"}, Depotbasis ist ${currency}; der Benchmark ist nicht währungsbereinigt und daher nicht vergleichbar (Reihe ausgeblendet).`;
+  // Benchmark closes are matched by exact trading day only. Carrying an older
+  // close forward across missing intermediate bars would display a false flat
+  // development; such points stay null instead.
+  const benchmarkCloseByDay = new Map<string, number>();
+  for (const bar of bench.bars) {
+    benchmarkCloseByDay.set(tradingDate(bar.time, benchmark), bar.close);
+  }
+  const closeOnDay = (time: number): number | null =>
+    benchmarkCloseByDay.get(new Date(time).toISOString().slice(0, 10)) ?? null;
   const baseValue = deduped[0].value;
-  const baseBench = closeOnOrBefore(deduped[0].time) ?? bench.bars[0].close;
+  const baseBench = closeOnDay(deduped[0].time);
+  if (benchmarkComparable && baseBench === null) {
+    return {
+      ...base,
+      benchmarkCurrency,
+      benchmarkComparable,
+      benchmarkNote,
+      method:
+        "Veränderung der Depotbewertung inkl. Zahlungsflüsse, keine Rendite.",
+      reason: `Benchmark ${benchmark} hat am ersten Bewertungstag (${new Date(deduped[0].time).toISOString().slice(0, 10)}) keinen Kurs; fehlende Bars werden nicht als flache Entwicklung dargestellt.`,
+    };
+  }
   const series: PerformancePoint[] = deduped.map((item) => {
-    const benchClose = closeOnOrBefore(item.time);
+    const benchClose = closeOnDay(item.time);
     return {
       time: item.time,
       portfolio: (item.value / baseValue - 1) * 100,
       benchmark:
-        benchClose !== null ? (benchClose / baseBench - 1) * 100 : null,
+        benchmarkComparable && baseBench !== null && benchClose !== null
+          ? (benchClose / baseBench - 1) * 100
+          : null,
     };
   });
-  if (series.every((point) => point.benchmark === null)) {
-    return {
-      ...base,
-      reason: `Benchmark ${benchmark} hat keine passenden Kurse zu den Bewertungstagen.`,
-    };
-  }
   return {
     available: true,
     range,
     currency,
     benchmark,
-    method: `Indexiert in % (Start = 0 %): ${deduped.length} Depotbewertungen aus finance_valuations gegen ${benchmark}-Schlusskurse; keine Dividenden-/Cash-Anpassung, keine Schätzung aus aktuellen Positionen.`,
+    benchmarkCurrency,
+    benchmarkComparable,
+    benchmarkNote,
+    method: `Veränderung der Depotbewertung inkl. Zahlungsflüsse, keine Rendite (Indexiert in %, Start = 0 %): ${deduped.length} Depotbewertungen aus finance_valuations${
+      benchmarkComparable
+        ? ` gegen ${benchmark}-Schlusskurse`
+        : `; Benchmark ${benchmark} wegen Währungsabweichung nicht dargestellt`
+    }; keine Dividenden-/Cash-Anpassung, keine Schätzung aus aktuellen Positionen.`,
     unit: "percent",
     series,
     source: "finance_valuations + market.bars",

@@ -21,7 +21,6 @@ import {
   PanelsTopLeft,
   Search,
   Settings,
-  ShieldCheck,
   Sparkles,
   UserRound,
 } from "lucide-react";
@@ -36,6 +35,8 @@ import {
 import { Button, Tool, Modal, Signet } from "@tapebell/ui";
 import type { FeatureProps } from "./feature";
 import { ProfilePage } from "./Profile";
+import { canonicalLocationHash, resolveLocation, routeFor } from "./routes";
+import { useSymbolSearch } from "./symbolSearch";
 import * as store from "./storage";
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/jetbrains-mono/wght.css";
@@ -101,18 +102,17 @@ const primary: {
   to: Screen;
   match: Screen[];
 }[] = [
-  { id: "heute", label: "Heute", to: "D00", match: ["D00"] },
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    to: "D00",
+    match: ["D00", "D08", "D25", "D26", "D27"],
+  },
   {
     id: "charts",
     label: "Charts",
     to: "D01",
     match: ["D01", "D02", "D03", "D04", "D05"],
-  },
-  {
-    id: "maerkte",
-    label: "Märkte",
-    to: "D08",
-    match: ["D08", "D25", "D26", "D27"],
   },
   { id: "screener", label: "Screener", to: "D09", match: ["D09"] },
   { id: "portfolio", label: "Portfolio", to: "D13", match: ["D13", "D24"] },
@@ -140,11 +140,18 @@ function areaFor(page: Screen) {
   if (copilotPages.includes(page)) return "copilot";
   return primary.find((item) => item.match.includes(page))?.id;
 }
-function go(route: Screen) {
-  location.hash = route;
+function go(target: Screen) {
+  location.hash = routeFor(target);
 }
-function route(fallback: Screen) {
-  return screenIds.find((s) => s === location.hash.slice(1)) ?? fallback;
+function assetKindLabel(value: string | null): string {
+  const key = (value ?? "").toUpperCase();
+  if (key === "EQUITY") return "Aktie";
+  if (key === "ETF") return "ETF";
+  if (key === "MUTUALFUND") return "Fonds";
+  if (key === "INDEX") return "Index";
+  if (key === "CRYPTOCURRENCY") return "Krypto";
+  if (key === "CURRENCY") return "Devisen";
+  return value ?? "Instrument";
 }
 function usePopover() {
   const [open, setOpen] = useState(false);
@@ -191,94 +198,171 @@ function Palette({
   close,
   page,
   navigate,
+  currentSymbol,
+  profileReady,
 }: {
   close: () => void;
   page: Screen;
   navigate: FeatureProps["go"];
+  currentSymbol: string;
+  profileReady: boolean;
 }) {
   const [query, filter] = useState("");
   const [active, setActive] = useState(0);
   const results = useRef<HTMLDivElement>(null);
-  const needle = query.trim();
+  const needle = query.trim().replace(/^\$/, "");
   const folded = needle.toLowerCase();
-  const matches = screenIds.filter((s) =>
-    `${screens[s]} ${s === "D20" ? "Datenquellen" : s === "D22" ? "Profil" : ""}`
+  const search = useSymbolSearch(needle, 12);
+  const matches = screenIds.filter((s) => {
+    if (s === "D08") return false;
+    if (s === "D23" && profileReady) return false;
+    const label =
+      s === "D20"
+        ? "Datenquellen"
+        : s === "D22"
+          ? "Einstellungen Profil"
+          : s === "D23"
+            ? "Einrichtung"
+            : screens[s];
+    if (!folded) return true;
+    return label
       .toLowerCase()
-      .includes(folded),
-  );
-  const symbol = needle.replace(/^\$/, "").toUpperCase();
-  const symbolCandidate = /^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/.test(symbol);
-  const actions: {
-    key: string;
-    run: () => void;
-    content: ReactNode;
-    hint: ReactNode;
-  }[] = [
-    ...matches.map((s) => ({
-      key: s,
-      run: () => {
-        close();
-        go(s);
-      },
-      content: s === "D20" ? "Datenquellen" : screens[s],
-      hint:
-        page === s ? (
-          <small>Aktuell</small>
-        ) : (
-          <ArrowUpRight aria-hidden="true" />
+      .split(/\s+/)
+      .some((word) => word.startsWith(folded)) || label.toLowerCase() === folded;
+  });
+  const screenActions = matches.map((s) => ({
+    key: s,
+    run: () => {
+      close();
+      go(s);
+    },
+    content: (
+      <span className="result-screen">
+        {s === "D20"
+          ? "Datenquellen"
+          : s === "D22"
+            ? "Einstellungen"
+            : s === "D23"
+              ? "Einrichtung"
+              : screens[s]}
+      </span>
+    ),
+    hint:
+      page === s ? (
+        <small>Aktuell</small>
+      ) : (
+        <ArrowUpRight aria-hidden="true" />
+      ),
+  }));
+  const symbolActions = needle
+    ? search.results.map((result) => ({
+        key: `sym-${result.exchangeCode ?? result.exchange ?? ""}:${result.symbol}`,
+        run: () => {
+          close();
+          navigate("D01", result.symbol);
+        },
+        content: (
+          <span className="result-symbol">
+            <strong>{result.symbol}</strong>
+            <span className="result-name">
+              {result.name ?? "Name unbekannt"}
+            </span>
+            <small>
+              {result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt"}{" "}
+              · {result.currency ?? "Währung unbekannt"} ·{" "}
+              {assetKindLabel(result.quoteType ?? result.assetClass)}
+              {result.source === "local" ? " · lokal" : ""}
+            </small>
+          </span>
         ),
-    })),
-    ...(symbolCandidate
-      ? [
-          {
-            key: `symbol-${symbol}`,
-            run: () => {
-              close();
-              navigate("D01", symbol);
-            },
-            content: (
-              <span className="result-symbol">
-                <strong>{symbol}</strong> in Charts öffnen
-              </span>
-            ),
-            hint: <ArrowUpRight aria-hidden="true" />,
-          },
-        ]
-      : []),
-  ];
+        hint:
+          result.symbol === currentSymbol ? (
+            <small>Aktiv</small>
+          ) : (
+            <ArrowUpRight aria-hidden="true" />
+          ),
+      }))
+    : [];
+  const actions = [...screenActions, ...symbolActions];
+  const activeIndex = actions.length
+    ? Math.min(active, actions.length - 1)
+    : 0;
   useEffect(() => {
-    results.current?.children[active]?.scrollIntoView({ block: "nearest" });
-  }, [active, query]);
+    setActive(0);
+  }, [query]);
+  useEffect(() => {
+    results.current?.children[activeIndex]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [activeIndex, query, actions.length]);
   return (
     <Modal title="Befehl oder Symbol" close={close}>
       <div className="view-search">
         <Search aria-hidden="true" />
         <input
-          placeholder="Ansicht oder Symbol suchen …"
-          aria-label="Ansicht oder Symbol suchen"
+          placeholder="Symbol, Firma oder Ansicht suchen …"
+          aria-label="Symbol, Firma oder Ansicht suchen"
           role="combobox"
           aria-expanded="true"
           aria-controls="view-results"
-          aria-activedescendant={actions.length ? `view-${active}` : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            actions.length ? `view-${activeIndex}` : undefined
+          }
           value={query}
+          autoFocus
+          maxLength={64}
           onChange={(e) => {
             filter(e.target.value);
             setActive(0);
           }}
           onKeyDown={(e) => {
-            if (!actions.length || e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") actions[active].run();
+            if (e.nativeEvent.isComposing) return;
+            if (!actions.length) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              actions[activeIndex]?.run();
+            }
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               setActive(
                 (i) =>
-                  (i + (e.key === "ArrowDown" ? 1 : -1) + actions.length) %
+                  (Math.min(i, actions.length - 1) +
+                    (e.key === "ArrowDown" ? 1 : -1) +
+                    actions.length) %
                   actions.length,
               );
+            }
+            if (e.key === "Home") {
+              e.preventDefault();
+              setActive(0);
+            }
+            if (e.key === "End") {
+              e.preventDefault();
+              setActive(actions.length - 1);
             }
           }}
         />
       </div>
+      {needle && (
+        <div className="results-status" aria-live="polite">
+          {search.loading && <span role="status">Symbolsuche läuft …</span>}
+          {!search.loading && search.error && (
+            <span role="alert" className="market-search-error">
+              {search.error}{" "}
+              <Button type="button" onClick={search.retry}>
+                Erneut versuchen
+              </Button>
+            </span>
+          )}
+          {!search.loading && !search.error && search.degraded && (
+            <span>
+              {search.message ??
+                "Externe Suche nicht verfügbar – lokale Instrumente als Fallback."}
+            </span>
+          )}
+        </div>
+      )}
       <div
         ref={results}
         id="view-results"
@@ -292,7 +376,8 @@ function Palette({
             id={`view-${i}`}
             role="option"
             tabIndex={-1}
-            aria-selected={active === i}
+            aria-selected={activeIndex === i}
+            onMouseEnter={() => setActive(i)}
             onClick={action.run}
           >
             {action.content}
@@ -300,11 +385,18 @@ function Palette({
           </Button>
         ))}
       </div>
-      {!actions.length && (
-        <p role="status">
-          Keine passende Ansicht und kein gültiges Symbol. Versuche einen
-          anderen Suchbegriff.
-        </p>
+      {needle &&
+        !search.loading &&
+        !search.error &&
+        search.searchedQuery &&
+        search.results.length === 0 &&
+        matches.length === 0 && (
+          <p role="status">
+            Keine passende Ansicht und kein Symbol für „{needle}“ gefunden.
+          </p>
+        )}
+      {!needle && !actions.length && (
+        <p role="status">Keine Ansicht gefunden.</p>
       )}
     </Modal>
   );
@@ -312,9 +404,18 @@ function Palette({
 function App({ initial }: { initial: Snapshot }) {
   const [data, setData] = useState(initial);
   const p = data.profile;
-  const [page, setPage] = useState(
-    p.ready ? route(p.start) : ("D23" as Screen),
-  );
+  const [page, setPage] = useState<Screen>(() => {
+    if (!initial.profile.ready) {
+      canonicalLocationHash("D23");
+      return "D23";
+    }
+    const resolved = resolveLocation(initial.profile.start);
+    if (resolved.screen === "D23") {
+      canonicalLocationHash("D00");
+      return "D00";
+    }
+    return resolved.screen;
+  });
   const dataRef = useRef(initial);
   const pageRef = useRef(page);
   const savingRef = useRef(false);
@@ -325,6 +426,7 @@ function App({ initial }: { initial: Snapshot }) {
   const [full, setFull] = useState(false);
   const [generation, refresh] = useState(0);
   const [chosen, select] = useState("");
+  const [activeSymbol, setActiveSymbol] = useState("");
   const [chartRequest, requestChart] = useState<{ symbol: string }>();
   const pending = useRef<{
     target: Screen;
@@ -344,7 +446,17 @@ function App({ initial }: { initial: Snapshot }) {
   }
   function applyRoute() {
     const current = dataRef.current.profile;
-    const next: Screen = current.ready ? route(current.start) : "D23";
+    let next: Screen;
+    if (!current.ready) {
+      next = "D23";
+      canonicalLocationHash("D23");
+    } else {
+      next = resolveLocation(current.start).screen;
+      if (next === "D23") {
+        next = "D00";
+        canonicalLocationHash("D00");
+      }
+    }
     setSimulation(
       pending.current?.target === next ? pending.current.data : undefined,
     );
@@ -353,16 +465,25 @@ function App({ initial }: { initial: Snapshot }) {
     showPage(next);
     showMenu(false);
   }
-  const navigate: FeatureProps["go"] = (target, symbol, data) => {
+  const navigate: FeatureProps["go"] = (rawTarget, symbol, data) => {
+    const target: Screen =
+      rawTarget === "D08" || (rawTarget as string) === "D00"
+        ? "D00"
+        : rawTarget;
     if (target === "D01" && symbol) requestChart({ symbol });
     pending.current = data ? { target, data } : null;
-    if (symbol) select(symbol);
-    if (location.hash === `#${target}`) applyRoute();
+    if (symbol) {
+      select(symbol);
+      setActiveSymbol(symbol.toUpperCase());
+    }
+    const href = routeFor(target);
+    if (location.hash === href) applyRoute();
     else go(target);
   };
   const Feature = page === "D22" || page === "D23" ? null : modules[page];
   const activeArea = areaFor(page);
   useEffect(() => {
+    applyRoute();
     const hash = () => applyRoute();
     const key = (e: KeyboardEvent) => {
       const current = dataRef.current.profile;
@@ -387,7 +508,7 @@ function App({ initial }: { initial: Snapshot }) {
     };
   }, []);
   useEffect(() => {
-    document.title = `${screens[page]} · TAPEBELL`;
+    document.title = `${page === "D00" ? "Dashboard" : screens[page]} · TAPEBELL`;
     document.querySelector("main")?.focus();
   }, [page]);
   // Menüs schließen, sobald die Ansicht wechselt.
@@ -439,7 +560,9 @@ function App({ initial }: { initial: Snapshot }) {
       applyData(next);
       if (pageRef.current === "D23" && profile.ready) {
         showPage("D00");
-        go("D00");
+        const href = routeFor("D00");
+        if (location.hash === href) applyRoute();
+        else go("D00");
       }
       if (profile.ready) notify("Lokal gespeichert");
       return true;
@@ -616,7 +739,7 @@ function App({ initial }: { initial: Snapshot }) {
               {primary.map((item) => (
                 <a
                   key={item.id}
-                  href={`#${item.to}`}
+                  href={routeFor(item.to)}
                   aria-current={activeArea === item.id ? "page" : undefined}
                 >
                   {item.label}
@@ -639,14 +762,6 @@ function App({ initial }: { initial: Snapshot }) {
                 <span>Symbol oder Befehl</span>
                 <kbd>Alt {p.shortcut.toUpperCase()}</kbd>
               </Button>
-              <span
-                className="paper-pill"
-                title="Paper-Modus · Keine Live-Orders"
-                aria-label="Paper-Modus, keine Live-Orders"
-              >
-                <i className="paper-dot" aria-hidden="true" />
-                Paper
-              </span>
               <Button
                 className="copilot-btn"
                 aria-current={activeArea === "copilot" ? "page" : undefined}
@@ -768,6 +883,7 @@ function App({ initial }: { initial: Snapshot }) {
                 go={navigate}
                 simulation={simulation}
                 commit={commit}
+                onActiveSymbol={setActiveSymbol}
               />
             </Suspense>
           </ModuleBoundary>
@@ -777,14 +893,15 @@ function App({ initial }: { initial: Snapshot }) {
         <div className="status-group">
           <span className="status-item status-online">
             <i className="status-dot" aria-hidden="true" />
-            Lokal gespeichert
+            Multi-Asset
           </span>
+          <span className="status-item">Desk 01</span>
           {p.ready && page !== "D23" && (
             <>
               <span className="status-sep" aria-hidden="true" />
               <a
                 className="sources-link"
-                href="#D20"
+                href={routeFor("D20")}
                 title="Datenquellen anzeigen"
               >
                 <Database aria-hidden="true" />
@@ -792,27 +909,20 @@ function App({ initial }: { initial: Snapshot }) {
               </a>
             </>
           )}
-          <span className="status-sep" aria-hidden="true" />
-          <span
-            className="paper-status"
-            title="Paper-Modus · Keine Live-Orders"
-          >
-            <ShieldCheck aria-hidden="true" />
-            <b>Nur Simulation</b>
-          </span>
         </div>
         <div className="status-group status-end">
           <a href="/NOTICE.txt" target="_blank" rel="noopener noreferrer">
-            Lizenzen
+            Vela™
           </a>
           <span className="status-sep" aria-hidden="true" />
-          <a
-            href="https://github.com/Broda24/tapebell/tree/v0.9.6"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            className="status-link"
+            onClick={() => showMenu(true)}
+            title={`Shortcuts (Alt + ${p.shortcut.toUpperCase()})`}
           >
-            Quellcode
-          </a>
+            Shortcuts ?
+          </button>
           <span className="status-sep" aria-hidden="true" />
           <span className="status-time">
             <Clock3 aria-hidden="true" />
@@ -825,6 +935,8 @@ function App({ initial }: { initial: Snapshot }) {
           page={page}
           close={() => showMenu(false)}
           navigate={navigate}
+          currentSymbol={activeSymbol || chosen || p.watchlist[0] || ""}
+          profileReady={p.ready}
         />
       )}
       {notice && (

@@ -244,7 +244,7 @@ export async function handle(ctx: Context): Promise<Response> {
     if (head === "performance") {
       if (method !== "GET") return methodNotAllowed(["GET"]);
       const rangeRaw = ctx.url.searchParams.get("range") ?? "1M";
-      const range = ["1W", "1M", "3M", "6M", "1Y"].includes(rangeRaw)
+      const range = ["1W", "1M", "3M", "6M", "1Y", "YTD"].includes(rangeRaw)
         ? rangeRaw
         : "1M";
       const benchmarkRaw = (
@@ -689,6 +689,94 @@ export async function handle(ctx: Context): Promise<Response> {
         return fail("invalid", 400, "Gültiges Symbol erforderlich.");
       const result = await fetchFundamentals(ctx, symbol);
       return json({ generatedAt: Date.now(), ...result });
+    }
+
+    if (head === "options-activity") {
+      if (method !== "GET") return methodNotAllowed(["GET"]);
+      const now = Date.now();
+      const symbols = queryList(ctx.url.searchParams.get("symbols")).slice(0, 3);
+      const diag = new Diag();
+      if (!symbols.length) {
+        diag.gap(
+          "options",
+          "unconfigured",
+          "Keine Symbole für die Optionsaktivität übergeben (Watchlist leer).",
+        );
+        return json({
+          generatedAt: now,
+          items: [],
+          ...diag.toJSON(),
+        });
+      }
+      const results = await Promise.all(
+        symbols.map((symbol) => fetchOptions(ctx, symbol, null)),
+      );
+      const items: Array<Record<string, unknown>> = [];
+      let ok = false;
+      let asOf: number | null = null;
+      for (const result of results) {
+        for (const gap of result.gaps)
+          diag.gap(gap.area, gap.code, gap.message, gap.symbols);
+        if (!result.chain) continue;
+        ok = true;
+        if (result.chain.asOf !== null)
+          asOf = asOf === null ? result.chain.asOf : Math.max(asOf, result.chain.asOf);
+        for (const contract of [...result.chain.calls, ...result.chain.puts]) {
+          const volume = contract.volume;
+          const price =
+            contract.mark !== null && contract.mark > 0
+              ? contract.mark
+              : contract.last !== null && contract.last > 0
+                ? contract.last
+                : null;
+          if (
+            volume === null ||
+            volume <= 0 ||
+            price === null ||
+            contract.multiplier <= 0
+          )
+            continue;
+          const premium = volume * price * contract.multiplier;
+          if (!Number.isFinite(premium) || premium <= 0) continue;
+          items.push({
+            id: `${result.symbol}:${contract.contractSymbol ?? `${contract.type}:${contract.expiration}:${contract.strike}`}`,
+            symbol: result.symbol,
+            type: contract.type,
+            contract: `${contract.strike} ${contract.type === "call" ? "Call" : "Put"}`,
+            strike: contract.strike,
+            expiration: contract.expiration,
+            premium,
+            currency: contract.currency,
+            volume,
+            openInterest: contract.openInterest,
+            price,
+            priceBasis:
+              contract.mark !== null && contract.mark > 0 ? "mark" : "last",
+            asOf: result.chain.asOf,
+            delayed: result.chain.delayed,
+            source: result.chain.source,
+            feed: result.chain.feed,
+          });
+        }
+      }
+      items.sort(
+        (a, b) => Number(b.premium) - Number(a.premium),
+      );
+      diag.source({
+        name: "yfinance Companion (options)",
+        role: "Optionsketten-Aktivität (geschätzt: Volumen × Preis aus Kettensnapshot, kein Tick-Handel)",
+        configured: !results.some((result) =>
+          result.gaps.some((gap) => gap.code === "unconfigured"),
+        ),
+        ok,
+        asOf,
+      });
+      return json({
+        generatedAt: now,
+        basis: "option-chain-snapshot",
+        items: items.slice(0, 8),
+        ...diag.toJSON(),
+      });
     }
 
     if (head === "options") {

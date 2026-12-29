@@ -154,7 +154,7 @@ function OrderFields({
       <small>
         Dezimalwerte mit Komma oder Punkt, höchstens 6 Nachkommastellen. Es
         entsteht ausschließlich ein Papier-Entwurf; keine Order und keine
-        Simulation werden hier ausgelöst.
+        Ausführung werden hier ausgelöst.
       </small>
     </>
   );
@@ -344,7 +344,7 @@ export default function ApprovalsPage({
           ? response.handoff.payload.parameters.symbol
           : undefined;
       setActionNotice(
-        "Freigabe einmalig verbraucht und Entwurf für die Orderprüfung bereitgestellt. Dort wird erneut geprüft und die Paper-Simulation getrennt ausgelöst.",
+        "Freigabe einmalig verbraucht und Entwurf für die Orderprüfung bereitgestellt. Dort wird erneut geprüft und die interne Ausführung getrennt ausgelöst.",
       );
       reloadAll();
       go("D11", targetSymbol);
@@ -396,7 +396,6 @@ export default function ApprovalsPage({
               {approvalStatusLabels[approval.status]}
             </Badge>
             <Badge tone="neutral">{toolTitle(tools, approval.tool)}</Badge>
-            <Badge tone="info">Nur Paper · Entwurf</Badge>
           </div>
           <small>
             Quelle: {approval.sourceName} · Revision {approval.revision}
@@ -485,7 +484,7 @@ export default function ApprovalsPage({
         {approval.status === "consumed" && (
           <Notice tone="info">
             Einmalig an die Orderprüfung übergeben. Eine erneute Übergabe ist
-            gesperrt. Die Paper-Simulation muss dort separat geprüft und
+            gesperrt. Die interne Ausführung muss dort separat geprüft und
             ausgelöst werden; der Assistent hat nichts ausgeführt.
           </Notice>
         )}
@@ -515,7 +514,6 @@ export default function ApprovalsPage({
         {status.data && <StatusBadges status={status.data} />}
         {!status.data && (
           <>
-            <Badge tone="info">Nur Paper</Badge>
             <Badge tone="neutral">Opt-in erforderlich</Badge>
           </>
         )}

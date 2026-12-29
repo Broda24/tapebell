@@ -434,8 +434,7 @@ export function OfflineHint({ error }: { error: string }) {
 }
 
 const INSIGHT_TABS: { page: FeatureProps["page"]; label: string }[] = [
-  { page: "D00", label: "Heute" },
-  { page: "D08", label: "Märkte" },
+  { page: "D00", label: "Dashboard" },
   { page: "D09", label: "Screener" },
   { page: "D25", label: "Kalender" },
   { page: "D26", label: "Fundamentaldaten" },

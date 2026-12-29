@@ -54,7 +54,7 @@ function AccountDetails({
   async function cancel(order: OrderView) {
     if (
       !confirm(
-        `Order ${order.id} (${order.symbol}) im Paper-Konto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
+        `Order ${order.id} (${order.symbol}) im Handelskonto stornieren? Offene Bracket-Kinder werden ebenfalls storniert.`,
       )
     )
       return;
@@ -246,7 +246,7 @@ function AccountDetailsContent({
             <div className="fin-side-section">
               <div className="fin-account-meta">
                 <FinBadge tone={account.mode === "replay" ? "info" : "ok"}>
-                  {account.mode === "replay" ? "Replay-Konto" : "Paper-Konto"}
+                  {account.mode === "replay" ? "Replay-Konto" : "Handelskonto"}
                 </FinBadge>
                 <strong>
                   {account.name} · {account.currency}
@@ -335,7 +335,7 @@ function AccountDetailsContent({
                 </div>
               </div>
               <p className="fin-hint">
-                Paper-Simulation ohne Broker. Risikowerte beziehen sich auf den
+                Interne Orderverwaltung ohne Broker. Risikowerte beziehen sich auf den
                 Einstand; Kursrisiko und Marktbewertung sind hier nicht
                 enthalten.
               </p>
@@ -379,7 +379,7 @@ export function OrdersPage({ p, go }: FeatureProps) {
     <div className="fin">
       <FinPageHead
         title="Orders"
-        subtitle="Orderverwaltung, Positionen, Status und Journal der Paper-Simulation. Keine Broker-Anbindung."
+        subtitle="Orderverwaltung, Positionen, Status und Journal. Keine Broker-Anbindung."
       >
         <Button onClick={accountsState.reload} disabled={accountsState.loading}>
           <RefreshCw />
@@ -392,7 +392,7 @@ export function OrdersPage({ p, go }: FeatureProps) {
         <Button className="primary" onClick={() => go("D11")}>
           Neue Order prüfen
         </Button>
-        <Button onClick={() => go("D14")}>Simulation / Replay</Button>
+        <Button onClick={() => go("D14")}>Handel / Replay</Button>
       </FinPageHead>
 
       {accountsState.error && (
@@ -419,13 +419,13 @@ export function OrdersPage({ p, go }: FeatureProps) {
       {notice && <FinNotice tone="ok">{notice}</FinNotice>}
 
       {accountsState.loading && !accountsState.data && (
-        <FinLoading label="Paper-Konten werden geladen …" />
+        <FinLoading label="Konten werden geladen …" />
       )}
 
       {accountsState.data && accounts.length === 0 && !creating && (
         <FinEmpty>
           <p>
-            Noch kein Paper- oder Replay-Konto vorhanden. Ein Konto ist die
+            Noch kein Handels- oder Replay-Konto vorhanden. Ein Konto ist die
             Voraussetzung für Orders, Fills und Replay.
           </p>
           <Button className="primary" onClick={() => setCreating(true)}>

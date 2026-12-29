@@ -1,6 +1,6 @@
 # PostgreSQL-Betrieb · Datenbankadapter und Migrationen
 
-Die API nutzt PostgreSQL 18 über `pg` (`Pool`). Die sieben Migrationen wurden für eine frische PostgreSQL-Datenbank in native PostgreSQL-Migrationen umgeschrieben. Eine Übernahme bestehender SQLite-Daten ist nicht enthalten.
+Die API nutzt PostgreSQL 18 über `pg` (`Pool`). Die Migrationen 0001–0009 wurden für eine frische PostgreSQL-Datenbank in native PostgreSQL-Migrationen umgeschrieben; 0009 ergänzt persistente Kurshistorie, Abdeckung, Lücken und den lokalen Instrumentenkatalog. Eine Übernahme bestehender SQLite-Daten ist nicht enthalten.
 
 ## Verwendung
 

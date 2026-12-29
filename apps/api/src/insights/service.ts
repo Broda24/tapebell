@@ -9,7 +9,7 @@ import {
   sortScreenerRows,
 } from "./analytics";
 import { marketSessions } from "./calendar";
-import { Diag, isoDate, positiveInteger, SYMBOL_PATTERN } from "./http";
+import { Diag, positiveInteger, SYMBOL_PATTERN } from "./http";
 import {
   alpacaConfig,
   fetchDailyBars,
@@ -18,6 +18,7 @@ import {
   fetchPortfolioPerformance,
   finalizeQuotes,
   indexLabel,
+  tradingDate,
   internalBarsLimit,
   internalSymbolLimit,
   marketSettings,
@@ -577,9 +578,15 @@ export async function buildDashboard(
       dayPercent,
       currency: summary.currency,
       positions,
-      source: "finance.summary",
-      asOf: now,
+      source: summary.source ?? "finance.summary",
+      asOf: summary.asOf ?? now,
       gap: null,
+      dayBaseAsOf: summary.dayBaseAsOf,
+      dayBaseValue: summary.dayBaseValue,
+      dayIncludesCashflows: summary.dayIncludesCashflows,
+      stale: summary.stale,
+      missing: summary.missing,
+      notes: summary.notes,
     };
   } else {
     portfolio = {
@@ -592,6 +599,12 @@ export async function buildDashboard(
       source: null,
       asOf: null,
       gap: finance.message,
+      dayBaseAsOf: null,
+      dayBaseValue: null,
+      dayIncludesCashflows: false,
+      stale: false,
+      missing: [],
+      notes: [],
     };
   }
 
@@ -609,6 +622,9 @@ export async function buildDashboard(
     );
   }
   const earnings: Record<string, unknown>[] = [];
+  const earningsNames = new Map(
+    universe.entries.map((entry) => [entry.symbol, entry.name]),
+  );
   let earningsOk = false;
   let earningsConfigured = false;
   const withoutUpcoming: string[] = [];
@@ -626,7 +642,11 @@ export async function buildDashboard(
         earningsOk = true;
         const next = upcomingEarnings(result.events, now, zone).slice(0, 2);
         if (!next.length) withoutUpcoming.push(requestedSymbol);
-        for (const event of next) earnings.push({ ...event });
+        for (const event of next)
+          earnings.push({
+            ...event,
+            name: earningsNames.get(requestedSymbol) ?? null,
+          });
       }
       for (const gap of result.gaps)
         diag.gap(gap.area, gap.code, gap.message, gap.symbols);
@@ -755,23 +775,37 @@ async function mapWithConcurrency<T, R>(
 /* ------------------------------------------------------------------ */
 
 function periodReturnPercent(
+  symbol: string,
   bars: DailyBar[],
   quote: Quote | null,
   sessionsBack: number,
 ): number | null {
   if (bars.length < 2) return null;
-  const lastBar = bars[bars.length - 1];
-  const closes = bars.map((b) => b.close);
+  // Collapse duplicate trading days (exchange-local) and sort ascending before
+  // counting sessions; UTC dates must not shift Xetra or US closing sessions.
+  const byDay = new Map<string, DailyBar>();
+  for (const bar of bars) {
+    if (Number.isFinite(bar.close) && bar.close > 0) {
+      byDay.set(tradingDate(bar.time, symbol), bar);
+    }
+  }
+  const sessions = [...byDay.entries()]
+    .map(([day, bar]) => ({ day, close: bar.close, time: bar.time }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  if (sessions.length < 2) return null;
+  const lastBar = sessions[sessions.length - 1]!;
   const current = quote?.price ?? lastBar.close;
   if (current === null || current <= 0) return null;
-  const quoteLater =
-    quote?.time !== null &&
-    quote?.time !== undefined &&
-    isoDate(quote.time) > isoDate(lastBar.time);
+  const quoteDay =
+    quote?.time !== null && quote?.time !== undefined
+      ? tradingDate(quote.time, symbol)
+      : null;
+  const quoteLater = quoteDay !== null && quoteDay > lastBar.day;
   const shift = quoteLater ? sessionsBack - 1 : sessionsBack;
-  const baseIndex = closes.length - 1 - shift;
+  if (shift < 0) return null;
+  const baseIndex = sessions.length - 1 - shift;
   if (baseIndex < 0) return null;
-  const base = closes[baseIndex];
+  const base = sessions[baseIndex]!.close;
   return base > 0 ? (current / base - 1) * 100 : null;
 }
 
@@ -1004,6 +1038,7 @@ export async function buildMarketOverview(
         params.period === "1D"
           ? quote.changePercent
           : periodReturnPercent(
+              symbol,
               barsBatch.bars[symbol] ?? [],
               quote,
               sessionsBack,
@@ -1029,7 +1064,7 @@ export async function buildMarketOverview(
     const periodChangePercent =
       params.period === "1D"
         ? (row.metrics.changePercent as number | null)
-        : periodReturnPercent(bars, quote, sessionsBack);
+        : periodReturnPercent(entry.symbol, bars, quote, sessionsBack);
     const price =
       quote?.price ?? (bars.length ? bars[bars.length - 1].close : null);
     return {
@@ -1043,6 +1078,7 @@ export async function buildMarketOverview(
         typeof row.metrics.changePercent === "number"
           ? row.metrics.changePercent
           : null,
+      currency: quote?.currency ?? null,
       volume:
         typeof row.metrics.volume === "number" ? row.metrics.volume : null,
       source:

@@ -3399,3 +3399,293 @@
   width: min(420px, calc(100% - 24px));
   max-height: calc(100% - 64px);
 }
+
+/* Chart toolbar panels (no navigation, chart state stays mounted) */
+.market-status-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: #65dabc;
+  font-size: 10.5px;
+}
+.market-status-source svg {
+  width: 11px;
+  height: 11px;
+}
+.sidebar-closed .market-status-source {
+  display: none;
+}
+.market-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  font-size: 12px;
+}
+.market-rail-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.market-rail-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.market-rail-form-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.market-rail-form-row > * {
+  min-width: 0;
+}
+.market-rail-form-row .market-inline-field {
+  flex: 1 1 0;
+}
+.market-rail-form .market-inline-field,
+.market-rail-section .market-inline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.market-rail-section .market-inline-field > span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.market-rail-section input:not([type="checkbox"]),
+.market-rail-section select,
+.market-rail-section textarea {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.market-rail-section textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+.market-rail-section input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+.market-check-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.market-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.market-rail-list-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.market-rail-list-item > div:first-child,
+.market-rail-list-item > button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.market-rail-list-item strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.market-rail-list-item small {
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.market-rail-list-item .market-row {
+  flex: none;
+  gap: 4px;
+}
+.market-rail-list-item .tool {
+  width: 26px;
+  min-height: 26px;
+}
+.market-rail-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+.market-rail-facts > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.market-rail-facts dt {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.market-rail-facts dd {
+  margin: 0;
+  max-width: 65%;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.market-rail-facts select {
+  width: auto;
+  min-height: 26px;
+  padding: 2px 6px;
+}
+.market-rail-answer {
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.market-rail-answer p {
+  margin: 5px 0;
+  white-space: pre-wrap;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.market-rail-code {
+  margin: 5px 0 0;
+  padding: 7px;
+  overflow: auto;
+  border-radius: 5px;
+  background: var(--chrome);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: pre;
+}
+.market-notes-input {
+  min-height: 74px;
+  font-family: inherit;
+}
+
+/* Subtle Vela-like chart loading animation. Overlay never blocks the chart. */
+.market-chart-loader-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 12px 12px 54px;
+  pointer-events: none;
+}
+.market-chart-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100% - 66px));
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #141518d9;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.market-chart-loader-initial {
+  align-self: stretch;
+  max-width: none;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.market-chart-loader-history {
+  border-color: var(--edge);
+  color: var(--text);
+}
+.market-loader-line {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 46px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #2a2b30;
+}
+.market-loader-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #86acff, transparent);
+  animation: market-loader-sweep 1.35s ease-in-out infinite;
+}
+.market-chart-loader-initial .market-loader-line {
+  width: 100%;
+  height: 1px;
+}
+.market-chart-loader-error {
+  color: #ffb3ba;
+  border-color: #5c2f35;
+  background: #241416e6;
+  pointer-events: auto;
+}
+.market-chart-loader-error .market-inline-link {
+  color: #ffd7db;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  pointer-events: auto;
+}
+.market-chart-loader-error .market-inline-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.market-chart-loader-stale {
+  color: #e6c46f;
+  border-color: #4c4127;
+}
+@keyframes market-loader-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .market-loader-line::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+    background: #86acff;
+  }
+  .market-rail-panel,
+  .market-chart-loader {
+    transition: none !important;
+  }
+}

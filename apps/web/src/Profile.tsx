@@ -28,6 +28,7 @@ import {
   type Profile,
 } from "@tapebell/contracts";
 import { Button, Field } from "@tapebell/ui";
+import { routeFor } from "./routes";
 import "./profile.css";
 
 export type Commit = (p: Profile) => Promise<boolean>;
@@ -35,7 +36,7 @@ const steps = [
   "Willkommen",
   "Grundeinstellungen",
   "Watchlist",
-  "Paper Trading",
+  "Handel",
   "Überblick",
 ];
 const stepIcons = [Settings2, Globe2, Star, Wallet, ShieldCheck];
@@ -250,7 +251,7 @@ export function ProfilePage({
   );
   const paper = (
     <>
-      <Field label="Startkapital für die Simulation (USD)">
+      <Field label="Startkapital (USD)">
         <input
           type={draft.privacy ? "password" : "number"}
           inputMode="numeric"
@@ -263,7 +264,7 @@ export function ProfilePage({
         />
       </Field>
       <p className="profile-hint">
-        Das Startkapital gilt für neue Simulationskonten. Persönliche Depots
+        Das Startkapital gilt für neue interne Konten. Persönliche Depots
         bleiben getrennt. Es werden keine Orders an einen Broker gesendet.
       </p>
     </>
@@ -308,8 +309,6 @@ export function ProfilePage({
         <div className="summary setup-summary">
           <span>Arbeitsbereich</span>
           <strong>Privat</strong>
-          <span>Handel</span>
-          <strong>Nur Simulation</strong>
           <span>Speicher</span>
           <strong>Dieses Gerät</strong>
         </div>
@@ -412,12 +411,12 @@ export function ProfilePage({
 
           <aside
             className="setup-aside setup-aside-right"
-            aria-label="Start und Simulation"
+            aria-label="Start und Kapital"
           >
             <section className="setup-summary-card">
               <h2>
                 <Wallet />
-                Start &amp; Simulation
+                Start &amp; Kapital
               </h2>
               <dl>
                 <div>
@@ -427,10 +426,6 @@ export function ProfilePage({
                 <div>
                   <dt>Startkapital</dt>
                   <dd>{draft.privacy ? "••••" : formattedCapital} USD</dd>
-                </div>
-                <div>
-                  <dt>Handel</dt>
-                  <dd>Nur Simulation</dd>
                 </div>
               </dl>
             </section>
@@ -452,26 +447,26 @@ export function ProfilePage({
   const shortcutKey = `Alt + ${draft.shortcut.toUpperCase()}`;
   const schemeLinks = [
     {
-      href: "#D15",
+      href: routeFor("D15"),
       label: "KI-Copilot",
       detail: "Chart erklären, Pine-Hilfe, Opt-in",
     },
     {
-      href: "#D16",
+      href: routeFor("D16"),
       label: "Freigaben & Rechte",
       detail: "Vorschläge, Einzelfreigaben, Audit",
     },
     {
-      href: "#D17",
+      href: routeFor("D17"),
       label: "MCP",
       detail: "Clients, Tool-Rechte, externe Server",
     },
   ];
   const chartLinks = [
-    { href: "#D01", label: "Charts" },
-    { href: "#D02", label: "Multi-Chart" },
-    { href: "#D04", label: "Indikatoren" },
-    { href: "#D05", label: "Zeichnungen" },
+    { href: routeFor("D01"), label: "Charts" },
+    { href: routeFor("D02"), label: "Multi-Chart" },
+    { href: routeFor("D04"), label: "Indikatoren" },
+    { href: routeFor("D05"), label: "Zeichnungen" },
   ];
 
   return (
@@ -620,8 +615,12 @@ export function ProfilePage({
             {choice(
               "Startansicht",
               "start",
-              screenIds.filter((id) => id !== "D23"),
-              screens,
+              screenIds.filter((id) => id !== "D23" && id !== "D08"),
+              {
+                ...screens,
+                D00: "Dashboard",
+                D08: "Dashboard",
+              },
             )}
             <p className="profile-hint">
               Aktueller Spaltenstand: links {draft.left} px, rechts{" "}
@@ -663,15 +662,15 @@ export function ProfilePage({
             {market}
             {paper}
             <div className="profile-links">
-              <a href="#D20">
+              <a href={routeFor("D20")}>
                 Datenquellen
                 <ArrowRight />
               </a>
-              <a href="#D21">
+              <a href={routeFor("D21")}>
                 Datenrouting
                 <ArrowRight />
               </a>
-              <a href="#D03">
+              <a href={routeFor("D03")}>
                 Symbolsuche
                 <ArrowRight />
               </a>
@@ -733,7 +732,7 @@ export function ProfilePage({
               Benachrichtigungskanäle sind nicht eingerichtet.
             </p>
             <div className="profile-links">
-              <a href="#D06">
+              <a href={routeFor("D06")}>
                 Alarme öffnen
                 <ArrowRight />
               </a>
@@ -848,7 +847,7 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/blob/v0.9.6/LICENSE"
+                href="https://github.com/Broda24/tapebell/blob/v0.9.7/LICENSE"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -859,13 +858,13 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/tree/v0.9.6"
+                href="https://github.com/Broda24/tapebell/tree/v0.9.7"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 <span>
                   <strong>Quellcode</strong>
-                  <small>Version 0.9.6</small>
+                  <small>Version 0.9.7</small>
                 </span>
                 <ExternalLink />
               </a>

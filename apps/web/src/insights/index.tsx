@@ -1,8 +1,7 @@
 import type { FeatureProps } from "../feature";
 import { InsightsCalendar } from "./Calendar";
-import { InsightsDashboard } from "./Dashboard";
+import { DashboardHome } from "./DashboardHome";
 import { InsightsFundamentals } from "./Fundamentals";
-import { InsightsMarkets } from "./Markets";
 import { InsightsOptions } from "./Options";
 import { InsightsScreener } from "./Screener";
 import "./insights.css";
@@ -14,9 +13,8 @@ import "./insights.css";
 export default function Insights(props: FeatureProps) {
   switch (props.page) {
     case "D00":
-      return <InsightsDashboard {...props} />;
     case "D08":
-      return <InsightsMarkets {...props} />;
+      return <DashboardHome {...props} />;
     case "D09":
       return <InsightsScreener {...props} />;
     case "D25":

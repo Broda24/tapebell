@@ -19,19 +19,24 @@ import {
   Settings as SettingsIcon,
   X,
 } from "lucide-react";
-import { Button, Tool } from "@tapebell/ui";
+import { Button, Modal, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
+  backfillHistory,
   describeMarketError,
   formatTime,
+  getHistory,
   getMeta,
+  MarketError,
   saveInstrument,
 } from "./client";
+import type { HistoryStatusResponse } from "./types";
 import {
-  SymbolSearchModal,
+  SymbolSearchPanel,
   useTickerFeed,
-  WorkspaceActions,
+  WatchlistEditor,
 } from "./components";
+import { ChartPanel, type ChartPanelId } from "./ChartPanels";
 import { HostSearchModal } from "./HostSearch";
 import {
   addSearchResultToWatchlist,
@@ -50,13 +55,21 @@ import {
   type ChartHandoffConsume,
 } from "./handoff";
 import { bareSymbol, velaSymbol } from "./provider";
+import { searchResultProvider } from "../symbolSearch";
 import { ScreenshotStudio } from "./ScreenshotStudio";
 import { SessionStats } from "./SessionStats";
 import type { InstrumentMeta, SearchResult } from "./types";
 import { useNavigationSymbol, useWorkspace } from "./useWorkspace";
 
 /** D01 – Charts: original Vela workspace with tools, drawings and persistence. */
-export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps) {
+export function ChartsPage({
+  p,
+  symbol,
+  commit,
+  go,
+  chartRequest,
+  onActiveSymbol,
+}: FeatureProps) {
   // D00 handoff is read and removed once per mount; invalid fields never switch
   // anything silently and stay visible in the handoff banner.
   const [arrival] = useState<ChartHandoffConsume>(() =>
@@ -88,8 +101,17 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
     p,
     drawingToolbar: true,
   });
-  const { containerRef, ws, store, ready, initError, showNotice, saveNow } =
-    controller;
+  const {
+    containerRef,
+    ws,
+    store,
+    ready,
+    initError,
+    notice,
+    dismissNotice,
+    showNotice,
+    saveNow,
+  } = controller;
   const [selected, setSelected] = useState(seedSymbol);
   const [selectedTimeframe, setSelectedTimeframe] = useState(
     handoff?.interval ?? "",
@@ -108,8 +130,145 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
   const [studioOpen, setStudioOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [railPanel, setRailPanel] = useState<"workspace" | "help" | null>(null);
+  const [railPanel, setRailPanel] = useState<ChartPanelId | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
   const [searchIntent, setSearchIntent] = useState<SearchIntent>("open");
+  const [historyNonce, setHistoryNonce] = useState(0);
+  const [, setHistoryRetryTick] = useState(0);
+  const [history, setHistory] = useState<{
+    symbol: string;
+    interval: string;
+    status: HistoryStatusResponse | null;
+    loading: boolean;
+    error: string | null;
+    retryAt: number | null;
+  }>({
+    symbol: "",
+    interval: "",
+    status: null,
+    loading: false,
+    error: null,
+    retryAt: null,
+  });
+  const timeframeKey = selectedTimeframe.toUpperCase();
+  const historyInterval: "D" | "W" | "M" | null =
+    timeframeKey === "W" || timeframeKey === "1W"
+      ? "W"
+      : timeframeKey === "M" || timeframeKey === "1M"
+        ? "M"
+        : timeframeKey === "D" || timeframeKey === "1D" || timeframeKey === ""
+          ? "D"
+          : null;
+  useEffect(() => {
+    if (!ready || !selected || !historyInterval) return;
+    if (selectedFeed?.state !== "ok" && selectedFeed?.state !== "cache") return;
+    let cancelled = false;
+    const controller = new AbortController();
+    setHistory({
+      symbol: selected,
+      interval: historyInterval,
+      status: null,
+      loading: true,
+      error: null,
+      retryAt: null,
+    });
+    void (async () => {
+      try {
+        let current = await getHistory(
+          selected,
+          historyInterval,
+          undefined,
+          controller.signal,
+        );
+        if (cancelled) return;
+        setHistory({
+          symbol: selected,
+          interval: historyInterval,
+          status: current,
+          loading: !current.historyComplete,
+          error: null,
+          retryAt: null,
+        });
+        while (!cancelled && !current.historyComplete) {
+          await new Promise((resolve) => window.setTimeout(resolve, 160));
+          if (cancelled) return;
+          const response = await backfillHistory(
+            selected,
+            historyInterval,
+            undefined,
+            controller.signal,
+          );
+          if (cancelled) return;
+          current = response.status;
+          setHistory({
+            symbol: selected,
+            interval: historyInterval,
+            status: current,
+            loading: !current.historyComplete,
+            error: null,
+            retryAt: null,
+          });
+        }
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof DOMException && error.name === "AbortError")
+          return;
+        const retryAfter = error instanceof MarketError ? error.retryAfterSec : null;
+        setHistory((previous) => ({
+          symbol: selected,
+          interval: historyInterval,
+          status:
+            previous.symbol === selected ? previous.status : null,
+          loading: false,
+          error:
+            error instanceof MarketError && error.status === 429
+              ? `Anbieter-Ratelimit${retryAfter ? ` – erneut in ${retryAfter} s` : " – bitte kurz warten"}.`
+              : `Historie: ${describeMarketError(error)}`,
+          retryAt: retryAfter ? Date.now() + retryAfter * 1000 : null,
+        }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [ready, selected, historyInterval, selectedFeed?.state, historyNonce]);
+  const activeHistory = history.symbol === selected ? history : null;
+  const historyRetryAt = activeHistory?.error
+    ? activeHistory.retryAt
+    : null;
+  useEffect(() => {
+    if (historyRetryAt === null || historyRetryAt === undefined) return;
+    const delay = historyRetryAt - Date.now();
+    if (delay <= 0) return;
+    const timer = window.setTimeout(
+      () => setHistoryRetryTick((value) => value + 1),
+      Math.min(delay + 25, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [historyRetryAt]);
+  const historyDate = (value: number | null | undefined) =>
+    value
+      ? new Intl.DateTimeFormat(p.locale, {
+          timeZone: p.zone,
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+        }).format(new Date(value))
+      : "—";
+  const togglePanel = (panel: ChartPanelId) =>
+    setRailPanel((current) => (current === panel ? null : panel));
+  const handleScreenshot = () => {
+    setRailPanel(null);
+    setStudioOpen(true);
+  };
+  const handleLocalSave = () => {
+    void saveNow().then(() => showNotice("Arbeitsbereich lokal gespeichert."));
+  };
+
+  useEffect(() => {
+    if (selected) onActiveSymbol?.(selected);
+  }, [selected, onActiveSymbol]);
 
   useEffect(() => {
     if (!ws) return;
@@ -258,7 +417,7 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
         exchange: result.exchange,
         currency: result.currency,
         assetClass: result.assetClass,
-        provider: "yfinance",
+        provider: searchResultProvider(result),
         providerSymbol: result.symbol,
         source: "search",
       }).catch(() => undefined);
@@ -340,55 +499,95 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
           active: sidebarOpen,
           onClick: () => setSidebarOpen((value) => !value),
         },
-        { label: "Symbolsuche", icon: <Search />, onClick: () => openSearch("open") },
-        { label: "Alarme", icon: <Bell />, onClick: () => go("D06") },
-        { label: "Indikatoren", icon: <Layers />, onClick: () => go("D04") },
-        { label: "Multi-Chart", icon: <LayoutGrid />, onClick: () => go("D02") },
+        {
+          label: "Symbolsuche",
+          icon: <Search />,
+          active: searchOpen,
+          onClick: () => openSearch("open"),
+        },
+        {
+          label: "Alarme",
+          icon: <Bell />,
+          active: railPanel === "alerts",
+          onClick: () => togglePanel("alerts"),
+        },
+        {
+          label: "Objekte",
+          icon: <Layers />,
+          active: railPanel === "objects",
+          onClick: () => togglePanel("objects"),
+        },
+        {
+          label: "Layout",
+          icon: <LayoutGrid />,
+          active: railPanel === "layout",
+          onClick: () => togglePanel("layout"),
+        },
       ],
     },
     {
-      label: "Analyse und Handel",
+      label: "Analyse",
       tools: [
-        { label: "Kalender", icon: <CalendarDays />, onClick: () => go("D25") },
-        { label: "Orders", icon: <NotebookText />, onClick: () => go("D10") },
-        { label: "KI-Copilot", icon: <MessageSquare />, onClick: () => go("D15") },
         {
-          label: "Session-Statistiken",
+          label: "Kalender",
+          icon: <CalendarDays />,
+          active: railPanel === "calendar",
+          onClick: () => togglePanel("calendar"),
+        },
+        {
+          label: "Notizen",
+          icon: <NotebookText />,
+          active: railPanel === "notes",
+          onClick: () => togglePanel("notes"),
+        },
+        {
+          label: "Chat",
+          icon: <MessageSquare />,
+          active: railPanel === "chat",
+          onClick: () => togglePanel("chat"),
+        },
+        {
+          label: "Statistik",
           icon: <BarChart3 />,
           disabled: !selected,
+          active: statsOpen,
           onClick: () => setStatsOpen(true),
         },
         {
-          label: "Screenshot Studio",
+          label: "Kamera",
           icon: <Camera />,
           disabled: !ready,
-          onClick: () => setStudioOpen(true),
+          active: studioOpen,
+          onClick: handleScreenshot,
         },
       ],
     },
     {
       label: "System",
       tools: [
-        { label: "Datenrouting", icon: <Plug />, onClick: () => go("D21") },
-        { label: "Einstellungen", icon: <SettingsIcon />, onClick: () => go("D22") },
-      ],
-    },
-    {
-      label: "Arbeitsbereich",
-      tools: [
         {
-          label: "Arbeitsbereich & Vorlagen",
-          icon: <Save />,
-          active: railPanel === "workspace",
-          onClick: () =>
-            setRailPanel((value) => (value === "workspace" ? null : "workspace")),
+          label: "Verbindungen",
+          icon: <Plug />,
+          active: railPanel === "connections",
+          onClick: () => togglePanel("connections"),
         },
         {
-          label: "Hilfe & Shortcuts",
+          label: "Einstellungen",
+          icon: <SettingsIcon />,
+          active: railPanel === "settings",
+          onClick: () => togglePanel("settings"),
+        },
+        {
+          label: "Speichern",
+          icon: <Save />,
+          disabled: !ready,
+          onClick: handleLocalSave,
+        },
+        {
+          label: "Hilfe",
           icon: <CircleHelp />,
           active: railPanel === "help",
-          onClick: () =>
-            setRailPanel((value) => (value === "help" ? null : "help")),
+          onClick: () => togglePanel("help"),
         },
       ],
     },
@@ -497,6 +696,107 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
                 ref={containerRef}
                 aria-label="Vela-Chart"
               />
+              {selected && (
+                <div className="market-chart-loader-layer" aria-live="polite">
+                  {(selectedFeed?.state === "loading" ||
+                    (!selectedFeed && ready)) &&
+                    !selectedFeed?.lastFetch && (
+                      <div
+                        className="market-chart-loader market-chart-loader-initial"
+                        role="status"
+                      >
+                        <span
+                          className="market-loader-line"
+                          aria-hidden="true"
+                        />
+                        <span>Kurshistorie wird geladen …</span>
+                      </div>
+                    )}
+                  {selectedFeed?.state === "error" && (
+                    <div
+                      className="market-chart-loader market-chart-loader-error"
+                      role="alert"
+                    >
+                      <span>
+                        Kursdaten konnten nicht geladen werden
+                        {selectedFeed.lastError
+                          ? `: ${selectedFeed.lastError}`
+                          : "."}
+                      </span>
+                      <button
+                        type="button"
+                        className="market-inline-link"
+                        onClick={() => {
+                          if (ws && selected) {
+                            void ws.chart
+                              .setMarket({ symbol: velaSymbol(selected) })
+                              .catch(() => undefined);
+                          }
+                        }}
+                      >
+                        Erneut versuchen
+                      </button>
+                    </div>
+                  )}
+                  {activeHistory?.loading && (
+                    <div
+                      className="market-chart-loader market-chart-loader-history"
+                      role="status"
+                    >
+                      <span
+                        className="market-loader-line"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {activeHistory.status
+                          ? `Historie wird nachgeladen · ${activeHistory.status.barCount} Bars${
+                              activeHistory.status.earliestBar
+                                ? ` ab ${historyDate(activeHistory.status.earliestBar)}`
+                                : ""
+                            }`
+                          : "Verfügbare Historie wird geprüft …"}
+                      </span>
+                    </div>
+                  )}
+                  {activeHistory?.error && (
+                    <div
+                      className="market-chart-loader market-chart-loader-error"
+                      role="alert"
+                    >
+                      <span>{activeHistory.error}</span>
+                      <button
+                        type="button"
+                        className="market-inline-link"
+                        disabled={
+                          activeHistory.retryAt !== null &&
+                          Date.now() < activeHistory.retryAt
+                        }
+                        onClick={() => setHistoryNonce((value) => value + 1)}
+                      >
+                        Erneut versuchen
+                      </button>
+                    </div>
+                  )}
+                  {activeHistory?.status &&
+                    activeHistory.status.historyComplete &&
+                    activeHistory.status.stale &&
+                    !activeHistory.loading && (
+                      <div
+                        className="market-chart-loader market-chart-loader-stale"
+                        role="status"
+                      >
+                        Zwischengespeicherter Stand ·{" "}
+                        {activeHistory.status.freshness.lastSuccessAt
+                          ? `Abruf ${formatTime(
+                              activeHistory.status.freshness.lastSuccessAt,
+                              p.zone,
+                              p.locale,
+                            )}`
+                          : "Abrufzeit unbekannt"}
+                      </div>
+                    )}
+                </div>
+              )}
               {!selected && !explicitSymbol && p.watchlist.length === 0 && (
                 <div className="market-chart-overlay">
                   <h2>Noch kein Instrument gewählt</h2>
@@ -520,7 +820,7 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
           <div className="market-side-status" title={status.title}>
             <div className="market-status-row">
               <span className="market-status-heading">Arbeitsbereich</span>
-              <span className="market-status-local">Simulation · Lokal</span>
+              <span className="market-status-local">Lokal gespeichert</span>
               <span className="market-status-workspace">
                 {p.market} · Desk 01
               </span>
@@ -531,8 +831,8 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
                 aria-hidden="true"
               />
               <span className="market-status-text">{status.text}</span>
-              <span className="market-status-paper">
-                <CheckCircle2 aria-hidden="true" /> Paper · Keine Live-Orders
+              <span className="market-status-source">
+                <CheckCircle2 aria-hidden="true" /> {p.provider}
               </span>
             </div>
           </div>
@@ -543,7 +843,7 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
                 selected={selected}
                 onOpenSymbol={openSymbol}
                 onOpenSearch={openSearch}
-                onManage={() => go("D03")}
+                onManage={() => setManageOpen(true)}
                 commit={commit}
                 go={go}
                 showNotice={showNotice}
@@ -576,67 +876,60 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
         </aside>
 
         {railPanel && (
-          <div
-            className="market-rail-panel"
-            role="dialog"
-            aria-label={railPanel === "workspace" ? "Arbeitsbereich" : "Hilfe & Shortcuts"}
-          >
-            <header>
-              <strong>
-                {railPanel === "workspace" ? "Arbeitsbereich" : "Hilfe & Shortcuts"}
-              </strong>
-              <Tool label="Schließen" onClick={() => setRailPanel(null)}>
-                <X />
-              </Tool>
-            </header>
-            {railPanel === "workspace" ? (
-              <WorkspaceActions
-                controller={controller}
-                p={p}
-                onScreenshotStudio={() => {
-                  setRailPanel(null);
-                  setStudioOpen(true);
-                }}
-              />
-            ) : (
-              <div className="market-help-panel">
-                <p>
-                  Mit der Symbolsuche wechselst du das Instrument, mit den
-                  Werkzeugen links im Chart zeichnest und analysierst du. Das
-                  Handelspanel unten zeigt deine Paper-Simulation.
-                </p>
-                <dl>
-                  <div>
-                    <dt>Alle Ansichten</dt>
-                    <dd>Alt + {p.shortcut.toUpperCase()}</dd>
-                  </div>
-                  <div>
-                    <dt>Watchlist ein-/ausblenden</dt>
-                    <dd>Schaltfläche in der Werkzeugleiste rechts</dd>
-                  </div>
-                  <div>
-                    <dt>Handelspanel</dt>
-                    <dd>Pfeil rechts im Panel-Kopf</dd>
-                  </div>
-                </dl>
-                <Button onClick={() => go("D22")}>Einstellungen öffnen</Button>
-              </div>
-            )}
-          </div>
+          <ChartPanel
+            panel={railPanel}
+            onClose={() => setRailPanel(null)}
+            onPanel={setRailPanel}
+            p={p}
+            symbol={selected}
+            interval={selectedTimeframe || "D"}
+            controller={controller}
+            commit={commit}
+            showNotice={showNotice}
+            onScreenshotStudio={handleScreenshot}
+          />
         )}
       </div>
+      {manageOpen && (
+        <Modal
+          title="Watchlisten verwalten"
+          close={() => setManageOpen(false)}
+        >
+          <WatchlistEditor
+            p={p}
+            commit={commit}
+            activeSymbol={selected}
+            onSelect={(item) => {
+              setManageOpen(false);
+              openSymbol(item);
+            }}
+            onOpenChart={(item) => {
+              setManageOpen(false);
+              openSymbol(item);
+            }}
+          />
+        </Modal>
+      )}
 
       <HostSearchModal controller={controller} p={p} />
       {searchOpen && (
-        <SymbolSearchModal
-          p={p}
-          title={searchIntent === "add" ? "Symbol zur Watchlist hinzufügen" : "Symbolsuche"}
-          onClose={() => {
+        <Modal
+          title={
+            searchIntent === "add"
+              ? "Symbol zur Watchlist hinzufügen"
+              : "Symbolsuche"
+          }
+          close={() => {
             setSearchOpen(false);
             setSearchIntent("open");
           }}
-          onPick={(result) => void pickResult(result)}
-        />
+        >
+          <SymbolSearchPanel
+            p={p}
+            selectedSymbol={selected}
+            onPick={(result) => void pickResult(result)}
+          />
+        </Modal>
       )}
       {studioOpen && (
         <ScreenshotStudio
@@ -660,6 +953,14 @@ export function ChartsPage({ p, symbol, commit, go, chartRequest }: FeatureProps
           symbol={selected}
           onClose={() => setStatsOpen(false)}
         />
+      )}
+      {notice && (
+        <div className="toast market-toast" role="status">
+          <span>{notice}</span>
+          <Tool label="Meldung schließen" onClick={dismissNotice}>
+            <X />
+          </Tool>
+        </div>
       )}
     </div>
   );

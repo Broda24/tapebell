@@ -109,7 +109,7 @@ export function AccountCreator({
     <form className="fin-form fin-creator" onSubmit={submit}>
       <h2>Neues Papier- oder Replay-Konto</h2>
       <p>
-        Interne Simulation ohne Broker. Paper-Konten nutzen aktuelle Kurse
+        Interne Ausführung ohne Broker. Handelskonten nutzen aktuelle Kurse
         (unverzögert), Replay-Konten ausschließlich historische Kurse bis zur
         Replay-Uhrzeit. Gebühren und Slippage werden je Ausführung angewendet.
       </p>
@@ -119,7 +119,7 @@ export function AccountCreator({
             value={mode}
             onChange={(e) => setMode(e.target.value as AccountMode)}
           >
-            <option value="paper">Paper (Live-Kurse)</option>
+            <option value="paper">Handel (Live-Kurse)</option>
             <option value="replay">Replay (eigene Uhr)</option>
           </select>
         </Field>
@@ -127,7 +127,7 @@ export function AccountCreator({
           <input
             value={name}
             maxLength={80}
-            placeholder={mode === "replay" ? "Replay-Konto" : "Paper-Konto"}
+            placeholder={mode === "replay" ? "Replay-Konto" : "Handelskonto"}
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
@@ -196,8 +196,8 @@ export function AccountCreator({
       </div>
       <p className="fin-hint">
         Der Liquiditätsanteil begrenzt Fills im Replay auf Anteil × Bar-Volumen
-        und erzeugt damit Teilfüllungen über mehrere Bars. Im Paper-Konto werden
-        Fills durch verfügbares Guthaben bzw. Stückzahl begrenzt. FX im Paper-Handel wird nicht unterstützt: Konto- und Instrumentwährung
+        und erzeugt damit Teilfüllungen über mehrere Bars. Im Handelskonto werden
+        Fills durch verfügbares Guthaben bzw. Stückzahl begrenzt. FX im Handel wird nicht unterstützt: Konto- und Instrumentwährung
         müssen übereinstimmen.
       </p>
       {error && <FinNotice tone="danger">{error}</FinNotice>}
@@ -227,7 +227,7 @@ export function AccountSelect({
         {allowAll && <option value="">Alle Konten</option>}
         {accounts.map((account) => (
           <option key={account.id} value={account.id}>
-            {account.name} · {account.mode === "replay" ? "Replay" : "Paper"} ·{" "}
+            {account.name} · {account.mode === "replay" ? "Replay" : "Handel"} ·{" "}
             {account.currency}
           </option>
         ))}

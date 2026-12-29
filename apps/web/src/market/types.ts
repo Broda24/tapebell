@@ -11,6 +11,9 @@ export interface Quote {
   feed: string;
   delayed: boolean;
   currency: string;
+  previousClose?: number | null;
+  change?: number | null;
+  changePercent?: number | null;
 }
 
 export interface SessionWindow {
@@ -148,7 +151,7 @@ export interface FeedStatus {
   name: string | null;
   timezone: string | null;
   session: SessionWindow | null;
-  adjustment: "raw" | "split" | null;
+  adjustment: "raw" | "split" | "unverified" | null;
   barsCount: number;
   duplicatesDropped: number;
   invalidDropped: number;
@@ -192,6 +195,59 @@ export interface InstrumentRecord {
   providerSymbol: string | null;
   source: string;
   selectedAt: number;
+}
+
+export interface HistoryGap {
+  from: number;
+  to: number;
+  kind: "candidate";
+}
+
+export interface HistoryStatusResponse {
+  symbol: string;
+  interval: "D" | "W" | "M";
+  provider: "alpaca" | "yfinance";
+  feed: string;
+  source: string;
+  currency: string | null;
+  adjustment: string | null;
+  barCount: number;
+  earliestBar: number | null;
+  latestBar: number | null;
+  earliestAvailable: number | null;
+  historyComplete: boolean;
+  stale: boolean;
+  coverage: {
+    from: number | null;
+    to: number | null;
+    fetchedAt: number | null;
+    fresh: boolean;
+    staleAfter: number | null;
+  };
+  freshness: {
+    tailFetchedAt: number | null;
+    tailTtlMs: number;
+    lastSuccessAt: number | null;
+    lastAttemptAt: number | null;
+    lastError: string | null;
+  };
+  backfill: {
+    status: "pending" | "complete" | "error";
+    cursor: number | null;
+    floor: number;
+    chunks: number;
+    nextFrom: number | null;
+    nextTo: number | null;
+  };
+  gaps: HistoryGap[];
+}
+
+export interface HistoryBackfillResponse {
+  ok: true;
+  status: HistoryStatusResponse;
+  fetchedUpstream: boolean;
+  window: { from: number; to: number; bars: number } | null;
+  warning: string | null;
 }
 
 export interface ResearchResponse {

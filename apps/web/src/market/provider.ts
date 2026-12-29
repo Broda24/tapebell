@@ -210,6 +210,12 @@ export class TapebellProvider implements DataProvider {
       params.set("from", String(Math.floor(range.from)));
     }
     if (range.to !== undefined) params.set("to", String(Math.floor(range.to)));
+    const livePoll =
+      pollRequest ||
+      (range.from !== undefined &&
+        limit !== undefined &&
+        limit <= LIVE_POLL_RANGE_LIMIT);
+    if (livePoll) params.set("live", "1");
     const wrapped: Promise<Series> = marketRequest<Series>(
       `market/bars?${params.toString()}`,
     )

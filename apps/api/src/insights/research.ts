@@ -1196,7 +1196,7 @@ function normalizeUnderlying(
   return null;
 }
 
-function normalizeContracts(
+export function normalizeContracts(
   raw: unknown,
   type: "call" | "put",
   expiration: string,
@@ -1211,11 +1211,22 @@ function normalizeContracts(
     if (strike === null || strike <= 0) continue;
     const expiry =
       dateOnly(item.expiration ?? item.expirationDate) ?? expiration;
-    const bid = finiteNumber(item.bid);
-    const ask = finiteNumber(item.ask);
-    const last = finiteNumber(item.last ?? item.lastPrice);
-    let mark = finiteNumber(item.mark ?? item.mid);
-    if (mark === null && bid !== null && ask !== null) mark = (bid + ask) / 2;
+    const rawBid = finiteNumber(item.bid);
+    const rawAsk = finiteNumber(item.ask);
+    const rawLast = finiteNumber(item.last ?? item.lastPrice);
+    const bid = rawBid !== null && rawBid > 0 ? rawBid : null;
+    const ask = rawAsk !== null && rawAsk > 0 ? rawAsk : null;
+    const last = rawLast !== null && rawLast > 0 ? rawLast : null;
+    const rawMark = finiteNumber(item.mark ?? item.mid);
+    let mark = rawMark !== null && rawMark > 0 ? rawMark : null;
+    // Never derive a phantom mid price from a zero/negative bid or ask.
+    if (
+      mark === null &&
+      bid !== null &&
+      ask !== null &&
+      ask >= bid
+    )
+      mark = (bid + ask) / 2;
     contracts.push({
       contractSymbol: text(
         item.contractSymbol ?? item.contract_symbol ?? item.symbol,
@@ -1244,7 +1255,11 @@ function normalizeContracts(
           : typeof item.in_the_money === "boolean"
             ? item.in_the_money
             : null,
-      multiplier: finiteNumber(item.multiplier) ?? 100,
+      multiplier:
+        finiteNumber(item.multiplier) !== null &&
+        (finiteNumber(item.multiplier) as number) > 0
+          ? (finiteNumber(item.multiplier) as number)
+          : 100,
       currency: text(item.currency, 12)?.toUpperCase() ?? currency,
     });
   }

@@ -14,6 +14,7 @@ import {
   saveInstrument,
 } from "./client";
 import { assetLabel, SymbolSearchPanel, WatchlistEditor } from "./components";
+import { searchResultProvider } from "../symbolSearch";
 import type { InstrumentMeta, InstrumentRecord, SearchResult } from "./types";
 import { useNavigationSymbol } from "./useWorkspace";
 import { addSymbolToActive, readWatchlists } from "./watchlists";
@@ -143,7 +144,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
           exchange: record.exchange,
           currency: record.currency,
           assetClass: record.assetClass,
-          provider: "yfinance",
+          provider: searchResultProvider(record),
           providerSymbol: clean,
           source: "search",
         }).catch(() => undefined);
@@ -176,7 +177,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
       exchange: result.exchange,
       currency: result.currency,
       assetClass: result.assetClass,
-      provider: "yfinance",
+      provider: searchResultProvider(result),
       providerSymbol: result.symbol,
       source: "search",
     }).catch(() => undefined);

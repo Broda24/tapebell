@@ -772,7 +772,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
               Replay-Konto ab Kerzenschluss vorbereiten
             </Button>
             <p className="pine-muted pine-small">
-              Pausiere das Replay. Paper Trading übernimmt Symbol, Intervall und
+              Pausiere das Replay. Der Handel übernimmt Symbol, Intervall und
               Startzeit; das Konto entsteht erst nach Bestätigung.
             </p>
             <p className="pine-muted pine-small">

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -27,10 +28,10 @@ import {
   describeMarketError,
   formatTime,
   getTemplates,
-  MarketError,
   saveTemplate,
-  searchSymbols,
 } from "./client";
+import { useSymbolSearch } from "../symbolSearch";
+export { useSymbolSearch };
 import type { MarketStatusStore, TickerFeedState } from "./status";
 import type { SearchResult, TemplateRecord } from "./types";
 import {
@@ -133,128 +134,6 @@ const SEARCH_FILTERS: Array<{
   { id: "currency", label: "Devisen", types: ["CURRENCY"] },
 ];
 
-/** Debounced symbol search against /api/market/search (yfinance companion). */
-function symbolSearchError(err: unknown): string {
-  if (err instanceof MarketError) {
-    if (
-      err.status === 429 ||
-      err.code === "rate_limit" ||
-      err.reason === "rate_limit" ||
-      err.reason === "companion_rate_limit"
-    ) {
-      return "Zu viele Anfragen. Bitte später erneut versuchen.";
-    }
-    if (err.status === 503 || err.code === "unavailable") {
-      return "Symbolsuche derzeit nicht verfügbar.";
-    }
-    if (err.code === "invalid" || err.reason === "query") {
-      return "Sucheingabe ungültig.";
-    }
-  }
-  return "Symbolsuche derzeit nicht verfügbar.";
-}
-
-export function useSymbolSearch(query: string) {
-  const clean = query.trim();
-  const [nonce, setNonce] = useState(0);
-  const [state, setState] = useState<{
-    query: string;
-    results: SearchResult[];
-    missing: string[];
-    fetchedAt: number | null;
-    loading: boolean;
-    error: string | null;
-  }>({
-    query: "",
-    results: [],
-    missing: [],
-    fetchedAt: null,
-    loading: false,
-    error: null,
-  });
-
-  useEffect(() => {
-    if (!clean) {
-      setState({
-        query: "",
-        results: [],
-        missing: [],
-        fetchedAt: null,
-        loading: false,
-        error: null,
-      });
-      return;
-    }
-    const controller = new AbortController();
-    setState({
-      query: clean,
-      results: [],
-      missing: [],
-      fetchedAt: null,
-      loading: true,
-      error: null,
-    });
-    const timer = window.setTimeout(() => {
-      void searchSymbols(clean, 10, controller.signal)
-        .then((response) => {
-          if (controller.signal.aborted) return;
-          setState({
-            query: clean,
-            results: response.results,
-            missing: response.missing,
-            fetchedAt: response.fetchedAt,
-            loading: false,
-            error: null,
-          });
-        })
-        .catch((err: unknown) => {
-          if (controller.signal.aborted) return;
-          if (err instanceof DOMException && err.name === "AbortError") return;
-          setState({
-            query: clean,
-            results: [],
-            missing: [],
-            fetchedAt: null,
-            loading: false,
-            error: symbolSearchError(err),
-          });
-        });
-    }, 350);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [clean, nonce]);
-
-  const retry = useCallback(() => {
-    setState((previous) =>
-      previous.query === clean
-        ? {
-            ...previous,
-            results: [],
-            missing: [],
-            fetchedAt: null,
-            loading: Boolean(clean),
-            error: null,
-          }
-        : previous,
-    );
-    setNonce((value) => value + 1);
-  }, [clean]);
-
-  const current = state.query === clean;
-  const loading = Boolean(clean) && (!current || state.loading);
-  return {
-    results: current ? state.results : [],
-    missing: current ? state.missing : [],
-    fetchedAt: current ? state.fetchedAt : null,
-    loading,
-    error: current ? state.error : null,
-    searchedQuery: current && !state.loading && state.error === null ? clean : "",
-    retry,
-  };
-}
-
 export function SymbolSearchPanel({
   p,
   selectedSymbol,
@@ -276,7 +155,9 @@ export function SymbolSearchPanel({
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState("all");
-  const search = useSymbolSearch(query);
+  const [active, setActive] = useState(0);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const search = useSymbolSearch(query, 12);
   const { loading, error, fetchedAt } = search;
   const filtered = useMemo(() => {
     const spec = SEARCH_FILTERS.find((entry) => entry.id === filter);
@@ -288,26 +169,73 @@ export function SymbolSearchPanel({
     );
   }, [filter, search.results]);
   const hasQuery = query.trim().length > 0;
+  const activeIndex =
+    filtered.length === 0 ? -1 : Math.min(active, filtered.length - 1);
+
+  useEffect(() => {
+    setActive(0);
+  }, [query, filter]);
+
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, filtered.length]);
 
   return (
     <div className="market-search">
       <div className="market-search-input">
-        <Search />
+        <Search aria-hidden="true" />
         <input
           aria-label="Symbol suchen"
-          placeholder="Ticker oder Firmenname, z. B. AAPL oder SAP"
+          placeholder="Ticker, Firmenname oder Teilbegriff, z. B. AAPL, Apple, Nvid"
           value={query}
           maxLength={64}
+          autoFocus
+          role="combobox"
+          aria-expanded={filtered.length > 0}
+          aria-controls="market-search-results"
+          aria-autocomplete="list"
+          aria-activedescendant={
+            activeIndex >= 0 ? `market-search-option-${activeIndex}` : undefined
+          }
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && filtered.length && onPick) {
-              onPick(filtered[0]!);
+            if (event.nativeEvent.isComposing) return;
+            if (!filtered.length) return;
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setActive((value) =>
+                (Math.min(value, filtered.length - 1) + 1) % filtered.length,
+              );
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setActive(
+                (value) =>
+                  (Math.min(value, filtered.length - 1) - 1 + filtered.length) %
+                  filtered.length,
+              );
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              setActive(0);
+            } else if (event.key === "End") {
+              event.preventDefault();
+              setActive(filtered.length - 1);
+            } else if (event.key === "Enter") {
+              const target = filtered[activeIndex] ?? filtered[0];
+              if (target && onPick) {
+                event.preventDefault();
+                onPick(target);
+              }
             }
           }}
         />
       </div>
       {loading && (
-        <p className="market-muted market-small market-search-status" role="status">
+        <p
+          className="market-muted market-small market-search-status"
+          role="status"
+          aria-live="polite"
+        >
           Suche läuft …
         </p>
       )}
@@ -333,6 +261,13 @@ export function SymbolSearchPanel({
           </button>
         ))}
       </div>
+      {search.degraded && !loading && (
+        <p className="market-muted market-small" role="status">
+          {search.message ??
+            "Externe Suche nicht verfügbar – lokale SQL-Instrumente als Fallback."}
+          {search.localCount > 0 ? ` (${search.localCount} lokal)` : ""}
+        </p>
+      )}
       {error && !loading && (
         <div className="market-error market-search-error" role="alert">
           <span>{error}</span>
@@ -343,8 +278,9 @@ export function SymbolSearchPanel({
       )}
       {!hasQuery && (
         <p className="market-muted">
-          Suche nach Ticker oder Firmenname. Handelsplatz, Währung und Quelle
-          werden je Treffer ausgewiesen; ohne Treffer bleibt die Suche leer.
+          Suche nach Ticker, Firmenname oder Teilbegriff. Treffer erscheinen
+          während der Eingabe; mit Pfeiltasten wählen und Enter übernimmt.
+          Handelsplatz, Währung und Quelle stehen je Treffer.
         </p>
       )}
       {hasQuery &&
@@ -352,37 +288,58 @@ export function SymbolSearchPanel({
         !error &&
         search.searchedQuery &&
         !filtered.length && (
-          <p className="market-muted">
+          <p className="market-muted" role="status">
             Keine Treffer für „{search.searchedQuery}“
             {filter !== "all" ? " in diesem Filter" : ""}.
           </p>
         )}
       {filtered.length > 0 && (
-        <ul className="market-results">
-          {filtered.map((result) => {
+        <ul
+          id="market-search-results"
+          className="market-results"
+          role="listbox"
+          aria-label="Suchergebnisse"
+        >
+          {filtered.map((result, index) => {
             const selected = selectedSymbol === result.symbol;
             const addAllowed = canAdd ? canAdd(result) : true;
+            const activeOption = index === activeIndex;
             return (
               <li
-                key={`${result.exchangeCode ?? ""}:${result.symbol}`}
-                className={
-                  selected
-                    ? "market-result market-result-selected"
-                    : "market-result"
-                }
+                key={`${result.exchangeCode ?? result.exchange ?? ""}:${result.symbol}:${index}`}
+                className={[
+                  "market-result",
+                  selected ? "market-result-selected" : "",
+                  activeOption ? "market-result-active" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                role="presentation"
               >
                 <button
+                  ref={(node) => {
+                    optionRefs.current[index] = node;
+                  }}
+                  id={`market-search-option-${index}`}
                   type="button"
+                  role="option"
+                  aria-selected={activeOption}
                   className="market-result-main"
                   title={`${result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt"} · ${result.currency ?? "Währung unbekannt"} · ${assetLabel(result.quoteType ?? result.assetClass)} · Quelle ${result.source}`}
+                  onMouseEnter={() => setActive(index)}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => onPick?.(result)}
+                  onFocus={() => setActive(index)}
                 >
                   <span className="market-symbol">{result.symbol}</span>
                   <span className="market-result-name">
                     {result.name ?? "Name unbekannt"}
                   </span>
                   <span className="market-result-meta">
-                    {result.exchange ?? result.exchangeCode ?? "—"}
+                    {result.exchange ?? result.exchangeCode ?? "—"} ·{" "}
+                    {result.currency ?? "Währung unbekannt"} ·{" "}
+                    {assetLabel(result.quoteType ?? result.assetClass)}
+                    {result.source === "local" ? " · lokal" : ""}
                   </span>
                 </button>
                 {(onAdd || onOpenChart) && (
@@ -415,8 +372,9 @@ export function SymbolSearchPanel({
       )}
       {fetchedAt !== null && filtered.length > 0 && (
         <p className="market-muted market-small">
-          Quelle: Symbolsuche · Stand{" "}
-          {formatTime(fetchedAt, p.zone, p.locale)} ·{" "}
+          Quelle: {search.source || "Symbolsuche"}
+          {search.sources.length > 1 ? ` (${search.sources.join(" + ")})` : ""} ·
+          Stand {formatTime(fetchedAt, p.zone, p.locale)} ·{" "}
           {search.missing.length
             ? `Fehlende Angaben: ${search.missing.slice(0, 4).join(", ")}`
             : "alle Pflichtangaben vorhanden"}

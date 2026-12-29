@@ -12,6 +12,7 @@ import { Button, Tool } from "@tapebell/ui";
 import { api, type SimulationContext } from "../feature";
 import { getMeta, getQuote, marketRequest, saveInstrument } from "./client";
 import { assetLabel } from "./components";
+import { searchResultProvider } from "../symbolSearch";
 import type {
   InstrumentMeta,
   Quote,
@@ -409,11 +410,43 @@ function InstrumentDetail({
     derivedChange !== null && previousBar && previousBar.close > 0
       ? (derivedChange / previousBar.close) * 100
       : null;
+  const closeEnough = (a: number | null | undefined, b: number | null | undefined) =>
+    a !== null &&
+    a !== undefined &&
+    b !== null &&
+    b !== undefined &&
+    Number.isFinite(a) &&
+    Number.isFinite(b) &&
+    Math.abs(a - b) <= Math.max(1e-6, Math.max(Math.abs(a), Math.abs(b)) * 1e-6);
+  const sameCurrency = (a: string | null | undefined, b: string | null | undefined) => {
+    if (a && b) return a.toUpperCase() === b.toUpperCase();
+    return !a && !b;
+  };
+  const quoteChange =
+    quote?.previousClose !== null &&
+    quote?.previousClose !== undefined &&
+    quote.previousClose > 0
+      ? quote.price - quote.previousClose
+      : null;
+  const quoteChangePercent =
+    quoteChange !== null && quote?.previousClose
+      ? (quoteChange / quote.previousClose) * 100
+      : null;
   const matchingRow = pricedRow && (!quote ||
-    (pricedRow.price === quote.price && pricedRow.currency === quote.currency));
-  const matchingBar = lastBar && price === lastBar.close && currency === daily?.currency;
-  const change = matchingRow ? pricedRow.change : matchingBar ? derivedChange : null;
-  const changePercent = matchingRow ? pricedRow.changePercent : matchingBar ? derivedChangePercent : null;
+    (closeEnough(pricedRow.price, quote.price) &&
+      sameCurrency(pricedRow.currency, quote.currency)));
+  const matchingBar = lastBar && closeEnough(price, lastBar.close) &&
+    sameCurrency(currency, daily?.currency);
+  const change = matchingRow
+    ? pricedRow.change
+    : matchingBar
+      ? derivedChange
+      : quoteChange;
+  const changePercent = matchingRow
+    ? pricedRow.changePercent
+    : matchingBar
+      ? derivedChangePercent
+      : quoteChangePercent;
   const displayName = meta?.name ?? symbol;
   const exchange = meta?.exchange ?? null;
   const assetClass = meta?.assetClass ?? null;
@@ -548,7 +581,7 @@ export async function addSearchResultToWatchlist(
       exchange: result.exchange,
       currency: result.currency,
       assetClass: result.assetClass,
-      provider: "yfinance",
+      provider: searchResultProvider(result),
       providerSymbol: clean,
       source: "search",
     }).catch(() => undefined);
@@ -620,7 +653,7 @@ export function TradingPanel({
         if (controller.signal.aborted) return;
         setSnapshot(null);
         setSnapshotError(
-          error instanceof Error ? error.message : "Paper-Daten nicht verfügbar.",
+          error instanceof Error ? error.message : "Kontodaten nicht verfügbar.",
         );
       })
       .finally(() => {
@@ -778,7 +811,7 @@ export function TradingPanel({
       ]
         .filter(Boolean)
         .join(" ")}
-      aria-label="Paper-Handel"
+      aria-label="Handel"
     >
       <header className="market-trade-head">
         <div className="market-trade-tabs" role="tablist" aria-label="Handelspanel">
@@ -830,21 +863,21 @@ export function TradingPanel({
                   </strong>
                 </span>
                 <Tool
-                  label="Paper-Daten neu laden"
+                  label="Kontodaten neu laden"
                   onClick={() => setSnapshotTick((value) => value + 1)}
                 >
                   <RefreshCw />
                 </Tool>
               </>
             ) : (
-              <span className="market-muted market-small">Kein Paper-Konto</span>
+              <span className="market-muted market-small">Kein Handelskonto</span>
             )}
           </div>
         )}
         <div className="market-trade-head-actions">
           {hasAccount && (
             <select
-              aria-label="Paper-Konto wählen"
+              aria-label="Konto wählen"
               className="market-trade-account"
               value={accountId}
               onChange={(event) => setAccountId(event.target.value)}
@@ -871,23 +904,23 @@ export function TradingPanel({
           {noAccount && (
             <div className="market-trade-empty market-trade-empty-inline">
               <span>
-                <strong>Kein Paper-Konto.</strong>{" "}
+                <strong>Kein Handelskonto.</strong>{" "}
                 <span className="market-muted">
-                  Simulation erst nach Anlage.
+                  Konto anlegen oder Order prüfen.
                 </span>
               </span>
               <div className="market-row">
                 <Button className="primary" onClick={() => go("D10")}>
-                  Paper-Konto anlegen
+                  Konto anlegen
                 </Button>
                 <Button onClick={() => go("D11")}>Orderprüfung</Button>
-                <Button onClick={() => go("D14")}>Paper Trading</Button>
+                <Button onClick={() => go("D14")}>Handel</Button>
               </div>
             </div>
           )}
           {accountsState.loading && !accounts.length && (
             <p className="market-trade-note" role="status">
-              Paper-Konten werden geladen …
+              Konten werden geladen …
             </p>
           )}
           {accountsState.error && !accounts.length && (
@@ -904,7 +937,7 @@ export function TradingPanel({
           )}
           {hasAccount && snapshotLoading && !snapshot && (
             <p className="market-trade-note" role="status">
-              Paper-Daten werden geladen …
+              Kontodaten werden geladen …
             </p>
           )}
           {hasAccount && snapshotError && !snapshot && (
@@ -930,7 +963,7 @@ export function TradingPanel({
                 <div className="market-trade-empty compact">
                   <span>Keine offenen Positionen.</span>
                   <Button onClick={() => go("D11")}>Order prüfen</Button>
-                  <Button onClick={() => go("D14")}>Paper Trading</Button>
+                  <Button onClick={() => go("D14")}>Handel</Button>
                 </div>
               ) : (
                 <table className="market-trade-table">
@@ -1056,7 +1089,7 @@ export function TradingPanel({
               {fills.length === 0 ? (
                 <div className="market-trade-empty compact">
                   <span>Noch keine Ausführungen.</span>
-                  <Button onClick={() => go("D14")}>Paper Trading öffnen</Button>
+                  <Button onClick={() => go("D14")}>Handel öffnen</Button>
                 </div>
               ) : (
                 <table className="market-trade-table">

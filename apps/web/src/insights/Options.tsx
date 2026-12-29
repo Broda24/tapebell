@@ -34,6 +34,7 @@ import {
   useResource,
 } from "./shared";
 import type { OptionContract, OptionsResponse, Quote } from "./types";
+import { optionLegPrice } from "./optionsMath";
 
 const SYMBOL_RE =
   /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
@@ -51,18 +52,7 @@ function priceLeg(
   contract: OptionContract,
   action: Leg["action"],
 ): { price: number; source: "Ask" | "Bid" | "Mark" } | null {
-  if (action === "buy") {
-    if (contract.ask !== null && contract.ask > 0)
-      return { price: contract.ask, source: "Ask" };
-    if (contract.mark !== null && contract.mark > 0)
-      return { price: contract.mark, source: "Mark" };
-    return null;
-  }
-  if (contract.bid !== null && contract.bid > 0)
-    return { price: contract.bid, source: "Bid" };
-  if (contract.mark !== null && contract.mark > 0)
-    return { price: contract.mark, source: "Mark" };
-  return null;
+  return optionLegPrice(contract, action);
 }
 
 function priceLegs(legs: Leg[]): PricedLeg[] | null {
@@ -369,7 +359,7 @@ function ChainMatrix({
             className="insights-small-btn"
             disabled={priceLeg(contract, "sell") === null}
             onClick={() => onAdd(contract, "sell")}
-            title="Verkauf zu Bid, ersatzweise Mark"
+            title="Verkauf zu Bid (nur positiver Bid, kein Mark-Fallback)"
             aria-label={`${type === "call" ? "Call" : "Put"} ${contract.strike} verkaufen`}
           >
             Verk.
@@ -633,7 +623,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
     const price = priceLeg(contract, action);
     if (!price) {
       setScenarioError(
-        "Für diesen Kontrakt fehlt ein verwendbarer Preis (Ask/Bid/Mark).",
+        "Für diesen Kontrakt fehlt ein verwendbarer Preis (Kauf: Ask/Mark, Verkauf: positiver Bid).",
       );
       return;
     }
@@ -1240,8 +1230,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         />
                         <p className="insights-fineprint">
                           IV annualisiert in %; „—“ bedeutet fehlender Wert.
-                          Kauf zu Ask (Fallback Mark), Verkauf zu Bid (Fallback
-                          Mark).
+                          Kauf zu Ask (Fallback Mark), Verkauf nur zu positiver
+                          Bid (kein Mark-Fallback).
                         </p>
                       </div>
                     </section>

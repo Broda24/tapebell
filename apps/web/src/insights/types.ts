@@ -88,6 +88,12 @@ export type PortfolioBlock = {
   source: string | null;
   asOf: number | null;
   gap: string | null;
+  dayBaseAsOf?: number | null;
+  dayBaseValue?: number | null;
+  dayIncludesCashflows?: boolean;
+  stale?: boolean;
+  missing?: string[];
+  notes?: string[];
 };
 
 export type Sentiment = {
@@ -176,6 +182,7 @@ export type EarningsEvent = {
   revenueActual: number | null;
   source: string;
   updatedAt: number | null;
+  name?: string | null;
 };
 
 export type DashboardData = {
@@ -294,6 +301,9 @@ export type PerformanceResponse = {
   range: string;
   currency: string | null;
   benchmark: string;
+  benchmarkCurrency?: string | null;
+  benchmarkComparable?: boolean | null;
+  benchmarkNote?: string | null;
   method: string | null;
   unit: "percent" | "value" | null;
   series: {
@@ -313,6 +323,7 @@ export type MarketCell = {
   price: number | null;
   changePercent: number | null;
   dailyChangePercent: number | null;
+  currency?: string | null;
   volume: number | null;
   source: string | null;
   delayed: boolean | null;
@@ -617,6 +628,33 @@ export type OptionContract = {
   inTheMoney: boolean | null;
   multiplier: number;
   currency: string | null;
+};
+
+export type OptionActivityItem = {
+  id: string;
+  symbol: string;
+  type: "call" | "put";
+  contract: string;
+  strike: number;
+  expiration: string;
+  premium: number;
+  currency: string | null;
+  volume: number;
+  openInterest: number | null;
+  price: number;
+  priceBasis: "mark" | "last";
+  asOf: number | null;
+  delayed: boolean | null;
+  source: string;
+  feed: string | null;
+};
+
+export type OptionActivityResponse = {
+  generatedAt: number;
+  basis: "option-chain-snapshot";
+  items: OptionActivityItem[];
+  gaps: Gap[];
+  sources: SourceStatus[];
 };
 
 export type OptionsResponse = {

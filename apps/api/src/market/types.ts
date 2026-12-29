@@ -16,6 +16,10 @@ export interface Series {
   currency: string;
   delayed: boolean;
   bars: Bar[];
+  /** True when cached history is served because the refresh failed. */
+  stale?: boolean;
+  /** Coverage/backfill metadata for daily, weekly and monthly history. */
+  history?: unknown;
 }
 
 export interface Quote {
@@ -27,6 +31,9 @@ export interface Quote {
   feed: string;
   delayed: boolean;
   currency: string;
+  previousClose?: number | null;
+  change?: number | null;
+  changePercent?: number | null;
 }
 
 export type ProviderStatus =
