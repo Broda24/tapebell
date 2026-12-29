@@ -39,7 +39,7 @@ import {
   type LocaleProfile,
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
-import { watchTargets } from "./dashboardView";
+import { benchmarkInfo, watchTargets } from "./dashboardView";
 import type {
   CalendarResponse,
   DashboardData,
@@ -677,19 +677,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   );
 
   const indices = market?.indices ?? dash?.indices ?? [];
-  const sp500 =
-    indices.find((item) => /S&P 500/i.test(item.label)) ?? indices[0] ?? null;
-  const nasdaq =
-    indices.find((item) => /Nasdaq/i.test(item.label)) ??
-    indices.find((item) => item.symbol === "QQQ") ??
-    indices[1] ??
-    null;
+  const [firstBenchmark, secondBenchmark] = indices;
   const indexSymbols = useMemo(
     () =>
-      [sp500?.symbol, nasdaq?.symbol].filter(
+      [firstBenchmark?.symbol, secondBenchmark?.symbol].filter(
         (value): value is string => Boolean(value),
       ),
-    [sp500?.symbol, nasdaq?.symbol],
+    [firstBenchmark?.symbol, secondBenchmark?.symbol],
   );
   const sparklines = useIndexSparklines(indexSymbols);
 
@@ -1396,23 +1390,23 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </span>
             )}
           </div>
-          {[sp500, nasdaq].map((quote, index) => {
+          {[firstBenchmark, secondBenchmark].map((quote, index) => {
             if (!quote) {
               return (
                 <div key={`index-missing-${index}`} className="dh-metric">
                   <span className="dh-metric-label">
-                    {index === 0 ? "S&P 500" : "Nasdaq 100"}
+                    Benchmark {index + 1}
                   </span>
                   <strong className="dh-metric-value">—</strong>
                   <span className="dh-metric-sub">
-                    Indexkurs nicht verfügbar
+                    Kurs nicht verfügbar
                   </span>
                 </div>
               );
             }
-            const label = quote.label.replace(/\s*\([^)]*\)\s*$/, "");
+            const { label, unit } = benchmarkInfo(quote);
             return (
-              <div key={quote.symbol} className="dh-metric dh-metric-index">
+              <div key={quote.symbol} className="dh-metric dh-metric-index" role="group" aria-label={label}>
                 <span className="dh-metric-label">{label}</span>
                 <strong className="dh-metric-value">
                   {quote.price === null
@@ -1436,9 +1430,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 </div>
                 <span
                   className="dh-metric-note"
-                  title={`Quelle ${quote.source} · Feed ${quote.feed ?? "unbekannt"} · Stand ${quote.time ? fmtDate(quote.time, localeProfile) : "unbekannt"}${quote.currency ? ` · ${quote.currency}` : ""}`}
+                  title={`${label} · Quelle ${quote.source} · Feed ${quote.feed ?? "unbekannt"} · Stand ${quote.time ? fmtDate(quote.time, localeProfile) : "unbekannt"}${unit ? ` · ${unit}` : ""}`}
                 >
-                  {quote.currency ?? ""} · {shortSource(quote.source)}
+                  {quote.price === null ? "Kurs nicht verfügbar · " : ""}
+                  {unit ? `${unit} · ` : ""}{shortSource(quote.source)}
                   {quote.delayed ? " · verzögert" : ""}
                 </span>
               </div>

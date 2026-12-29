@@ -242,6 +242,11 @@
   color: var(--dh-warn);
 }
 
+.dh-metric-index .dh-metric-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .dh-index-row {
   display: flex;
   align-items: center;
