@@ -7,6 +7,7 @@ import {
 import {
   ArrowRight,
   CalendarDays,
+  ChartNoAxesCombined,
   ExternalLink,
   Layers,
   Maximize2,
@@ -324,6 +325,31 @@ function useIndexSparklines(symbols: string[]): Record<string, number[] | null> 
     };
   }, [key]);
   return map;
+}
+
+function ChartRow({
+  symbol, contract, onOpen, title, children,
+}: {
+  symbol: string;
+  contract?: string;
+  onOpen: () => void;
+  title?: string;
+  children: ReactNode;
+}) {
+  const action = contract
+    ? `Tageschart für Basiswert ${symbol} öffnen (Kontrakt ${contract})`
+    : `Chart für ${symbol} öffnen`;
+  // A native button's keyboard-generated click bubbles to the same row handler.
+  return (
+    <tr title={title} onClick={onOpen}>
+      <td>
+        <button type="button" className="dh-symbol-link dh-chart-link" aria-label={action} title={action}>
+          {symbol}<ChartNoAxesCombined aria-hidden="true" />
+        </button>
+      </td>
+      {children}
+    </tr>
+  );
 }
 
 function Card({
@@ -1660,9 +1686,6 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               ) : (
                 <span className="dh-foot-meta">Keine Symbole</span>
               )}
-              <span className="dh-foot-meta">
-                {dash?.watchlist[0]?.feed ?? dash?.watchlist[0]?.source ?? "—"}
-              </span>
             </div>
           </Card>
         )}
@@ -2018,9 +2041,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                               : ""
                           }`;
                           return (
-                            <tr
+                            <ChartRow
                               key={hit.id}
-                              onClick={() =>
+                              symbol={hit.symbol}
+                              onOpen={() =>
                                 openChart(go, hit.symbol, {
                                   interval: "D",
                                   feed: null,
@@ -2030,9 +2054,6 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                                 })
                               }
                             >
-                              <td>
-                                <strong className="dh-sym">{hit.symbol}</strong>
-                              </td>
                               <td>
                                 <span className="dh-opps-rule">{hit.ruleName}</span>
                               </td>
@@ -2045,7 +2066,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                               <td className="dh-num">
                                 {hit.time ? fmtTime(hit.time, localeProfile) : "—"}
                               </td>
-                            </tr>
+                            </ChartRow>
                           );
                         })}
                       </tbody>
@@ -2337,14 +2358,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       </thead>
                       <tbody>
                         {(optionsResource.data?.items ?? []).map((item) => (
-                          <tr
+                          <ChartRow
                             key={item.id}
+                            symbol={item.symbol}
+                            contract={item.contract}
                             title={`Geschätzt aus Kettensnapshot: Volumen ${item.volume} × ${item.priceBasis === "last" ? "Letzter Kurs" : "Markpreis"} ${item.price} × Multiplikator; kein Tick-Handel.`}
-                            onClick={() => openSymbol(item.symbol)}
+                            onOpen={() => openSymbol(item.symbol)}
                           >
-                            <td>
-                              <strong className="dh-sym">{item.symbol}</strong>
-                            </td>
                             <td>{item.contract}</td>
                             <td>{formatExpiry(item.expiration)}</td>
                             <td className="dh-num">
@@ -2353,7 +2373,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                             <td className="dh-num">
                               {item.asOf ? fmtTime(item.asOf, localeProfile) : "—"}
                             </td>
-                          </tr>
+                          </ChartRow>
                         ))}
                       </tbody>
                     </table>
@@ -3104,10 +3124,7 @@ function MoversCard({
               </thead>
               <tbody>
                 {items.map((cell) => (
-                  <tr key={cell.symbol} onClick={() => onOpen(cell)}>
-                    <td>
-                      <strong className="dh-sym">{cell.symbol}</strong>
-                    </td>
+                  <ChartRow key={cell.symbol} symbol={cell.symbol} onOpen={() => onOpen(cell)}>
                     <td className="dh-company" title={cell.name ?? cell.symbol}>
                       {cell.name ?? cell.symbol}
                     </td>
@@ -3127,7 +3144,7 @@ function MoversCard({
                     >
                       {fmtSignedPercent(cell.dailyChangePercent, profile.locale)}
                     </td>
-                  </tr>
+                  </ChartRow>
                 ))}
               </tbody>
             </table>
