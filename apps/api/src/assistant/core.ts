@@ -1,6 +1,6 @@
 import type { Context } from "../context";
 
-export const ASSISTANT_VERSION = "0.9.8";
+export const ASSISTANT_VERSION = "0.9.9";
 export const MAX_PROMPT_CHARS = 2000;
 export const MAX_CONTEXT_BARS = 80;
 export const MAX_CONTEXT_BYTES = 24000;

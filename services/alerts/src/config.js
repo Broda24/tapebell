@@ -292,7 +292,7 @@ export function readConfig(env = process.env) {
     limit: integer("ALERT_LEASE_LIMIT", 20, 1, 50),
     httpTimeoutMs: integer("ALERT_HTTP_TIMEOUT_MS", 15_000, 1_000, 60_000),
     pineTimeoutMs: integer("ALERT_PINE_TIMEOUT_MS", 5_000, 500, 60_000),
-    version: "0.9.8",
+    version: "0.9.9",
     dataSource,
     workerMarketUrl,
     alpacaDataUrl,

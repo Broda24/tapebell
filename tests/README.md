@@ -3,7 +3,19 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Neue Regressionstests (Welle 0.9.8)
+## Regressionstests 0.9.9
+
+Die neuen `node:test`-Fälle prüfen Chart-Kontext, Übergaben, Werkzeugwechsel,
+Zellenauswahl, Dashboard-Ziele, Kursquellen, Benchmarks und Handelsstatus.
+Die zusätzlichen Offline-Fixtures in `tests/browser` verwenden `esbuild`,
+`playwright-core` und einen lokal verfügbaren Chromium-Testbrowser. Aus dem
+Repo-Root: `node --test tests/browser/*.test.cjs`. Optional nutzt
+`TAPEBELL_STANDALONE_CHROMIUM=1` ein vorhandenes `@sparticuz/chromium`.
+Die Fixtures laufen mit synthetischen Antworten, ohne App-Server. Sie decken
+auch Tastaturfokus, Textzoom, Entwürfe und abgelehnte IndexedDB-Schreibvorgänge
+ab. Die Live-Abnahme erfolgt getrennt.
+
+## Regressionstests der Vorversion
 
 - `routes.test.ts`: lesbare Routen, kanonische Legacy-Auflösung, D08-Merge,
   Alias-Routen und Eindeutigkeit.

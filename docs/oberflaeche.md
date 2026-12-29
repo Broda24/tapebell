@@ -1,6 +1,24 @@
-# Oberfläche, Routen und Datenwelle 0.9.8
+# Oberfläche, Routen und Datenwelle 0.9.9
 
-Stand: 29.12.2026. Implementierungsstand 0.9.8.
+Stand: 29.12.2026. Implementierungsstand 0.9.9.
+
+## Änderungen in 0.9.9
+
+- Die rechte Chartspalte wechselt zwischen Watchlist und Werkzeugen. Escape
+  kehrt zum vorherigen Zustand zurück. Statistik und Kamera sind modale Dialoge.
+  Hinweise zur Dashboard-Übergabe stehen bei Abweichungen unter dem Chart.
+- Neue Alarm- und Studioansichten übernehmen den zuletzt bestätigten Ticker.
+  Die Symbolsuche im Multi-Chart bleibt an die gewählte Zelle gebunden.
+- Das Dashboard reserviert Platz für Ladezustände und zeigt ETF-Symbole,
+  Indexeinheiten und den bestätigten Handelsstatus. In gemischten Watchlists
+  stehen Währungen am Kurs. Der Fokus auf ein Symbol zeigt Quelle und Stand.
+  Tabellenaktionen öffnen per Tastatur oder Klick denselben Tageschart.
+- Studio- und Einstellungsentwürfe überstehen interne Seitenwechsel im
+  Arbeitsspeicher. Ein Neuladen oder Schließen des Tabs beendet die Sitzung.
+  Lokale Chart-Sicherungen werden erst nach dem Schreiben bestätigt. Bei
+  einem Fehler bleibt die Wiederholung im Chart erreichbar.
+
+Die Live-Abnahme der P1-Änderungen steht aus.
 
 ## Lesbare Routen
 
