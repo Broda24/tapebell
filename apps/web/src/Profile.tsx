@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { DraftContext } from "./drafts";
 import {
   ArrowRight,
   Bell,
@@ -90,10 +91,12 @@ export function ProfilePage({
     setup && !initial.ready ? (initial.setupStep ?? 0) : 0,
   );
   const [activeCategory, setActiveCategory] = useState<CategoryId>("allgemein");
-  const [draft, setDraft] = useState(initial);
-  const [list, setList] = useState(initial.watchlist.join(", "));
+  const drafts = useContext(DraftContext);
+  const [resume] = useState(() => setup ? undefined : drafts?.current.settings);
+  const [draft, setDraft] = useState(() => ({ ...initial, ...resume?.fields }));
+  const [list, setList] = useState(resume?.list ?? initial.watchlist.join(", "));
   const [error, setError] = useState("");
-  const [capital, setCapital] = useState(String(initial.capital));
+  const [capital, setCapital] = useState(resume?.capital ?? String(initial.capital));
   const [syncState, setSyncState] = useState<
     "checking" | "empty" | "available" | "unavailable"
   >("checking");
@@ -168,12 +171,21 @@ export function ProfilePage({
     "left",
     "right",
   ];
+  const modified = editable.filter(
+    (key) => key !== "capital" && key !== "watchlist" && draft[key] !== initial[key],
+  );
   const changed =
-    editable.some(
-      (key) => JSON.stringify(draft[key]) !== JSON.stringify(initial[key]),
-    ) ||
+    modified.length > 0 ||
     list !== initial.watchlist.join(", ") ||
     capital !== String(initial.capital);
+  useLayoutEffect(() => {
+    if (!drafts || setup) return;
+    drafts.current.settings = changed ? {
+      fields: Object.fromEntries(modified.map((key) => [key, draft[key]])),
+      list: list !== initial.watchlist.join(", ") ? list : undefined,
+      capital: capital !== String(initial.capital) ? capital : undefined,
+    } : undefined;
+  });
   function discard() {
     setDraft(initial);
     setList(initial.watchlist.join(", "));

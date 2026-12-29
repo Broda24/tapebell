@@ -35,6 +35,7 @@ import {
 import { Button, Tool, Modal, Signet } from "@tapebell/ui";
 import type { FeatureProps } from "./feature";
 import { ProfilePage } from "./Profile";
+import { DraftContext, type SessionDrafts } from "./drafts";
 import { canonicalLocationHash, resolveLocation, routeFor } from "./routes";
 import { useSymbolSearch } from "./symbolSearch";
 import * as store from "./storage";
@@ -504,6 +505,7 @@ function ShortcutsHelp({
   );
 }
 function App({ initial }: { initial: Snapshot }) {
+  const drafts = useRef<SessionDrafts>({});
   const [data, setData] = useState(initial);
   const p = data.profile;
   const [page, setPage] = useState<Screen>(() => {
@@ -716,6 +718,7 @@ function App({ initial }: { initial: Snapshot }) {
     if (!confirm("Lokales Profil und Watchlist endgültig löschen?")) return;
     try {
       await store.clear();
+      drafts.current = {};
       setActiveSymbol("");
       applyData({ revision: 0, profile: defaults });
       setSaveError("");
@@ -960,6 +963,7 @@ function App({ initial }: { initial: Snapshot }) {
           )}
         </div>
       </header>
+      <DraftContext.Provider value={drafts}>
       <main tabIndex={-1} key={page}>
         {!Feature ? (
           <ProfilePage
@@ -990,6 +994,7 @@ function App({ initial }: { initial: Snapshot }) {
           </ModuleBoundary>
         )}
       </main>
+      </DraftContext.Provider>
       <footer className="statusbar">
         <div className="status-group">
           <span className="status-item status-online">

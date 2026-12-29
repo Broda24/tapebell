@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DraftContext } from "../drafts";
 import { Archive, Play, Plus, RefreshCw, Save, RotateCcw } from "lucide-react";
 import type { ScriptRun } from "@luxalgo/vela";
 import { Button } from "@tapebell/ui";
@@ -78,20 +79,22 @@ function summaryFromRun(run: ScriptRun): StrategySummaryResult | null {
 }
 
 export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
+  const drafts = useContext(DraftContext);
+  const [resume] = useState(() => drafts?.current.studio);
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [loadingScripts, setLoadingScripts] = useState(true);
   const [scriptError, setScriptError] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<ScriptDetail | null>(null);
-  const [isNew, setIsNew] = useState(false);
-  const [templateId, setTemplateId] = useState(SCRIPT_TEMPLATES[0]!.id);
-  const [name, setName] = useState(SCRIPT_TEMPLATES[0]!.label);
+  const [selectedId, setSelectedId] = useState<string | null>(resume?.detail?.script.id ?? null);
+  const [detail, setDetail] = useState<ScriptDetail | null>(resume?.detail ?? null);
+  const [isNew, setIsNew] = useState(Boolean(resume && !resume.detail));
+  const [templateId, setTemplateId] = useState(resume?.templateId ?? SCRIPT_TEMPLATES[0]!.id);
+  const [name, setName] = useState(resume?.name ?? SCRIPT_TEMPLATES[0]!.label);
   const [description, setDescription] = useState(
-    SCRIPT_TEMPLATES[0]!.description,
+    resume?.description ?? SCRIPT_TEMPLATES[0]!.description,
   );
-  const [source, setSource] = useState(SCRIPT_TEMPLATES[0]!.source);
-  const [inputsJson, setInputsJson] = useState("{}");
-  const [dirty, setDirty] = useState(false);
+  const [source, setSource] = useState(resume?.source ?? SCRIPT_TEMPLATES[0]!.source);
+  const [inputsJson, setInputsJson] = useState(resume?.inputsJson ?? "{}");
+  const [dirty, setDirty] = useState(resume?.dirty ?? false);
   const [saving, setSaving] = useState(false);
   const [applying, setApplying] = useState(false);
   const [actionMessage, setActionMessage] = useState("");
@@ -99,16 +102,22 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [symbol, setSymbol] = useState(() => {
-    const initial = activeSymbol || p.watchlist[0] || "";
+    const initial = resume?.symbol ?? (activeSymbol || p.watchlist[0] || "");
     return initial.toUpperCase();
   });
-  const [interval, setInterval] = useState("D");
+  const [interval, setInterval] = useState(resume?.interval ?? "D");
   const [rightTab, setRightTab] = useState<"preview" | "versions">("preview");
 
   const chartRef = useRef<PineChartHandle>(null);
   const editorRef = useRef<PineEditorApi | null>(null);
   const runTokenRef = useRef(0);
   const mountedRef = useRef(true);
+  useLayoutEffect(() => {
+    if (!drafts) return;
+    drafts.current.studio = dirty || inputsJson !== "{}" ? {
+      detail, templateId, name, description, source, inputsJson, symbol, interval, dirty,
+    } : undefined;
+  }, [drafts, detail, templateId, name, description, source, inputsJson, symbol, interval, dirty]);
 
   const validSymbol = SYMBOL_PATTERN.test(symbol);
   const activeVersion = detail?.versions.find((entry) => entry.active) ?? null;
@@ -185,11 +194,11 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
   );
 
   const loadScript = useCallback(
-    async (id: string, autoApply = true) => {
+    async (id: string, initialLoad = false) => {
       setLoadingScripts(true);
       try {
         const next = await pineScriptsApi.get(id);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || (initialLoad && drafts?.current.studio)) return;
         const active =
           next.versions.find((entry) => entry.active) ?? next.versions[0];
         if (!active) throw new Error("Skript hat keine Version.");
@@ -209,7 +218,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         setError(null);
         setActionMessage("");
         updateSummary(next);
-        if (autoApply) void applyToChart(active.source, {});
+        void applyToChart(active.source, {});
       } catch (err) {
         if (mountedRef.current)
           setScriptError(
@@ -219,7 +228,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         if (mountedRef.current) setLoadingScripts(false);
       }
     },
-    [applyToChart, updateSummary],
+    [applyToChart, updateSummary, drafts],
   );
 
   useEffect(() => {
@@ -227,7 +236,7 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
     const controller = new AbortController();
     void (async () => {
       const list = await refreshList(controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || resume || drafts?.current.studio) return;
       let preferred: string | null = null;
       try {
         preferred = localStorage.getItem("tapebell.pine.selected");
@@ -238,14 +247,14 @@ export function PineStudio({ p, symbol: activeSymbol }: FeatureProps) {
         list.find((entry) => entry.id === preferred) ??
         list.find((entry) => !entry.archived) ??
         null;
-      if (found) void loadScript(found.id);
+      if (found) void loadScript(found.id, true);
       else setIsNew(true);
     })();
     return () => {
       mountedRef.current = false;
       controller.abort();
     };
-  }, [loadScript, refreshList]);
+  }, [loadScript, refreshList, resume, drafts]);
 
   const handleRun = useCallback(async (run: ScriptRun, meta: AppliedMeta) => {
     const token = ++runTokenRef.current;
