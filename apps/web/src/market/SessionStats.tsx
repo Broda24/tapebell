@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw, X } from "lucide-react";
 import type { Profile } from "@tapebell/contracts";
-import { Button, Tool } from "@tapebell/ui";
+import { Button, Dialog, Tool } from "@tapebell/ui";
 import { bars as fetchKursdaten } from "../feature";
 import {
   describeMarketError,
@@ -401,14 +401,6 @@ export function SessionStats({
   const [generation, bump] = useState(0);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
     setError(null);
@@ -459,19 +451,7 @@ export function SessionStats({
   const shownSessions = stats ? stats.sessions.slice(0, 20) : [];
 
   return (
-    <div
-      className="market-overlay-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="market-overlay market-session-stats"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Session-Statistiken"
-      >
+    <Dialog className="market-overlay market-session-stats" title="Session-Statistiken" close={onClose} closeOnBackdrop>
         <header className="market-overlay-head">
           <div>
             <h2>Session-Statistiken</h2>
@@ -691,7 +671,6 @@ export function SessionStats({
             </ul>
           </>
         )}
-      </section>
-    </div>
+    </Dialog>
   );
 }

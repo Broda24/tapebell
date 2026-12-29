@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 export function Button({ children, ...props }: ComponentProps<"button">) {
   return (
@@ -84,26 +84,71 @@ export function Panel({
     </section>
   );
 }
-export function Modal({
-  title,
-  close,
-  children,
-}: {
+type DialogProps = {
   title: string;
   close: () => void;
   children: ReactNode;
-}) {
+};
+
+export function Dialog({
+  title,
+  close,
+  children,
+  className,
+  closeOnBackdrop,
+}: DialogProps & { className?: string; closeOnBackdrop?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
+    const trigger = document.activeElement;
     el.showModal();
     el.querySelector<HTMLInputElement>(
       'input:enabled:not([type="hidden"])',
     )?.focus();
-    return () => el.close();
+    return () => {
+      // Close before React detaches the dialog, while native focus restoration works.
+      el.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
+        trigger.focus({ preventScroll: true });
+      else document.querySelector("main")?.focus({ preventScroll: true });
+    };
   }, []);
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close}>
+    <dialog
+      ref={ref}
+      className={className}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => {
+        if (!closeOnBackdrop || event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) close();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab" || event.defaultPrevented) return;
+        const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          "button, input, select, textarea, a[href], [tabindex], [contenteditable=true]",
+        )).filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") &&
+          !node.closest("[inert]") && node.checkVisibility({ visibilityProperty: true }));
+        const first = stops[0], last = stops.at(-1);
+        if (!first || !last || (event.shiftKey ? first : last) === document.activeElement) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+export function Modal({ title, close, children }: DialogProps) {
+  return (
+    <Dialog title={title} close={close}>
       <header>
         <h2>{title}</h2>
         <Tool label="Schließen" onClick={close}>
@@ -111,7 +156,7 @@ export function Modal({
         </Tool>
       </header>
       {children}
-    </dialog>
+    </Dialog>
   );
 }
 export function Tabs({

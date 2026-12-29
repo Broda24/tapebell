@@ -1486,19 +1486,11 @@
   flex-wrap: wrap;
 }
 
-.market-overlay-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 32px 20px;
-  overflow: auto;
+.market-overlay::backdrop {
   background: rgba(6, 7, 9, 0.72);
 }
 
-.market-overlay {
+.market-overlay[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;

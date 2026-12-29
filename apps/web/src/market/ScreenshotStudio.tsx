@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Download, RefreshCw, X } from "lucide-react";
 import type { VelaWorkspace } from "@luxalgo/vela/workspace";
 import type { Profile } from "@tapebell/contracts";
-import { Button, Tool } from "@tapebell/ui";
+import { Button, Dialog, Tool } from "@tapebell/ui";
 import { describeMarketError, formatTime } from "./client";
 
 export type ScreenshotSizeId = "hd" | "wxga" | "fhd" | "original";
@@ -309,14 +309,6 @@ export function ScreenshotStudio({
   }, [capture]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  useEffect(() => {
     if (!snapshot) {
       setPreview(null);
       setDimensions("");
@@ -383,19 +375,7 @@ export function ScreenshotStudio({
   }
 
   return (
-    <div
-      className="market-overlay-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="market-overlay market-studio"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Screenshot Studio"
-      >
+    <Dialog className="market-overlay market-studio" title="Screenshot Studio" close={onClose} closeOnBackdrop>
         <header className="market-overlay-head">
           <div>
             <h2>Screenshot Studio</h2>
@@ -447,7 +427,6 @@ export function ScreenshotStudio({
               <input
                 value={title}
                 maxLength={120}
-                autoFocus
                 onChange={(event) => setTitle(event.target.value)}
                 placeholder="z. B. AAPL · Tageschart"
               />
@@ -513,7 +492,6 @@ export function ScreenshotStudio({
             </p>
           </div>
         </div>
-      </section>
-    </div>
+    </Dialog>
   );
 }
