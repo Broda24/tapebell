@@ -1,7 +1,7 @@
 {
   "name": "@tapebell/contracts",
   "private": true,
-  "version": "0.9.10",
+  "version": "0.9.11",
   "type": "module",
   "exports": "./index.ts",
   "dependencies": {

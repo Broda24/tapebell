@@ -1828,8 +1828,15 @@ export function ChartPanel({
   }, [panel]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented &&
-          !document.querySelector("dialog[open], [aria-modal=true]")) onClose();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // Vela keeps hidden dialogs mounted. A dialog that just handled this
+      // keystroke may already be hidden by the time it bubbles to window.
+      const modal = "dialog[open], [aria-modal=true]";
+      if (event.composedPath().some(node => node instanceof Element && node.matches(modal))) return;
+      for (const dialog of document.querySelectorAll(modal)) {
+        if (dialog.checkVisibility({ visibilityProperty: true })) return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);

@@ -1,6 +1,12 @@
-# Oberfläche, Routen und Datenwelle 0.9.10
+# Oberfläche, Routen und Datenwelle 0.9.11
 
-Stand: 30.12.2026. Implementierungsstand 0.9.10.
+Stand: 30.12.2026. Implementierungsstand 0.9.11.
+
+## Änderungen in 0.9.11
+
+- Escape schließt das offene Werkzeug in der Chart-Sidebar und gibt den Fokus
+  an den Auslöser zurück. Ein sichtbarer Dialog hat Vorrang. Ausgeblendete
+  Vela-Dialoge blockieren die Taste nicht mehr.
 
 ## Änderungen in 0.9.10
 

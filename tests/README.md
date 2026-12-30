@@ -3,7 +3,11 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 und 0.9.10
+## Regressionstests 0.9.9 bis 0.9.11
+
+Für 0.9.11 prüft `browser/sidebar-escape.test.cjs` mit der installierten
+Vela-Version und synthetischen Kursen das Schließen der Sidebar-Werkzeuge,
+die Fokusrückgabe und den Vorrang sichtbarer Dialoge.
 
 Für 0.9.10 prüfen `dashboard-benchmarks.test.ts` und die Dashboard-Fixture
 die ETF- und Indexkennzeichnung mit eigenen Benchmarks und fehlenden Kursen.
