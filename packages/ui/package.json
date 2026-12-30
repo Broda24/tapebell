@@ -1,7 +1,7 @@
 {
   "name": "@tapebell/ui",
   "private": true,
-  "version": "0.9.9",
+  "version": "0.9.10",
   "type": "module",
   "exports": "./index.tsx",
   "peerDependencies": {

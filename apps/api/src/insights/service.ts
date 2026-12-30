@@ -13,6 +13,7 @@ import { Diag, positiveInteger, SYMBOL_PATTERN } from "./http";
 import { buildMarketEarnings } from "./marketEarnings";
 import {
   alpacaConfig,
+  benchmarkClasses,
   fetchDailyBars,
   fetchFinanceSummary,
   fetchQuotes,
@@ -288,11 +289,12 @@ export async function buildDashboard(
     20,
   );
 
-  const [finance, universe, todayItems, readState] = await Promise.all([
+  const [finance, universe, todayItems, readState, classes] = await Promise.all([
     fetchFinanceSummary(ctx),
     loadUniverse(ctx, sampleUniverseLimit),
     loadTodayItems(ctx.db, ctx.owner),
     getReadState(ctx.db, ctx.owner),
+    benchmarkClasses(ctx, settings.indexSymbols),
   ]);
   for (const gap of universe.gaps)
     diag.gap(gap.area, gap.code, gap.message, gap.symbols);
@@ -466,6 +468,7 @@ export async function buildDashboard(
   // Indices and volatility.
   const indices: IndexQuote[] = settings.indexSymbols.map((symbol) => {
     const quote = quotes[symbol];
+    const assetClass = classes.get(symbol) ?? null;
     if (!quote || quote.price === null) {
       diag.gap(
         "indices",
@@ -476,6 +479,7 @@ export async function buildDashboard(
       return {
         ...emptyQuote(symbol, "nicht verfügbar"),
         label: indexLabel(symbol),
+        assetClass,
       };
     }
     if (quote.changePercent === null) {
@@ -486,7 +490,7 @@ export async function buildDashboard(
         [symbol],
       );
     }
-    return { ...quote, label: indexLabel(symbol) };
+    return { ...quote, label: indexLabel(symbol), assetClass };
   });
   const volatilityQuote = quotes[settings.volatilitySymbol] ?? null;
   if (!volatilityQuote || volatilityQuote.price === null) {
@@ -913,7 +917,7 @@ export async function buildMarketOverview(
       ),
     ]),
   ];
-  const [quoteBatch, baseBarsBatch, universeBarsBatch] = await Promise.all([
+  const [quoteBatch, baseBarsBatch, universeBarsBatch, classes] = await Promise.all([
     fetchQuotes(ctx, targetSymbols, 240),
     fetchDailyBars(
       ctx,
@@ -929,6 +933,7 @@ export async function buildMarketOverview(
           universeSymbols.length,
         )
       : Promise.resolve(null),
+    benchmarkClasses(ctx, settings.indexSymbols),
   ]);
   const barsBatch = universeBarsBatch
     ? mergeBarsBatches(baseBarsBatch, universeBarsBatch)
@@ -1035,6 +1040,7 @@ export async function buildMarketOverview(
   const indices: (IndexQuote & { periodChangePercent: number | null })[] =
     settings.indexSymbols.map((symbol) => {
       const quote = quotes[symbol];
+      const assetClass = classes.get(symbol) ?? null;
       if (!quote || quote.price === null) {
         diag.gap(
           "indices",
@@ -1045,6 +1051,7 @@ export async function buildMarketOverview(
         return {
           ...emptyQuote(symbol, "nicht verfügbar"),
           label: indexLabel(symbol),
+          assetClass,
           periodChangePercent: null,
         };
       }
@@ -1065,7 +1072,7 @@ export async function buildMarketOverview(
           [symbol],
         );
       }
-      return { ...quote, label: indexLabel(symbol), periodChangePercent };
+      return { ...quote, label: indexLabel(symbol), assetClass, periodChangePercent };
     });
 
   const cells = universe.entries.map((entry) => {

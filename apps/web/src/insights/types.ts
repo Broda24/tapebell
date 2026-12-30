@@ -50,7 +50,7 @@ export type Quote = {
   source: string;
 };
 
-export type IndexQuote = Quote & { label: string };
+export type IndexQuote = Quote & { label: string; assetClass?: string | null };
 
 export type WatchlistRow = {
   symbol: string;

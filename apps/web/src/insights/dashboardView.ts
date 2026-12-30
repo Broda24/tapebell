@@ -20,14 +20,15 @@ export function watchSummary(targets: ReturnType<typeof watchTargets>) {
 
 const benchmarkEtfs = new Set(["SPY", "QQQ", "DIA", "IWM"]);
 
-export function benchmarkInfo({ symbol, label, currency }: IndexQuote) {
-  const index = symbol.startsWith("^");
-  const etf = benchmarkEtfs.has(symbol);
+export function benchmarkInfo({ symbol, label, currency, assetClass }: IndexQuote) {
+  const kind = assetClass?.trim().toUpperCase();
+  const index = symbol.startsWith("^") || kind === "INDEX";
+  const etf = !index && (kind === "ETF" || (!kind && benchmarkEtfs.has(symbol)));
   const suffix = ` (${symbol})`;
   const name = etf && label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
   const title = name === symbol ? symbol : `${symbol} · ${name}`;
   return {
-    label: etf ? `${title} ETF` : title,
+    label: etf && !/\bETF\b/i.test(name) ? `${title} ETF` : title,
     unit: index ? "Punkte" : currency,
   };
 }

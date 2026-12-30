@@ -1,6 +1,17 @@
-# Oberfläche, Routen und Datenwelle 0.9.9
+# Oberfläche, Routen und Datenwelle 0.9.10
 
-Stand: 29.12.2026. Implementierungsstand 0.9.9.
+Stand: 30.12.2026. Implementierungsstand 0.9.10.
+
+## Änderungen in 0.9.10
+
+- Beim Wechsel vom Dashboard zum Chart prüft TAPEBELL die Quelle der ersten
+  geladenen Kursreihe für das angeforderte Symbol und Intervall. Das gilt auch
+  für Kurse aus dem lokalen Cache. Ein späterer manueller Wechsel beendet den Hinweis.
+- Das Dashboard kennzeichnet SPY, QQQ, DIA, IWM, VOO, IVV und VTI auch bei
+  leerem Instrumentenkatalog als ETF. Für weitere Benchmarks aus
+  `INSIGHTS_INDEX_SYMBOLS` nutzt es die eindeutige Instrumentart im lokalen
+  Katalog. Fehlt diese oder widersprechen sich Einträge, bleibt die Art offen.
+  Indexstände erscheinen in Punkten.
 
 ## Änderungen in 0.9.9
 

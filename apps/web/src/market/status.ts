@@ -72,7 +72,9 @@ export class MarketStatusStore {
 
   begin(symbol: string, interval: string): void {
     const key = symbol.toUpperCase();
-    const prev = this.entries.get(key);
+    // A previous interval's feed does not confirm the requested series.
+    const previous = this.entries.get(key);
+    const prev = previous?.interval === interval ? previous : undefined;
     this.set(key, {
       symbol: key,
       state:

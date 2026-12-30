@@ -1,7 +1,7 @@
 {
   "name": "@tapebell/web",
   "private": true,
-  "version": "0.9.9",
+  "version": "0.9.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,8 +16,8 @@
     "@luxalgo/vela": "0.11.7",
     "@luxalgo/vela-pinets": "0.3.8",
     "@noble/hashes": "2.5.1",
-    "@tapebell/contracts": "0.9.9",
-    "@tapebell/ui": "0.9.9",
+    "@tapebell/contracts": "0.9.10",
+    "@tapebell/ui": "0.9.10",
     "@types/papaparse": "^5.5.3",
     "codemirror": "6.0.2",
     "decimal.js": "^10.6.0",

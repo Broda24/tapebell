@@ -16,7 +16,8 @@ const stubs = {
   vela: `
     export const CHART_HISTORY_BARS=5000, CHART_MULTI_HISTORY_BARS=500;
     export const localeOptions=()=>({});
-    export function createMarketWorkspace(root) {
+    export function createMarketWorkspace(root, options) {
+      window.feedStore = options.provider.store;
       const events = new EventTarget();
       const on = (name, fn) => {
         const handler = event => fn(event.detail);
@@ -40,6 +41,55 @@ const stubs = {
   `,
 };
 
+const workspaceFixture = {name:"workspace-fixture",setup(build) {
+  build.onResolve({filter:/^\.\/(storage|vela)$/}, args =>
+    args.importer.includes("/market/") ? {path:args.path.slice(2),namespace:"fixture"} : null);
+  build.onLoad({filter:/.*/,namespace:"fixture"}, args => ({contents:stubs[args.path]}));
+}};
+
+test("D01: late cached bars override the planned route for the initial handoff", async (t) => {
+  const page = await offlinePage(t);
+  page.setDefaultTimeout(5000);
+  await mount(page, `
+    import {createRoot} from "react-dom/client";
+    import {defaults} from "@tapebell/contracts";
+    import {ChartsPage} from "./apps/web/src/market/ChartsPage";
+    import {INSIGHTS_HANDOFF_KEY} from "./apps/web/src/market/handoff";
+    const store = new Map([[INSIGHTS_HANDOFF_KEY, JSON.stringify({
+      symbol:"AAPL", interval:"D", feed:"alpaca:iex"
+    })]]);
+    Object.defineProperty(window,"sessionStorage",{value:{
+      getItem:key=>store.get(key)??null, removeItem:key=>store.delete(key)
+    }});
+    window.fetch = async path => {
+      if (path.includes("market/meta?")) {
+        window.metaRequested = true;
+        return Response.json({symbol:"AAPL",provider:"alpaca",feed:"alpaca:iex"});
+      }
+      return Response.json({}, {status:503});
+    };
+    createRoot(document.querySelector("main")).render(<ChartsPage
+      p={{...defaults,watchlist:["AAPL","NVDA"]}} symbol="AAPL"/>);
+  `, ["style.css","market/market.css"], [workspaceFixture]);
+  const notice = page.locator(".market-handoff");
+  await page.waitForFunction(() => window.metaRequested && window.feedStore);
+  await page.evaluate(() => {
+    window.feedStore.success("AAPL",{feed:"alpaca:iex",interval:"W",fetchedAt:Date.now()});
+  });
+  await page.getByText("Alpaca (IEX)",{exact:true}).first().waitFor();
+  await page.evaluate(() => window.feedStore.begin("AAPL","D"));
+  await page.locator(".market-status-dot.loading").waitFor();
+  assert.equal(await notice.count(),0);
+  await page.evaluate(() => window.feedStore.cacheUsed("AAPL",{
+    feed:"yfinance",interval:"D",cachedAt:Date.now(),delayed:true,
+  }));
+  assert.match(await notice.innerText(), /Yahoo Finance im Chart, Alpaca \(IEX\) im Dashboard/);
+  await page.locator(".market-watch-symbol-link").nth(1).click();
+  await notice.waitFor({state:"detached"});
+  await page.locator(".market-watch-symbol-link").first().click();
+  assert.equal(await notice.count(),0);
+});
+
 test("D01: quota errors survive manual and automatic saves; retry confirms the latest edit", async (t) => {
   const page = await offlinePage(t);
   page.setDefaultTimeout(5000);
@@ -52,11 +102,7 @@ test("D01: quota errors survive manual and automatic saves; retry confirms the l
     const watchlist = ["AAPL","NVDA", ...Array.from({length:40},(_,i)=>"T"+i)];
     createRoot(document.querySelector("main")).render(<ChartsPage
       p={{...defaults,watchlist}} symbol="" onActiveSymbol={s=>window.ticker=s}/>);
-  `, ["style.css","market/market.css"], [{name:"workspace-fixture",setup(build) {
-    build.onResolve({filter:/^\.\/(storage|vela)$/}, args =>
-      args.importer.includes("/market/") ? {path:args.path.slice(2),namespace:"fixture"} : null);
-    build.onLoad({filter:/.*/,namespace:"fixture"}, args => ({contents:stubs[args.path]}));
-  }}]);
+  `, ["style.css","market/market.css"], [workspaceFixture]);
   const tool = name => page.getByRole("button",{name,exact:true});
   const status = page.locator(".market-status-local");
   await tool("Speichern").click();

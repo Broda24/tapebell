@@ -37,6 +37,7 @@ import {
   getMeta,
   MarketError,
   saveInstrument,
+  toApiInterval,
 } from "./client";
 import type { HistoryStatusResponse } from "./types";
 import {
@@ -63,7 +64,6 @@ import {
   handoffFocusSpanMs,
   handoffMatches,
   removeHandoffMark,
-  type ActualSource,
   type ChartHandoffConsume,
 } from "./handoff";
 import {
@@ -144,7 +144,6 @@ export function ChartsPage({
   );
   const [searchOpen, setSearchOpen] = useState(false);
   const [handoffMeta, setHandoffMeta] = useState<InstrumentMeta | null>(null);
-  const [handoffMetaError, setHandoffMetaError] = useState<string | null>(null);
   const [markState, setMarkState] = useState<"none" | "applied" | "failed">(
     "none",
   );
@@ -489,24 +488,19 @@ export function ChartsPage({
     };
   }, [ws, ready]);
 
-  // Resolve the current route/feed once for deviation display (never switches it silently).
+  // Metadata supplies the screenshot currency. The planned route can differ
+  // from the feed of the bars actually displayed (especially offline).
   useEffect(() => {
-    if (!checking || sourceNotes || !describeHandoffSource(checking).label) return;
+    if (!checking || !describeHandoffSource(checking).label) return;
     const abort = new AbortController();
     setHandoffMeta(null);
-    setHandoffMetaError(null);
     void getMeta(checking.symbol, undefined, abort.signal)
       .then((meta) => {
         if (!abort.signal.aborted) setHandoffMeta(meta);
       })
-      .catch((error: unknown) => {
-        if (abort.signal.aborted) return;
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
-        setHandoffMetaError(describeMarketError(error));
-      });
+      .catch(() => undefined);
     return () => abort.abort();
-  }, [checking, sourceNotes]);
+  }, [checking]);
 
   // Show the handoff timestamp as a timeline mark and frame it once.
   useEffect(() => {
@@ -609,19 +603,20 @@ export function ChartsPage({
   useEffect(() => {
     if (!ready || !checking || sourceNotes ||
         !handoffMatches(checking, selected, selectedTimeframe)) return;
-    const feed = selectedFeed?.feed ?? handoffMeta?.feed ?? null;
-    const actual: ActualSource = {
-      known: Boolean(handoffMeta || feed),
+    // Finish the handoff only on the first successful series for this interval.
+    if ((selectedFeed?.state !== "ok" && selectedFeed?.state !== "cache") ||
+        selectedFeed.interval !== toApiInterval(selectedTimeframe)) return;
+    const feed = selectedFeed.feed;
+    const comparison = compareHandoffSource(checking, {
+      known: Boolean(feed),
       provider: feed?.startsWith("alpaca")
         ? "alpaca"
-        : feed?.startsWith("yfinance") ? "yfinance" : handoffMeta?.provider ?? null,
+        : feed?.startsWith("yfinance") ? "yfinance" : null,
       feed,
-      replacement: feed?.includes("replacement") ?? handoffMeta?.replacement ?? false,
-    };
-    const comparison = compareHandoffSource(checking, actual);
-    if (!comparison.pending) setSourceNotes(comparison.notes);
-    else if (handoffMetaError) setSourceNotes(["Kursquelle konnte nicht geprüft werden."]);
-  }, [ready, checking, sourceNotes, selected, selectedTimeframe, selectedFeed?.feed, handoffMeta, handoffMetaError]);
+      replacement: feed?.includes("replacement") ?? false,
+    });
+    setSourceNotes(comparison.pending ? ["Kursquelle konnte nicht geprüft werden."] : comparison.notes);
+  }, [ready, checking, sourceNotes, selected, selectedTimeframe, selectedFeed]);
   const deviations = [...(handoffResult?.warnings ?? [])];
   if (checking && handoffFailed) {
     deviations.push(`Chart für ${checking.symbol} konnte nicht übernommen werden.`);

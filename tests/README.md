@@ -3,7 +3,12 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9
+## Regressionstests 0.9.9 und 0.9.10
+
+Für 0.9.10 prüfen `dashboard-benchmarks.test.ts` und die Dashboard-Fixture
+die ETF- und Indexkennzeichnung mit eigenen Benchmarks und fehlenden Kursen.
+Die Chart-Fixture prüft die Übergabe bei frühen Metadaten, abweichendem
+Intervall und später eintreffenden Kursen aus einem anderen Feed im Cache.
 
 Die neuen `node:test`-Fälle prüfen Chart-Kontext, Übergaben, Werkzeugwechsel,
 Zellenauswahl, Dashboard-Ziele, Kursquellen, Benchmarks und Handelsstatus.

@@ -24,7 +24,10 @@ test("D00: all chart rows support one activation; delayed prices preserve target
           portfolio:{positions:[],value:null,day:null,missing:[],notes:[]},
           watchlist:cells, indices:[], earnings:[], news:[]});
       }
-      if (path.includes("insights/market?")) return Response.json({...base, indices:[],
+      if (path.includes("insights/market?")) return Response.json({...base, indices:[
+          {...cells[0],symbol:"FUND.DE",label:"FUND.DE",assetClass:"ETF",currency:"EUR"},
+          {...cells[1],symbol:"CUSTOM",label:"CUSTOM",assetClass:"INDEX",price:null}
+        ],
         sectors:[{name:"Test",cells}], universe:{covered:3,total:3,complete:true}});
       if (path.includes("opportunities?")) return Response.json({...base,rules:1,hits:[
         {id:"1",symbol:"AAPL",time,ruleName:"Test",trigger:{label:"Kurs",operator:">",threshold:2,field:"price",observed:3}}
@@ -48,6 +51,10 @@ test("D00: all chart rows support one activation; delayed prices preserve target
   assert.doesNotMatch(await page.locator(".dh-watchlist .dh-card-foot-row").innerText(), /Synthetic0/);
   await page.mouse.click(box.x + box.width/2, box.y + box.height/2);
   assert.deepEqual(await page.evaluate(() => window.actions.splice(0)), [["D01","AAPL"]]);
+  const fund = page.getByRole("group",{name:"FUND.DE ETF",exact:true});
+  assert.equal(await fund.locator(".dh-metric-label").innerText(), "FUND.DE ETF");
+  assert.match(await fund.locator(".dh-metric-note").getAttribute("title"), /FUND.DE ETF.*EUR/);
+  assert.match(await page.getByRole("group",{name:"CUSTOM",exact:true}).innerText(), /Kurs nicht verfügbar · Punkte/);
   for (const [table, symbol] of [["options","NVDA"],["opps","AAPL"],["movers","SAP.DE"]]) {
     const row = page.locator(".dh-"+table+"-table tbody tr").first();
     const button = row.getByRole("button", {name: table==="options" ? /Basiswert NVDA/ : /Chart für/});

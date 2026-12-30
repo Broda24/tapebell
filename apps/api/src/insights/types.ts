@@ -138,7 +138,7 @@ export type Sentiment = {
   sources: string[];
 };
 
-export type IndexQuote = Quote & { label: string };
+export type IndexQuote = Quote & { label: string; assetClass: string | null };
 
 export type EarningsEvent = {
   symbol: string;

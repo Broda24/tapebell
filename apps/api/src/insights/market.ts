@@ -89,6 +89,37 @@ export function indexLabel(symbol: string): string {
   return INDEX_LABELS[symbol] ?? symbol;
 }
 
+// Standard benchmarks also work on a fresh installation with an empty catalog.
+const ETF_BENCHMARKS = new Set(["SPY", "QQQ", "DIA", "IWM", "VOO", "IVV", "VTI"]);
+
+export async function benchmarkClasses(ctx: Context, symbols: string[]) {
+  const classes = new Map<string, string>();
+  const custom: string[] = [];
+  for (const symbol of symbols) {
+    if (symbol.startsWith("^")) classes.set(symbol, "INDEX");
+    else if (ETF_BENCHMARKS.has(symbol)) classes.set(symbol, "ETF");
+    else custom.push(symbol);
+  }
+  if (!custom.length) return classes;
+
+  // Only use unambiguous types across listings. Never infer ETF from the name.
+  try {
+    const { results } = await ctx.db
+      .prepare(
+        `SELECT symbol, MIN(kind) AS kind FROM (
+           SELECT symbol, UPPER(COALESCE(NULLIF(TRIM(quote_type), ''), NULLIF(TRIM(asset_class), ''))) AS kind
+           FROM market_instrument_catalog WHERE symbol IN (${custom.map(() => "?").join(",")})
+         ) AS listings GROUP BY symbol HAVING COUNT(DISTINCT kind) = 1`,
+      )
+      .bind(...custom)
+      .all<{ symbol: string; kind: string }>();
+    for (const { symbol, kind } of results) classes.set(symbol, kind);
+  } catch {
+    // Missing optional catalog metadata must not suppress the quotes.
+  }
+  return classes;
+}
+
 export function marketSettings(ctx: Context): MarketSettings {
   const rawIndexes = envValue(ctx, "INSIGHTS_INDEX_SYMBOLS");
   let indexSymbols: string[];
