@@ -225,16 +225,8 @@ function CopilotPage({
       );
       return;
     }
-    if (!aiReady) {
-      setError(
-        data.ai.dailyLimit === 0
-          ? "KI-Anfragen sind gesperrt: Das Tageskontingent ist 0."
-          : data.ai.remaining <= 0
-            ? "Das Tageskontingent für KI-Anfragen ist erschöpft."
-            : "KI ist deaktiviert oder nicht verfügbar.",
-      );
-      return;
-    }
+    // The status notice already explains why sending is blocked.
+    if (!aiReady) return;
     const body: Record<string, unknown> = {
       mode,
       prompt: text,
@@ -334,6 +326,23 @@ function CopilotPage({
       <code>ASSISTANT_DAILY_REQUESTS=0</code>
     </details>
   );
+  const quotaZeroNotice =
+    data && data.ai.dailyLimit === 0 ? (
+      <Notice tone="warn">
+        <div className="copilot-quota-note">
+          <span>
+            KI-Anfragen sind gesperrt: Das Tageskontingent ist 0. Du kannst den
+            Anbieter trotzdem speichern.{" "}
+            {data.settings.aiEnabled
+              ? "Die KI ist aktiviert. Für Anfragen brauchst du zusätzlich freies Kontingent."
+              : data.ai.available
+                ? "Du kannst die KI aktivieren. Für Anfragen brauchst du zusätzlich freies Kontingent."
+                : "Für Anfragen brauchst du einen eingerichteten Anbieter, deine ausdrückliche Aktivierung und freies Kontingent."}
+          </span>
+          {quotaZeroInfo}
+        </div>
+      </Notice>
+    ) : null;
   const previewCloses = barsState.bars.map((bar) => bar.close);
   const previewMin = previewCloses.length ? Math.min(...previewCloses) : 0;
   const previewMax = previewCloses.length ? Math.max(...previewCloses) : 1;
@@ -375,7 +384,7 @@ function CopilotPage({
 
       {data && (
         <>
-          {data.ai.used > data.ai.dailyLimit && (
+          {data.ai.dailyLimit > 0 && data.ai.used > data.ai.dailyLimit && (
             <Notice tone="warn">
               Die tägliche Nutzung liegt über dem aktuellen Limit. Es werden
               keine weiteren Anfragen gesendet.
@@ -405,17 +414,7 @@ function CopilotPage({
                     gesperrt; Chart und übrige Ansichten bleiben nutzbar.
                   </Notice>
                 )}
-                {data.ai.dailyLimit === 0 && (
-                  <Notice tone="warn">
-                    <div className="copilot-quota-note">
-                      <span>
-                        KI-Anfragen sind gesperrt: Das Tageskontingent ist 0.
-                        Speichern des Anbieters bleibt möglich.
-                      </span>
-                      {quotaZeroInfo}
-                    </div>
-                  </Notice>
-                )}
+                {quotaZeroNotice}
                 <ul className="assistant-list assistant-list-compact">
                   <li>
                     Gesendet werden nur deine Eingabe und – nach Auswahl – der
@@ -426,8 +425,7 @@ function CopilotPage({
                     MCP-Tokens. Keine Orderausführung.
                   </li>
                   <li>
-                    Tageskontingent: {data.ai.dailyLimit} Anfragen; kein
-                    automatischer Anbieterwechsel.
+                    Kein automatischer Anbieterwechsel.
                   </li>
                 </ul>
                 <div className="assistant-actions">
@@ -449,7 +447,10 @@ function CopilotPage({
                 </div>
               </section>
               <aside className="assistant-side">
-                <ProviderSettings onChange={status.reload} />
+                <ProviderSettings
+                  onChange={status.reload}
+                  showQuotaNotice={false}
+                />
                 <details className="assistant-card assistant-details-card">
                   <summary>Was die Hilfe kann und Ausfallverhalten</summary>
                   <ul className="assistant-list">
@@ -482,17 +483,10 @@ function CopilotPage({
                 </Notice>
               )}
               {data.ai.dailyLimit === 0 ? (
-                <Notice tone="warn">
-                  <div className="copilot-quota-note">
-                    <span>
-                      KI-Anfragen sind gesperrt: Das Tageskontingent ist 0.
-                    </span>
-                    {quotaZeroInfo}
-                  </div>
-                </Notice>
+                quotaZeroNotice
               ) : (
                 data.ai.available &&
-                data.ai.remaining <= 0 && (
+                data.ai.remaining <= 0 && data.ai.used <= data.ai.dailyLimit && (
                   <Notice tone="warn">
                     Tageskontingent erschöpft ({data.ai.used}/
                     {data.ai.dailyLimit}). Morgen (UTC) steht das Kontingent
@@ -812,7 +806,10 @@ function CopilotPage({
                     </form>
                   </section>
 
-                  <ProviderSettings onChange={status.reload} />
+                  <ProviderSettings
+                    onChange={status.reload}
+                    showQuotaNotice={false}
+                  />
                 </aside>
               </div>
             </>

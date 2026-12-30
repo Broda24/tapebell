@@ -11,6 +11,12 @@ export const VELA_DE_SUPPLEMENT = {
   "widget.topbar.fullscreen": "Vollbild",
   "widget.topbar.timeframeUnavailable": "Für dieses Symbol nicht verfügbar",
   "widget.bottombar.range.1d": "1 Tag",
+  "widget.bottombar.all": "ALLE",
+  "widget.bottombar.session.regular": "Reguläre Handelszeiten (RTH)",
+  "widget.bottombar.session.extended": "Erweiterte Handelszeiten (ETH)",
+  "widget.bottombar.session.all": "Alle Handelszeiten (ALL)",
+  "widget.bottombar.sessionAll":
+    "Handelssitzung – reguläre (RTH), erweiterte (ETH) oder alle (ALL) Handelszeiten",
 };
 
 /** Idempotent Vela locale setup shared by chart and Pine views. */

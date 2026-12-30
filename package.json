@@ -2,7 +2,7 @@
   "name": "tapebell",
   "license": "AGPL-3.0-only",
   "private": true,
-  "version": "0.9.11",
+  "version": "0.9.12",
   "type": "module",
   "workspaces": [
     "apps/*",

@@ -38,9 +38,17 @@ function sourceLabel(source: Provider["source"]): string {
   return "Nicht eingerichtet";
 }
 
-export function ProviderSettings({ onChange }: { onChange?: () => void }) {
+export function ProviderSettings({
+  onChange,
+  showQuotaNotice = true,
+}: {
+  onChange?: () => void;
+  showQuotaNotice?: boolean;
+}) {
   const { data, error, reload, replace } = useResource<Provider>(path);
-  const assistant = useResource<AssistantLimit>("assistant/status");
+  const assistant = useResource<AssistantLimit>(
+    showQuotaNotice ? "assistant/status" : null,
+  );
   const key = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<boolean | undefined>(undefined);
   const [confirm, setConfirm] = useState(false);
@@ -136,11 +144,12 @@ export function ProviderSettings({ onChange }: { onChange?: () => void }) {
             OpenAI-kompatible API für den Copilot. Die Aktivierung erfolgt
             separat.
           </p>
-          {dailyLimitZero && (
+          {showQuotaNotice && dailyLimitZero && (
             <div className="ai-warning" role="note">
               <span>
-                KI-Anfragen sind gesperrt: Das Tageskontingent ist 0. Speichern
-                bleibt möglich.
+                KI-Anfragen sind gesperrt: Das Tageskontingent ist 0. Du kannst
+                den Anbieter trotzdem speichern. Für Anfragen musst du die KI
+                aktivieren und freies Kontingent haben.
               </span>
               <details className="ai-details">
                 <summary>Technischer Hinweis</summary>

@@ -63,6 +63,7 @@ import type { WorkspaceController } from "./useWorkspace";
 import {
   CALENDAR_TYPE_LABELS,
   IMPORTANCE_LABELS,
+  fmtCount,
   fmtDate as fmtLocaleDate,
 } from "../insights/format";
 
@@ -283,7 +284,7 @@ function AlertsPanel({
     <div className="market-rail-section">
       <div className="market-row market-between">
         <span className="market-muted market-small">
-          {p.zone} · {alerts.length} Alarm(e)
+          {p.zone}{resource.data && ` · ${fmtCount(alerts.length, "Alarm", "Alarme")}`}
         </span>
         <Tool label="Alarme neu laden" onClick={resource.reload}>
           <RefreshCw />
@@ -1772,7 +1773,10 @@ function HelpPanel({ p }: { p: Profile }) {
         </div>
         <div>
           <dt>Watchlist</dt>
-          <dd>Schaltfläche oben in der Werkzeugleiste</dd>
+          <dd>
+            Werkzeugleiste rechts: „Watchlist ausblenden“ oder „Watchlist
+            einblenden“
+          </dd>
         </div>
         <div>
           <dt>Alarme, Objekte, Layout</dt>

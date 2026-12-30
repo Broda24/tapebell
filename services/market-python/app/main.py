@@ -26,7 +26,7 @@ settings = load_settings()
 
 app = FastAPI(
     title="TAPEBELL Market Companion",
-    version="0.9.11",
+    version="0.9.12",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

@@ -6,6 +6,7 @@ import {
   EARNINGS_SESSION_LABELS,
   EARNINGS_STATUS_LABELS,
   fmtAge,
+  fmtCount,
   fmtDate,
   fmtDateOnly,
   fmtNumber,
@@ -236,7 +237,7 @@ export function PineChances({
         if (remaining <= 1_500) {
           finish(
             "time_limited",
-            `Zeitlimit für Pine-Chancen erreicht nach ${checked} von ${pineScreens.length} Regeln. Treffer und Lücken bleiben sichtbar; ein neuer Klick startet einen neuen Lauf (keine automatische Fortsetzung).`,
+            `Zeitlimit für Pine-Chancen erreicht nach ${checked} von ${fmtCount(pineScreens.length, "Regel", "Regeln")}. Treffer und Lücken bleiben sichtbar; ein neuer Klick startet einen neuen Lauf (keine automatische Fortsetzung).`,
           );
           return;
         }
@@ -311,7 +312,7 @@ export function PineChances({
         if (result.status === "cancelled") {
           finish(
             "cancelled",
-            `Pine-Chancen abgebrochen nach ${checked} vollständigen von ${pineScreens.length} Regeln und ${collectedHits.length} Treffern. Teilergebnisse bleiben sichtbar; der Berechnung wurde beendet.`,
+            `Pine-Chancen abgebrochen. ${checked} von ${fmtCount(pineScreens.length, "Regel", "Regeln")} vollständig geprüft · ${collectedHits.length} Treffer. Teilergebnisse bleiben sichtbar.`,
           );
           return;
         }
@@ -333,7 +334,7 @@ export function PineChances({
       }
       finish(
         "complete",
-        `${checked} Pine-Regel(n) für ${watchlist.length} Watchlist-Symbole in der Berechnung geprüft; ${collectedHits.length} Treffer. Keine serverseitige Pine-Ausführung, keine automatische Wiederholung.`,
+        `${fmtCount(checked, "Pine-Regel", "Pine-Regeln")} für ${fmtCount(watchlist.length, "Watchlist-Symbol", "Watchlist-Symbole")} geprüft · ${collectedHits.length} Treffer. Keine serverseitige Pine-Ausführung, keine automatische Wiederholung.`,
       );
     } catch (caught) {
       if (runSeq.current !== seq) return;
@@ -343,7 +344,7 @@ export function PineChances({
       ) {
         finish(
           "cancelled",
-          `Pine-Chancen abgebrochen nach ${checked} vollständigen Regeln und ${collectedHits.length} Treffern. Der Berechnung wurde beendet.`,
+          `Pine-Chancen abgebrochen. ${fmtCount(checked, "Regel", "Regeln")} vollständig geprüft · ${collectedHits.length} Treffer.`,
         );
         return;
       }

@@ -3,7 +3,12 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.11
+## Regressionstests 0.9.9 bis 0.9.12
+
+Für 0.9.12 prüfen `dashboard-localization.test.ts` und die Browser-Tests
+`dashboard-localization`, `charts-localization`, `copilot-quota` und
+`help-palette` die Optionshinweise, deutschen Zähler, Handelszeiten,
+Kontingentwarnungen, Watchlist-Hilfe und alle drei Suchkürzel.
 
 Für 0.9.11 prüft `browser/sidebar-escape.test.cjs` mit der installierten
 Vela-Version und synthetischen Kursen das Schließen der Sidebar-Werkzeuge,

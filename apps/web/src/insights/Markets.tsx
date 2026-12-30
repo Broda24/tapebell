@@ -15,6 +15,7 @@ import {
   SESSION_STATE_LABELS,
   fmtAge,
   fmtCompact,
+  fmtCount,
   fmtDate,
   fmtDateOnly,
   fmtNumber,
@@ -814,8 +815,8 @@ export function InsightsMarkets({ p, go }: FeatureProps) {
                 <div className="insights-card-foot">
                   <span className="insights-muted">
                     {events.length > 8
-                      ? `${events.length} Termine geladen`
-                      : `${events.length} Termine`}
+                      ? `${fmtCount(events.length, "Termin", "Termine")} geladen`
+                      : fmtCount(events.length, "Termin", "Termine")}
                   </span>
                   <Button
                     type="button"

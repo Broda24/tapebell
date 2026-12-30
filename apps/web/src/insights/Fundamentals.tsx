@@ -8,6 +8,7 @@ import {
   EARNINGS_STATUS_LABELS,
   fmtAge,
   fmtCompact,
+  fmtCount,
   fmtDate,
   fmtDateOnly,
   fmtFinancialCompact,
@@ -761,7 +762,7 @@ export function InsightsFundamentals({ p, symbol, go }: FeatureProps) {
                   ? ` · Stand ${fmtDate(data.asOf, profile)} (${fmtAge(data.asOf)})`
                   : ""}
                 {data
-                  ? ` · ${quarterCount} Q / ${annualCount} GJ · ${data.earnings.length} Termine`
+                  ? ` · ${quarterCount} Q / ${annualCount} GJ · ${fmtCount(data.earnings.length, "Termin", "Termine")}`
                   : ""}
               </span>
             </div>

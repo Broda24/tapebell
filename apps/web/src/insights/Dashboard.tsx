@@ -37,6 +37,7 @@ import {
   SESSION_STATE_LABELS,
   fmtAge,
   fmtCompact,
+  fmtCount,
   fmtDate,
   detailMessage,
   fmtDateOnly,
@@ -1263,7 +1264,7 @@ function TodayPanel({
           )}
           {data && data.earnings.length > 6 && (
             <p className="insights-fineprint">
-              Weitere {data.earnings.length - 6} Termine unter „Termine“.
+              {fmtCount(data.earnings.length - 6, "weiterer Termin", "weitere Termine")} unter „Termine“.
             </p>
           )}
         </div>
@@ -1306,7 +1307,7 @@ function OpportunitiesPanel({
         title="Chancen"
         subtitle={
           data
-            ? `${data.rules} gespeicherte Regeln · ${data.hits.length} Treffer`
+            ? `${fmtCount(data.rules, "gespeicherte Regel", "gespeicherte Regeln", "Keine gespeicherten Regeln")} · ${data.hits.length} Treffer`
             : "Aus gespeicherten Regeln"
         }
         actions={
@@ -1345,7 +1346,7 @@ function OpportunitiesPanel({
             icon={<ListFilter aria-hidden="true" />}
             title="Keine Treffer."
           >
-            Keine der {data.rules} gespeicherten Regeln trifft auf die aktuell
+            {data.rules === 1 ? "Die gespeicherte Regel trifft nicht" : `Keine der ${data.rules} gespeicherten Regeln trifft`} auf die aktuell
             geladenen Depot- und Watchlist-Symbole zu. Fehlende Historie ist in
             den Hinweisen ausgewiesen.
           </EmptyState>

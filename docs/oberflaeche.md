@@ -1,6 +1,17 @@
-# Oberfläche, Routen und Datenwelle 0.9.11
+# Oberfläche, Routen und Datenwelle 0.9.12
 
-Stand: 30.12.2026. Implementierungsstand 0.9.11.
+Stand: 30.12.2026. Implementierungsstand 0.9.12.
+
+## Änderungen in 0.9.12
+
+- Die Optionsaktivität zeigt Preis und Volumen im Zahlenformat des Profils.
+  Der Hinweis nennt die Preisbasis und kennzeichnet fehlende Währungen.
+- Bei einem Tageskontingent von null zeigt der Copilot die Warnung einmal.
+  Das separate Anbieterformular behält den Hinweis.
+- Die Hilfe nennt den Watchlist-Schalter rechts im Chart. Die geöffnete
+  Befehlspalette zeigt das aktive Suchkürzel auch bei schmaler Kopfzeile.
+- Die deutschen Zähler unterscheiden Einzahl und Mehrzahl. Das Chart-Menü
+  erklärt die regulären (RTH) und erweiterten Handelszeiten (ETH).
 
 ## Änderungen in 0.9.11
 

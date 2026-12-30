@@ -13,6 +13,7 @@ import {
   CALENDAR_TYPE_LABELS,
   IMPORTANCE_LABELS,
   fmtAge,
+  fmtCount,
   fmtDate,
   fmtDateOnly,
   fmtNumber,
@@ -582,7 +583,7 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
           : `Keine Termine · ${rangeText}`
       : filteredEvents.length === data.events.length
         ? `${data.events.length} ${data.events.length === 1 ? "Termin" : "Termine"} · ${rangeText}${revisionText}`
-        : `${filteredEvents.length} von ${data.events.length} Terminen · ${rangeText}${revisionText}`;
+        : `${filteredEvents.length} von ${fmtCount(data.events.length, "Termin", "Terminen")} · ${rangeText}${revisionText}`;
 
   function applyRange() {
     const problem = validateRange(draftRange.from, draftRange.to);
@@ -763,8 +764,8 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                       </Button>
                     }
                   >
-                    {data.events.length} Termine sind geladen, aber keiner passt
-                    zu Typ, Bedeutung und Region.
+                    {fmtCount(data.events.length, "Termin ist", "Termine sind")}{" "}
+                    geladen, aber keiner passt zu Typ, Bedeutung und Region.
                   </EmptyState>
                 )}
                 {filteredEvents.length > 0 && (

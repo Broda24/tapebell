@@ -29,6 +29,7 @@ import { Sparkline } from "./charts";
 import {
   IMPORTANCE_LABELS,
   fmtCompact,
+  fmtCount,
   fmtDate,
   fmtMoney,
   fmtNumber,
@@ -36,6 +37,7 @@ import {
   fmtTime,
   openChart,
   operatorLabel,
+  optionActivityTooltip,
   toneClass,
   type LocaleProfile,
 } from "./format";
@@ -343,7 +345,13 @@ function ChartRow({
   return (
     <tr title={title} onClick={onOpen}>
       <td>
-        <button type="button" className="dh-symbol-link dh-chart-link" aria-label={action} title={action}>
+        <button
+          type="button"
+          className="dh-symbol-link dh-chart-link"
+          aria-label={action}
+          aria-description={title}
+          title={title ? `${action} · ${title}` : action}
+        >
           {symbol}<ChartNoAxesCombined aria-hidden="true" />
         </button>
       </td>
@@ -1742,7 +1750,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   {fmtDate(market.generatedAt, localeProfile)} · Abdeckung{" "}
                   {market.universe.covered}/{market.universe.total}
                   {market.universe.complete ? "" : " (unvollständig)"}
-                  {market.gaps.length ? ` · ${market.gaps.length} Hinweise` : ""}
+                  {market.gaps.length ? ` · ${fmtCount(market.gaps.length, "Hinweis", "Hinweise")}` : ""}
                 </span>
               ) : (
                 "Sektordaten werden geladen"
@@ -1787,10 +1795,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               source={
                 dash ? (
                   <span>
-                    {dash.today.alerts.length} Alarme · {dash.today.orders.length} Orders ·{" "}
-                    {dash.today.risks.length} Risiken
+                    {fmtCount(dash.today.alerts.length, "Alarm", "Alarme")} ·{" "}
+                    {fmtCount(dash.today.orders.length, "Order", "Orders")} ·{" "}
+                    {fmtCount(dash.today.risks.length, "Risiko", "Risiken")}
                     {marketEarningsEvents.length
-                      ? ` · ${marketEarningsEvents.length} Earnings heute`
+                      ? ` · ${fmtCount(marketEarningsEvents.length, "Earnings-Termin", "Earnings-Termine")} heute`
                       : ""}
                   </span>
                 ) : undefined
@@ -1870,7 +1879,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 earningsTab === "today" ? (
                   marketEarnings ? (
                     <span>
-                      {marketEarningsEvents.length} Termine heute · Quelle{" "}
+                      {fmtCount(marketEarningsEvents.length, "Termin", "Termine")} heute · Quelle{" "}
                       {sourceLabel(marketEarnings.source)}
                       {marketEarnings.asOf
                         ? ` · Stand ${fmtDate(marketEarnings.asOf, localeProfile)}`
@@ -1881,7 +1890,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   ) : undefined
                 ) : dash ? (
                   <span>
-                    {myEarningsEvents.length} kommende Termine · Quelle{" "}
+                    {fmtCount(myEarningsEvents.length, "kommender Termin", "kommende Termine")} · Quelle{" "}
                     {sourceLabel(
                       myEarningsEvents[0]?.source ??
                         "yfinance Companion (earnings)",
@@ -1993,9 +2002,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               source={
                 oppsResource.data ? (
                   <span>
-                    {oppsResource.data.rules} gespeicherte Regel(n) ·{" "}
-                    {oppsResource.data.hits.length} Treffer · Stand{" "}
-                    {fmtDate(oppsResource.data.generatedAt, localeProfile)}
+                    {fmtCount(
+                      oppsResource.data.rules,
+                      "gespeicherte Regel",
+                      "gespeicherte Regeln",
+                      "Keine gespeicherten Regeln",
+                    )}{" "}
+                    · {oppsResource.data.hits.length} Treffer ·
+                    Stand {fmtDate(oppsResource.data.generatedAt, localeProfile)}
                   </span>
                 ) : undefined
               }
@@ -2120,7 +2134,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       ? fmtDate(activeNewsData.source.asOf, localeProfile)
                       : "Stand unbekannt"}
                     {activeNewsData.gaps.length
-                      ? ` · ${activeNewsData.gaps.length} Hinweise`
+                      ? ` · ${fmtCount(activeNewsData.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}
                   </span>
                 ) : undefined
@@ -2321,7 +2335,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     Letzter) × Multiplikator, kein Tick-Handel ·{" "}
                     {optionsSymbolKey || "keine Symbole"}
                     {optionsResource.data.gaps.length
-                      ? ` · ${optionsResource.data.gaps.length} Hinweise`
+                      ? ` · ${fmtCount(optionsResource.data.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}
                   </span>
                 ) : undefined
@@ -2362,7 +2376,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                             key={item.id}
                             symbol={item.symbol}
                             contract={item.contract}
-                            title={`Geschätzt aus Kettensnapshot: Volumen ${item.volume} × ${item.priceBasis === "last" ? "Letzter Kurs" : "Markpreis"} ${item.price} × Multiplikator; kein Tick-Handel.`}
+                            title={optionActivityTooltip(item, p.locale)}
                             onOpen={() => openSymbol(item.symbol)}
                           >
                             <td>{item.contract}</td>
@@ -2404,7 +2418,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       ? fmtDate(calendarResource.data.sources[0].asOf!, localeProfile)
                       : "Stand unbekannt"}
                     {calendarResource.data.gaps.length
-                      ? ` · ${calendarResource.data.gaps.length} Hinweise`
+                      ? ` · ${fmtCount(calendarResource.data.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}
                   </span>
                 ) : undefined

@@ -206,12 +206,14 @@ function Palette({
   navigate,
   currentSymbol,
   profileReady,
+  shortcut,
 }: {
   close: () => void;
   page: Screen;
   navigate: FeatureProps["go"];
   currentSymbol: string;
   profileReady: boolean;
+  shortcut: Profile["shortcut"];
 }) {
   const [query, filter] = useState("");
   const [active, setActive] = useState(0);
@@ -310,6 +312,7 @@ function Palette({
           role="combobox"
           aria-expanded="true"
           aria-controls="view-results"
+          aria-describedby="view-shortcut-hint"
           aria-autocomplete="list"
           aria-activedescendant={
             actions.length ? `view-${activeIndex}` : undefined
@@ -349,6 +352,10 @@ function Palette({
           }}
         />
       </div>
+      <p id="view-shortcut-hint" className="palette-shortcut-hint">
+        Aktives Suchkürzel: <kbd>Alt + {shortcut.toUpperCase()}</kbd> · Esc
+        schließt die Palette.
+      </p>
       {needle && (
         <div className="results-status" aria-live="polite">
           {search.loading && <span role="status">Symbolsuche läuft …</span>}
@@ -452,7 +459,8 @@ function ShortcutsHelp({
         [
           "Watchlist",
           <span className="shortcut-text">
-            Schaltfläche oben in der Chart-Werkzeugleiste
+            Werkzeugleiste rechts: „Watchlist ausblenden“ oder „Watchlist
+            einblenden“
           </span>,
         ],
         [
@@ -858,6 +866,7 @@ function App({ initial }: { initial: Snapshot }) {
               <Button
                 className="search"
                 aria-label="Symbol oder Befehl suchen"
+                aria-keyshortcuts={`Alt+${p.shortcut.toUpperCase()}`}
                 aria-haspopup="dialog"
                 title={`Symbol oder Befehl (Alt + ${p.shortcut.toUpperCase()})`}
                 onClick={() => showMenu(true)}
@@ -1044,6 +1053,7 @@ function App({ initial }: { initial: Snapshot }) {
           navigate={navigate}
           currentSymbol={activeSymbol || p.watchlist[0] || ""}
           profileReady={p.ready}
+          shortcut={p.shortcut}
         />
       )}
       {helpOpen && (

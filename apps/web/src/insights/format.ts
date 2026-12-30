@@ -146,6 +146,47 @@ export function fmtQuantity(
   );
 }
 
+/** German count phrase with explicit singular/plural and optional zero form. */
+export function fmtCount(
+  count: number,
+  singular: string,
+  plural: string,
+  zero?: string,
+): string {
+  if (!Number.isFinite(count)) return "—";
+  if (count === 0 && zero !== undefined) return zero;
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/** Locale-formatted option price retaining meaningful sub-cent midpoints. */
+export function fmtOptionPrice(
+  value: number | null | undefined,
+  currency: string | null | undefined,
+  locale: string,
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value))
+    return "—";
+  const text = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(value);
+  return `${text} ${currency?.trim() || "(Währung unbekannt)"}`;
+}
+
+/** Tooltip/accessible description for estimated option-chain activity. */
+export function optionActivityTooltip(
+  item: {
+    volume: number | null;
+    price: number | null;
+    priceBasis: "mark" | "last";
+    currency: string | null;
+  },
+  locale: string,
+): string {
+  const basis = item.priceBasis === "last" ? "Letzter Kurs" : "Markpreis";
+  return `Geschätzt aus Kettensnapshot (kein Tick-Handel): Volumen ${fmtNumber(item.volume, locale, 0)} × ${basis} ${fmtOptionPrice(item.price, item.currency, locale)} × Multiplikator.`;
+}
+
 export function fmtDate(
   ms: number | null | undefined,
   profile: Pick<LocaleProfile, "locale" | "zone" | "clock24">,

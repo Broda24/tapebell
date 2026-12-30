@@ -55,6 +55,11 @@ body {
 #root {
   min-height: 100dvh;
 }
+/* German session labels already include the abbreviation Vela adds as a hint. */
+.vela-widget-bottombar:has(.vela-bb-session[aria-label^="Handelssitzung"])
+  ~ .vela-ui-layer .vela-menu[aria-labelledby="vela-bb-session"] .vela-menu-hint {
+  display: none;
+}
 /* Keep shared form and table rules out of the original chart/editor controls. */
 @scope (#root) to (.market-vela, .pine-editor, .pine-chart-canvas, .pine-replay-canvas, .insights-vela-host) {
   * {
@@ -1119,7 +1124,8 @@ body {
     font-size: 11.5px;
     line-height: 1.4;
   }
-  .shortcut-list kbd {
+  .shortcut-list kbd,
+  .palette-shortcut-hint kbd {
     color: var(--accent-ink);
     background: #17181c;
     border-color: var(--line);
@@ -1148,6 +1154,16 @@ body {
   }
   .view-search input:not([type="checkbox"]) {
     padding-left: 36px;
+  }
+  .palette-shortcut-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.5;
   }
   .profile.settings {
     width: min(1120px, 92%);
