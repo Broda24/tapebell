@@ -1,6 +1,6 @@
 # Modul assistant (Phase 5, D15–D17)
 
-Stand 31.12.2026 · Version 0.9.14 · Node.js-Backend, PostgreSQL 18, nur statisch geprüft · funktionale Abnahme offen (I09).
+Stand 31.12.2026 · Version 0.9.15 · Node.js-Backend, PostgreSQL 18, nur statisch geprüft · funktionale Abnahme offen (I09).
 
 Das Modul liefert den KI-Copiloten mit Pine-Hilfe (D15), Einzelfreigaben, Rechte und Audit (D16) sowie MCP-Server und MCP-Client (D17). Es ist strikt opt-in, führt niemals Orders oder Simulationen aus und kennt keinen Broker- oder Live-Trading-Pfad. Papier-Orderentwürfe sind unverbindliche Vorschläge; D11 öffnet erst nach Einzelfreigabe und einmaliger Übergabe.
 
@@ -215,7 +215,7 @@ Methoden (JSON-RPC 2.0, keine Batches):
 
 | Methode                                                               | Verhalten                                                                                                                                   |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `initialize`                                                          | liefert `{protocolVersion, capabilities:{tools:{listChanged:false}}, serverInfo:{name:"tapebell-assistant",version:"0.9.14"}, instructions}` |
+| `initialize`                                                          | liefert `{protocolVersion, capabilities:{tools:{listChanged:false}}, serverInfo:{name:"tapebell-assistant",version:"0.9.15"}, instructions}` |
 | `notifications/initialized` (und andere Benachrichtigungen ohne `id`) | HTTP 202 ohne Body                                                                                                                          |
 | `ping`                                                                | `{}`                                                                                                                                        |
 | `tools/list`                                                          | nur Werkzeuge mit aktivem Recht für `mcp:<clientId>`; Cursor wird nicht unterstützt                                                         |

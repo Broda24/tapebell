@@ -309,6 +309,38 @@
 }
 
 /* Main grid */
+.dh-divider { display: none; }
+@media (min-width: 1161px) {
+  .dh-main-grid.dh-adjustable {
+    gap: 0;
+    grid-template-columns: var(--dh-columns);
+  }
+  .dh-divider {
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    cursor: col-resize;
+  }
+  .dh-divider::before {
+    content: "";
+    width: 2px;
+    height: 40px;
+    background: var(--dh-muted);
+  }
+  .dh-divider:is(:hover, :focus-visible, :active)::before { background: var(--accent); height: 100%; }
+}
+.insights-root .dh-sort {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  padding: 0;
+  min-height: 24px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+}
+.insights-root .dh-sort svg { width: 12px; height: 12px; }
 .dh-main-grid {
   display: grid;
   grid-template-columns: minmax(0, 336fr) minmax(0, 656fr) minmax(0, 376fr);
@@ -469,12 +501,12 @@
 }
 .dh-scroll-tall {
   max-height: 320px;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
 }
 .dh-calendar-scroll {
   max-height: 260px;
-  overflow-x: hidden;
+  overflow-x: auto;
   overflow-y: auto;
 }
 

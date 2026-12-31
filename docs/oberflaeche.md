@@ -1,6 +1,23 @@
-# Oberfläche, Routen und Datenwelle 0.9.14
+# Oberfläche, Routen und Datenwelle 0.9.15
 
-Stand: 31.12.2026. Implementierungsstand 0.9.14.
+Stand: 31.12.2026. Implementierungsstand 0.9.15.
+
+## Änderungen in 0.9.15
+
+- Multi-Chart stellt gekoppelte Zellen wieder her und zeigt Datenquelle und
+  Abrufzeit je Zelle. Die Indikatorenauswahl öffnet sich am Rand.
+- Die Heatmap verwendet bei veralteten Kursen den jüngsten verfügbaren Tagesbar.
+  Die Kachelbreite berücksichtigt auch Unterschiede bei hohen Handelsvolumen.
+- Der Kalender filtert nach Typ und Zeitraum, bevor er die Ergebniszahl begrenzt.
+  Bei Teilausfällen zeigt das Dashboard die unvollständige Earnings-Abdeckung an.
+- Beim Zurückgehen vom Chart stellt das Dashboard Tab und Zeile wieder her.
+  Spaltenbreiten und Watchlist-Sortierung werden lokal im Browser gespeichert.
+  Die Optionsaktivität nennt die abgefragten und erfolgreich geladenen Basiswerte.
+- Tabellen und Tabs sind per Tastatur besser erreichbar. Im Screener bleibt
+  das Symbol beim Scrollen sichtbar. Einrichtungslinks öffnen die passende Anleitung.
+- Alarme unterscheiden fehlendes HTTPS und verweigerte Berechtigungen.
+  Bar Replay prüft die Start-Bar. Debugger und Backtests zeigen an, wenn ein
+  Skript oder eine Strategie fehlt.
 
 ## Änderungen in 0.9.14
 

@@ -59,7 +59,7 @@ interface AlertFormState {
 }
 
 function notificationPermission(): NotificationState {
-  if (typeof Notification === "undefined") return "unsupported";
+  if (!window.isSecureContext || typeof Notification === "undefined") return "unsupported";
   return Notification.permission;
 }
 
@@ -217,6 +217,8 @@ function notificationTooltip(value: NotificationState): string {
     return "Browser-Benachrichtigungen sind für diese Seite erlaubt.";
   if (value === "denied")
     return "Benachrichtigungen sind für diese Seite im Browser blockiert. Erlaube sie in den Browser-/Seiteneinstellungen; bis dahin erscheinen Auslösungen nur im Verlauf.";
+  if (value === "unsupported" && !window.isSecureContext)
+    return "Für Browser-Hinweise TAPEBELL über HTTPS öffnen.";
   if (value === "unsupported")
     return "Dieser Browser unterstützt keine Browser-Benachrichtigungen.";
   return "Der Browser fragt beim Speichern einer Browserregel nach der Erlaubnis. Alternativ in den Seiteneinstellungen erlauben.";
@@ -801,7 +803,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
   }
 
   async function ensureNotificationPermission(): Promise<NotificationState> {
-    if (typeof Notification === "undefined") {
+    if (!window.isSecureContext || typeof Notification === "undefined") {
       setPermission("unsupported");
       return "unsupported";
     }
@@ -1470,7 +1472,7 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                     : permission === "denied"
                       ? "blockiert – Benachrichtigungen im Browser für diese Seite erlauben; bis dahin erscheinen Auslösungen nur im Verlauf"
                       : permission === "unsupported"
-                        ? "nicht verfügbar (Browser ohne Benachrichtigungsfunktion)"
+                        ? notificationTooltip(permission)
                         : "noch nicht erteilt – der Browser fragt beim Speichern"}
                 </p>
               )}
@@ -1689,8 +1691,9 @@ export function PineAlerts({ p, symbol: activeSymbol }: FeatureProps) {
                   </div>
                 </header>
                 <p className="pine-muted pine-small">
-                  Nur lokaler Tab; Auslösungen bleiben im Verlauf sichtbar.
+                  Nur im offenen Tab; Auslösungen bleiben im Verlauf sichtbar. Serverregeln laufen unabhängig davon.
                 </p>
+                {permission === "unsupported" && <p role="status">{notificationTooltip(permission)}</p>}
                 {permission === "denied" && (
                   <p
                     className="pine-alert-hint"

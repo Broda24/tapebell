@@ -785,39 +785,41 @@ async function mapWithConcurrency<T, R>(
 /* D08 market overview                                                 */
 /* ------------------------------------------------------------------ */
 
+function overviewSessions(
+  symbol: string,
+  bars: DailyBar[],
+  limit: number,
+): DailyBar[] {
+  // The batch is ordered oldest first. Keep only the newest positive close
+  // per exchange-local day, back to the oldest required comparison session.
+  const sessions: DailyBar[] = [];
+  let lastDay: string | null = null;
+  for (let i = bars.length - 1; i >= 0 && sessions.length < limit; i -= 1) {
+    const bar = bars[i]!;
+    if (!Number.isFinite(bar.close) || bar.close <= 0) continue;
+    const day = tradingDate(bar.time, symbol);
+    if (day === lastDay) continue;
+    sessions.push(bar);
+    lastDay = day;
+  }
+  return sessions.reverse();
+}
+
 function periodReturnPercent(
   symbol: string,
   bars: DailyBar[],
-  quote: Quote | null,
+  quote: Quote,
   sessionsBack: number,
 ): number | null {
-  if (bars.length < 2) return null;
-  // Collapse duplicate trading days (exchange-local) and sort ascending before
-  // counting sessions; UTC dates must not shift Xetra or US closing sessions.
-  const byDay = new Map<string, DailyBar>();
-  for (const bar of bars) {
-    if (Number.isFinite(bar.close) && bar.close > 0) {
-      byDay.set(tradingDate(bar.time, symbol), bar);
-    }
-  }
-  const sessions = [...byDay.entries()]
-    .map(([day, bar]) => ({ day, close: bar.close, time: bar.time }))
-    .sort((a, b) => a.day.localeCompare(b.day));
-  if (sessions.length < 2) return null;
-  const lastBar = sessions[sessions.length - 1]!;
-  const current = quote?.price ?? lastBar.close;
-  if (current === null || current <= 0) return null;
-  const quoteDay =
-    quote?.time !== null && quote?.time !== undefined
-      ? tradingDate(quote.time, symbol)
-      : null;
-  const quoteLater = quoteDay !== null && quoteDay > lastBar.day;
-  const shift = quoteLater ? sessionsBack - 1 : sessionsBack;
-  if (shift < 0) return null;
-  const baseIndex = sessions.length - 1 - shift;
-  if (baseIndex < 0) return null;
-  const base = sessions[baseIndex]!.close;
-  return base > 0 ? (current / base - 1) * 100 : null;
+  if (sessionsBack === 0) return quote.changePercent;
+  const lastBar = bars[bars.length - 1];
+  if (!lastBar || quote.price === null || quote.price <= 0) return null;
+  const quoteLater =
+    quote.time !== null &&
+    tradingDate(quote.time, symbol) > tradingDate(lastBar.time, symbol);
+  const endIndex = quoteLater ? bars.length : bars.length - 1;
+  const base = bars[endIndex - sessionsBack];
+  return base ? ((quote.price - base.close) / base.close) * 100 : null;
 }
 
 export async function buildMarketOverview(
@@ -964,8 +966,39 @@ export async function buildMarketOverview(
     asOf: universe.asOf,
   });
 
-  const finalized = finalizeQuotes(targetSymbols, quoteBatch, barsBatch);
+  const sessionsBack =
+    params.period === "1M" ? 21 : params.period === "1W" ? 5 : 0;
+  const historyLimit = Math.max(2, sessionsBack + 1);
+  const marketBars: BarsBatch["bars"] = {};
+  const selectedQuotes = { ...quoteBatch.quotes };
+  for (const [symbol, bars] of Object.entries(barsBatch.bars)) {
+    const history = overviewSessions(symbol, bars, historyLimit);
+    marketBars[symbol] = history;
+    const lastBar = history[history.length - 1];
+    const quote = selectedQuotes[symbol];
+    // Daily bar timestamps can mark the start of a session. Compare trading
+    // days, giving a same-session quote precedence over that day's bar.
+    if (
+      lastBar &&
+      quote &&
+      (quote.price === null ||
+        quote.price <= 0 ||
+        quote.time === null ||
+        tradingDate(quote.time, symbol) < tradingDate(lastBar.time, symbol))
+    ) {
+      delete selectedQuotes[symbol];
+    }
+  }
+  const finalized = finalizeQuotes(
+    targetSymbols,
+    { ...quoteBatch, quotes: selectedQuotes },
+    { ...barsBatch, bars: marketBars },
+  );
   const quotes = finalized.quotes;
+  for (const [symbol, quote] of Object.entries(quotes)) {
+    // Currency is instrument metadata and can outlast the discarded price.
+    quote.currency ??= quoteBatch.quotes[symbol]?.currency ?? null;
+  }
   addQuoteGaps(diag, finalized.gaps);
   if (quoteBatch.omitted.length) {
     diag.gap(
@@ -990,45 +1023,12 @@ export async function buildMarketOverview(
     );
   }
 
-  const metaMap = quoteMetaMap(universe.entries);
-  const metaFor = (symbol: string) => {
-    const existing = metaMap.get(symbol);
-    if (existing) return existing;
-    const quote = quotes[symbol];
-    return { name: quote?.name ?? null, sector: null };
-  };
-
-  const sessionsBack =
-    params.period === "1M" ? 21 : params.period === "1W" ? 5 : 0;
   const periodLabel =
     params.period === "1M"
       ? "1 Monat (21 Handelstage)"
       : params.period === "1W"
         ? "1 Woche (5 Handelstage)"
         : "1 Tag (letzter Kurs gegen Vortagesschluss)";
-
-  const metricFor = (symbol: string): ScreenerRow => {
-    const meta = metaFor(symbol);
-    return computeScreenerRow(
-      symbol,
-      barsBatch.bars[symbol] ?? [],
-      quotes[symbol] ?? null,
-      meta,
-    );
-  };
-
-  // Daily changes remain the basis of sentiment even when the heatmap shows a longer period.
-  const dailyQuotes: Record<string, Quote> = {};
-  for (const symbol of targetSymbols) {
-    const quote = quotes[symbol];
-    if (!quote) continue;
-    const row = metricFor(symbol);
-    const daily = row.metrics.changePercent;
-    dailyQuotes[symbol] = {
-      ...quote,
-      changePercent: typeof daily === "number" ? daily : quote.changePercent,
-    };
-  }
 
   const indices: (IndexQuote & { periodChangePercent: number | null })[] =
     settings.indexSymbols.map((symbol) => {
@@ -1048,15 +1048,12 @@ export async function buildMarketOverview(
           periodChangePercent: null,
         };
       }
-      const periodChangePercent =
-        params.period === "1D"
-          ? quote.changePercent
-          : periodReturnPercent(
-              symbol,
-              barsBatch.bars[symbol] ?? [],
-              quote,
-              sessionsBack,
-            );
+      const periodChangePercent = periodReturnPercent(
+        symbol,
+        marketBars[symbol] ?? [],
+        quote,
+        sessionsBack,
+      );
       if (periodChangePercent === null) {
         diag.gap(
           "indices",
@@ -1070,36 +1067,22 @@ export async function buildMarketOverview(
 
   const cells = universe.entries.map((entry) => {
     const quote = quotes[entry.symbol] ?? null;
-    const bars = barsBatch.bars[entry.symbol] ?? [];
-    const row = computeScreenerRow(entry.symbol, bars, quote, {
-      name: entry.name,
-      sector: entry.sector,
-    });
-    const periodChangePercent =
-      params.period === "1D"
-        ? (row.metrics.changePercent as number | null)
-        : periodReturnPercent(entry.symbol, bars, quote, sessionsBack);
-    const price =
-      quote?.price ?? (bars.length ? bars[bars.length - 1].close : null);
+    const bars = marketBars[entry.symbol] ?? [];
     return {
       symbol: entry.symbol,
       name: entry.name,
       sector: entry.sector,
       sectorKnown: Boolean(entry.sector),
-      price,
-      changePercent: periodChangePercent,
-      dailyChangePercent:
-        typeof row.metrics.changePercent === "number"
-          ? row.metrics.changePercent
-          : null,
+      price: quote?.price ?? null,
+      changePercent: quote
+        ? periodReturnPercent(entry.symbol, bars, quote, sessionsBack)
+        : null,
+      dailyChangePercent: quote?.changePercent ?? null,
       currency: quote?.currency ?? null,
-      volume:
-        typeof row.metrics.volume === "number" ? row.metrics.volume : null,
-      source:
-        quote?.source ??
-        (bars.length ? `${barsBatch.source} (Tagesbar)` : null),
+      volume: bars[bars.length - 1]?.volume ?? null,
+      source: quote?.source ?? null,
       delayed: quote?.delayed ?? null,
-      time: row.time,
+      time: quote?.time ?? null,
     };
   });
   const missingUniverse = cells.filter(
@@ -1173,14 +1156,15 @@ export async function buildMarketOverview(
 
   const sentiment: Sentiment = computeSentiment({
     indexSymbols: settings.indexSymbols,
-    quotes: dailyQuotes,
+    // Sentiment uses daily changes even when the heatmap shows a longer period.
+    quotes,
     universe: {
       total: universe.total,
       totalKnown: universe.totalKnown,
       configured: universe.configured,
       changes: universe.entries.map((e) => ({
         symbol: e.symbol,
-        changePercent: dailyQuotes[e.symbol]?.changePercent ?? null,
+        changePercent: quotes[e.symbol]?.changePercent ?? null,
       })),
     },
     volatilitySymbol: settings.volatilitySymbol,

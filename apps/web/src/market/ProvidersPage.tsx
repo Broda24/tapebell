@@ -481,6 +481,20 @@ export function ProvidersPage({ p, go }: FeatureProps) {
       (item) => !["alpaca", "yfinance", "assistant-ai"].includes(item.id),
     ) ?? [];
 
+  const [guide] = useState<{ service: string; origin: string } | undefined>(() => history.state?.guide);
+  const guideRef = useRef<HTMLDetailsElement>(null);
+  const guideAvailable = paths.some(item => item.id === guide?.service);
+  useEffect(() => {
+    const detail = guideRef.current;
+    if (!detail || !guideAvailable) return;
+    detail.open = true;
+    const frame = requestAnimationFrame(() => {
+      detail.querySelector("summary")?.focus({ preventScroll: true });
+      detail.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [guideAvailable]);
+
   const selectedIsAlpaca = selected?.id === "alpaca";
   const selectedEnabled =
     selected && draft
@@ -1155,14 +1169,15 @@ export function ProvidersPage({ p, go }: FeatureProps) {
               </p>
             </div>
             {paths.map((item) => (
-              <details key={item.id}>
+              <details key={item.id} ref={item.id === guide?.service ? guideRef : undefined}>
                 <summary>
                   <span>{displayText(item.label)}</span>
                   <span className={configStatusClass(item.status)}>
                     {CONFIG_STATUS_LABELS[item.status]}
                   </span>
                 </summary>
-                <p>{displayText(item.purpose)}</p>
+                {guide?.service === item.id && <Button onClick={() => history.back()}>Zurück: {guide.origin}</Button>}
+                <p>Nur Anleitung · Einrichtung auf dem Server. {displayText(item.purpose)}</p>
                 {item.statusDetail && (
                   <p className="market-small">
                     {displayText(item.statusDetail)}

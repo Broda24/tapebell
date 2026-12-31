@@ -106,14 +106,17 @@ export function FeedStatusPill({
   store,
   symbol,
   p,
+  interval,
   className = "",
 }: {
   store: MarketStatusStore;
   symbol: string | null;
   p: Profile;
+  interval?: string;
   className?: string;
 }) {
-  const state = useTickerFeed(store, symbol);
+  const latest = useTickerFeed(store, symbol);
+  const state = interval && symbol ? store.getSeries(symbol, interval) : latest;
   if (!state || state.state === "idle") {
     return (
       <span className={`market-pill ${className}`} title="Kein Feed aktiv">
@@ -131,8 +134,12 @@ export function FeedStatusPill({
       </span>
     );
   }
+  const delay = state.delayed ? " · verzögert" : interval
+    ? state.delayed === false ? " · nicht als verzögert markiert" : " · Verzögerung unbekannt"
+    : "";
+  const source = `${state.feed ?? "Feed"}${delay}`;
   if (state.state === "cache") {
-    const text = `Offline-Stand ${formatTime(state.cachedAt, p.zone, p.locale)}`;
+    const text = `${interval ? `${source} · ` : ""}Offline-Stand ${formatTime(state.cachedAt, p.zone, p.locale)}`;
     return (
       <span
         className={`market-pill market-pill-warn ${className}`}
@@ -156,8 +163,8 @@ export function FeedStatusPill({
       </span>
     );
   }
-  const text = `${state.feed ?? "Feed"}${state.delayed ? " · verzögert" : ""}${
-    state.lastFetch ? ` · ${formatTime(state.lastFetch, p.zone, p.locale)}` : ""
+  const text = `${source}${
+    state.lastFetch ? ` · ${interval ? "Abruf " : ""}${formatTime(state.lastFetch, p.zone, p.locale)}` : ""
   }`;
   return (
     <span

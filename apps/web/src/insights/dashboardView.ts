@@ -8,6 +8,25 @@ export const heatPeriods = {
   label: string; change: string; next: MarketData["period"];
 }>;
 
+export function hasHeatVolume(volume: number | null): volume is number {
+  return volume !== null && Number.isFinite(volume) && volume > 0;
+}
+
+export function heatVolumeWeights(cells: { volume: number | null }[]) {
+  const logs = cells.map(({ volume }) => hasHeatVolume(volume) ? Math.log10(volume) : null);
+  const minimum = logs.reduce<number>(
+    (min, value) => value === null ? min : Math.min(min, value),
+    Infinity,
+  );
+  return logs.map(value => {
+    if (value === null) return 1;
+    const spread = value - minimum;
+    // Scale by orders of magnitude within each sector. Approach the upper
+    // bound smoothly so large volumes still differ and small tiles stay legible.
+    return 1 + (4 * spread) / (spread + 2);
+  });
+}
+
 /** Never infer successful coverage from an empty array or from configuration alone. */
 export function listCoverage(
   resource: { loading: boolean; error: string | null },
@@ -17,14 +36,16 @@ export function listCoverage(
 ) {
   if (resource.error) return "error";
   if (resource.loading) return "loading";
-  if (entries?.length) return source?.configured && source.ok && !gaps.length ? "covered" : "partial";
+  const successfulList = source?.configured && source.ok && Array.isArray(entries);
+  if (successfulList || entries?.length)
+    return successfulList && !gaps.length ? "covered" : "partial";
   if (gaps.some(gap => ["unavailable", "timeout", "invalid_response"].includes(gap.code)))
     return "error";
   if (source?.configured === false || gaps.some(gap => gap.code === "unconfigured"))
     return "unconfigured";
   if (source?.ok === false) return "error";
   if (gaps.length) return "partial";
-  return source?.configured && source.ok && Array.isArray(entries) ? "covered" : "unknown";
+  return "unknown";
 }
 
 export function refreshNote(state: ReturnType<typeof listCoverage>) {

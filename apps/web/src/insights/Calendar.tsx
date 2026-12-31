@@ -1,3 +1,4 @@
+import { openGuide } from "../providerGuide";
 import { useMemo, useState } from "react";
 import {
   CalendarDays,
@@ -121,7 +122,7 @@ function calendarIssueFor(data: CalendarResponse): CalendarIssue | null {
     return {
       kind: "unconfigured",
       title: "Kalenderquelle nicht eingerichtet",
-      text: "Für Makro- und Zentralbanktermine ist noch keine Datenquelle hinterlegt. Richte sie in den Datenquellen ein; danach erscheinen die Termine hier automatisch.",
+      text: "Für Makro- und Zentralbanktermine ist noch keine Datenquelle hinterlegt. Die Anleitung beschreibt die Serverkonfiguration.",
       details,
     };
   }
@@ -156,7 +157,7 @@ function yieldIssueFor(
     return {
       kind: "unconfigured",
       title: "Zinsdatenquelle nicht eingerichtet",
-      text: "Für die Zinskurve ist noch keine Datenquelle hinterlegt. Richte sie in den Datenquellen ein, um Laufzeiten und Renditen zu laden.",
+      text: "Für die Zinskurve ist noch keine Datenquelle hinterlegt. Die Anleitung beschreibt die Serverkonfiguration.",
       details,
     };
   }
@@ -200,7 +201,7 @@ function IssueEmpty({
           className="insights-small-btn"
           onClick={onOpenSources}
         >
-          Datenquellen öffnen
+          Anleitung zur Serverkonfiguration
         </Button>
         {issue.kind === "failed" && onRetry && (
           <Button
@@ -502,12 +503,12 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
     privacy: p.privacy,
   };
   const initial = useMemo(() => defaultRange(p.zone), [p.zone]);
-  const [range, setRange] = useState(initial);
-  const [draftRange, setDraftRange] = useState(initial);
+  const [range, setRange] = useState<typeof initial>(history.state?.filters?.range ?? initial);
+  const [draftRange, setDraftRange] = useState(range);
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [importanceFilter, setImportanceFilter] = useState<string>("all");
-  const [countryFilter, setCountryFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState<string>(history.state?.filters?.typeFilter ?? "all");
+  const [importanceFilter, setImportanceFilter] = useState<string>(history.state?.filters?.importanceFilter ?? "all");
+  const [countryFilter, setCountryFilter] = useState<string>(history.state?.filters?.countryFilter ?? "all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const resource = useResource<CalendarResponse>(
@@ -734,7 +735,7 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                   (calendarIssue ? (
                     <IssueEmpty
                       issue={calendarIssue}
-                      onOpenSources={() => go("D20")}
+                      onOpenSources={() => openGuide(go, "insights-calendar", "Kalender", {range, typeFilter, importanceFilter, countryFilter})}
                       onRetry={resource.reload}
                     />
                   ) : (
@@ -859,7 +860,7 @@ export function InsightsCalendar({ p, go }: FeatureProps) {
                 curve={data.yieldCurve}
                 profile={profile}
                 issue={yieldIssue}
-                onOpenSources={() => go("D20")}
+                onOpenSources={() => openGuide(go, "insights-yields", "Kalender", {range, typeFilter, importanceFilter, countryFilter})}
                 onRetry={resource.reload}
               />
             </aside>

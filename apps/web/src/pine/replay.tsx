@@ -318,7 +318,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
       setActionMessage("Simulationskapital muss größer als 0 sein.");
       return;
     }
-    const index = Number(startIndex);
+    const index = startIndex.trim() ? Number(startIndex) : NaN;
     if (!Number.isInteger(index) || index < 0 || index >= bars.length - 1) {
       setActionMessage(
         `Start-Bar muss zwischen 0 und ${Math.max(0, bars.length - 2)} liegen (es muss mindestens eine Bar verborgen sein).`,
@@ -459,7 +459,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
     currentCursor !== null
       ? bars.findIndex((bar) => bar.time === currentCursor)
       : -1;
-  const startIndexNumber = Number(startIndex);
+  const startIndexNumber = startIndex.trim() ? Number(startIndex) : NaN;
   const maxStartIndex = Math.max(0, bars.length - 2);
   const startIndexInvalid =
     bars.length > 1 &&
@@ -539,6 +539,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
               disabled={replay.active || loading || bars.length < 2}
               aria-label="Start-Bar Index"
               aria-invalid={startIndexInvalid}
+              aria-describedby={startIndexInvalid ? "start-error" : undefined}
               title={
                 bars.length > 1
                   ? `Gültiger Index: 0 bis ${maxStartIndex} (mindestens eine Bar bleibt verborgen).`
@@ -562,7 +563,7 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
         <div className="pine-actions pine-replay-controls">
           <Button
             onClick={() => void startReplay()}
-            disabled={!barsData || !bars.length || loading || replay.active}
+            disabled={!barsData || bars.length < 2 || startIndexInvalid || loading || replay.active}
             className="primary"
           >
             <Play />
@@ -628,8 +629,8 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
                     : "Keine Marktdaten."}
           </span>
           {startIndexInvalid ? (
-            <span className="pine-error-inline">
-              Start-Bar außerhalb des gültigen Bereichs (0–{maxStartIndex}).
+            <span id="start-error" className="pine-error-inline">
+              Gültige Start-Bar eingeben (0–{maxStartIndex}).
             </span>
           ) : (
             bars.length > 1 &&
@@ -637,10 +638,9 @@ export function PineReplay({ p, symbol: activeSymbol, go }: FeatureProps) {
             startIndexNumber >= 0 &&
             startIndexNumber <= maxStartIndex && (
               <span>
-                Start bei{" "}
+                {replay.active ? "Ursprünglicher Start" : "Startvorschau"}: {" "}
                 {formatDateTime(bars[startIndexNumber]?.time, p.locale, p.zone)}{" "}
-                · {Math.max(0, bars.length - 1 - startIndexNumber)} Bars
-                verborgen
+                · {replay.active ? `${replay.remaining} Bars verborgen` : `${bars.length - 1 - startIndexNumber} Schritte ab Start`}
               </span>
             )
           )}

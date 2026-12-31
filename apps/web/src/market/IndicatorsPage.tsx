@@ -1,3 +1,4 @@
+import { panelProps, tabProps } from "../tabs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Plus, Save, Search, Trash2, X } from "lucide-react";
 import type { InputValue, NativeIndicatorInfo } from "@luxalgo/vela";
@@ -418,8 +419,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
               >
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={tab === "add"}
+                  {...tabProps("indicators", "add", tab)}
                   className={
                     tab === "add"
                       ? "market-dock-tab active"
@@ -431,8 +431,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={tab === "active"}
+                  {...tabProps("indicators", "active", tab)}
                   className={
                     tab === "active"
                       ? "market-dock-tab active"
@@ -444,8 +443,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={tab === "style"}
+                  {...tabProps("indicators", "style", tab)}
                   className={
                     tab === "style"
                       ? "market-dock-tab active"
@@ -465,7 +463,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
             </header>
 
             {tab === "add" && (
-              <div className="market-indicator-pane market-indicator-add">
+              <div {...panelProps("indicators", tab)} className="market-indicator-pane market-indicator-add">
                 <div className="market-mini-search">
                   <Search />
                   <input
@@ -525,7 +523,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
             )}
 
             {tab === "active" && (
-              <div className="market-indicator-pane market-indicator-active">
+              <div {...panelProps("indicators", tab)} className="market-indicator-pane market-indicator-active">
                 {active.length === 0 && (
                   <p className="market-muted">
                     Noch keine Indikatoren auf dem Chart.
@@ -670,7 +668,7 @@ export function IndicatorsPage({ p, symbol }: FeatureProps) {
             )}
 
             {tab === "style" && (
-              <div className="market-indicator-pane market-indicator-style">
+              <div {...panelProps("indicators", tab)} className="market-indicator-pane market-indicator-style">
                 <div className="market-style-grid">
                   {ALL_CHART_STYLES.map((item) => (
                     <button

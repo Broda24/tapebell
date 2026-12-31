@@ -1,3 +1,4 @@
+import { panelProps, tabProps } from "../tabs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SerializedDrawing } from "@luxalgo/vela";
 import { drawingTypes } from "@luxalgo/vela/plugin";
@@ -402,7 +403,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
         </div>
         <aside
           className="market-side market-drawings-side"
-          aria-label="Objektbaum und Werkzeuge"
+          aria-label="Zeichnungen und Werkzeuge"
         >
           <div className="market-drawings-side-head">
             <div
@@ -412,22 +413,20 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={sideTab === "tree"}
+                {...tabProps("drawings", "tree", sideTab)}
                 className={
                   sideTab === "tree"
                     ? "market-drawings-tab active"
                     : "market-drawings-tab"
                 }
                 onClick={() => setSideTab("tree")}
-                title="Objektbaum anzeigen"
+                title="Zeichnungsliste anzeigen"
               >
-                Objektbaum <span>{drawings.length}</span>
+                Zeichnungen <span>{drawings.length}</span>
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={sideTab === "tools"}
+                {...tabProps("drawings", "tools", sideTab)}
                 className={
                   sideTab === "tools"
                     ? "market-drawings-tab active"
@@ -445,7 +444,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
           </div>
 
           {sideTab === "tree" ? (
-            <div className="market-drawings-side-body">
+            <div {...panelProps("drawings", sideTab)} className="market-drawings-side-body">
               {selectedDrawing && (
                 <div className="market-row market-wrap market-tree-actions">
                   <Button onClick={duplicateSelected}>Duplizieren</Button>
@@ -518,7 +517,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
                         <Tool
                           label={
                             visible
-                              ? "Im Objektbaum ausblenden"
+                              ? "In der Zeichnungsliste ausblenden"
                               : "Wiederherstellen"
                           }
                           onClick={() => toggleVisible(drawing)}
@@ -538,7 +537,7 @@ export function DrawingsPage({ p, symbol }: FeatureProps) {
               </ul>
             </div>
           ) : (
-            <div className="market-drawings-side-body tools">
+            <div {...panelProps("drawings", sideTab)} className="market-drawings-side-body tools">
               <div className="market-row market-wrap market-drawings-modes">
                 <Button
                   className={!tool && !drawMode ? "primary" : ""}

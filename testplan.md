@@ -16,7 +16,7 @@
 
 - D23 nach bestätigtem Schritt neu laden, fortsetzen und abschließen. Ungültige Symbole und Startbeträge müssen die Übernahme verhindern. Bei gesperrtem IndexedDB verständliche Meldung prüfen.
 - D22: Alt+K ändern, Darstellung und Zeitzone speichern, Startansicht ohne URL-Fragment öffnen. Löschen abbrechen und anschließend bestätigen. Serverprofil muss erhalten bleiben.
-- D00: Watchlist per Dialog ändern, beide Spaltentrenner per Tastatur verschieben, neu laden. Alle D-Nummern über Schnellzugriff finden. Keine fiktiven Kurse oder Depotwerte.
+- D00: Watchlist per Dialog ändern, bei drei sichtbaren Spalten ab 1161 px beide Trenner ziehen und per Pfeiltasten verschieben, „Heute“ sortieren, neu laden, lokale Werte und unveränderte Symbolreihenfolge prüfen. Standardwerte wiederherstellen. Alle freigegebenen D-Nummern über Schnellzugriff finden. Keine fiktiven Kurse oder Depotwerte.
 - Profil-API: Einzelprofil, Host, Origin, Größenlimit, ungültige Daten und Rate-Limit prüfen. Zwei Profile mit identischer Revision speichern: nur der erste Schreibvorgang darf erfolgreich sein. Beim Konflikt keine lokale Kopie verlieren.
 - PostgreSQL: Migrationen beim Erststart und erneutem Start prüfen, verwaiste Buchungen abweisen und getrennte Schlüsselräume für Paper-Konten und Portfolios bestätigen.
 

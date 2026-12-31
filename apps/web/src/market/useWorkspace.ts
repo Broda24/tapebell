@@ -170,6 +170,8 @@ export function useWorkspace(
     let lastSavedJson = "";
     let writeId = 0;
     let pending = false;
+    let restored = false;
+    let closingState: unknown;
     const opts = optionsRef.current;
 
     const seed = opts.seedSymbol ?? opts.symbol;
@@ -350,6 +352,15 @@ export function useWorkspace(
       }
       const json = JSON.stringify(state);
       if (!pending && json === lastSavedJson) return;
+      // Vela flushes its last debounced change synchronously inside destroy().
+      // Retain that snapshot without scheduling a React update during teardown.
+      if (cancelled) {
+        if (restored) {
+          closingState = state;
+          dirtyRef.current = true;
+        }
+        return;
+      }
       pending = true;
       setLocalStatus((previous) => previous === "error" ? previous : "changed");
       dirtyRef.current = true;
@@ -401,25 +412,20 @@ export function useWorkspace(
           );
         }
       }
-      if (!cancelled) setReady(true);
+      if (!cancelled) {
+        restored = true;
+        setReady(true);
+      }
     })();
 
     return () => {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
-      offState();
       window.removeEventListener("beforeunload", flush);
       document.removeEventListener("visibilitychange", onVisibility);
-      if (pending && wsRef.current) {
+      if (pending && restored && wsRef.current === workspace) {
         try {
-          const state = workspace.getState();
-          void saveLocalWorkspace({
-            id: opts.id,
-            state,
-            revision: revisionRef.current,
-            savedAt: Date.now(),
-            dirty: dirtyRef.current,
-          }).catch(() => undefined);
+          closingState = workspace.getState();
         } catch {
           // Chart already torn down; the last debounced save remains.
         }
@@ -429,6 +435,16 @@ export function useWorkspace(
       searchRef.current = null;
       disposeDrawingRails();
       workspace.destroy();
+      offState();
+      if (closingState !== undefined) {
+        void saveLocalWorkspace({
+          id: opts.id,
+          state: closingState,
+          revision: revisionRef.current,
+          savedAt: Date.now(),
+          dirty: dirtyRef.current,
+        }).catch(() => undefined);
+      }
       provider.dispose();
       providerRef.current = null;
     };

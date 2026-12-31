@@ -1,3 +1,4 @@
+import { openGuide } from "../providerGuide";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { CircleAlert, RefreshCw } from "lucide-react";
 import { Button, Field, Panel } from "@tapebell/ui";
@@ -223,10 +224,10 @@ function TechnicalDetails({ value }: { value: string | null | undefined }) {
 }
 
 export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
-  const initial = (incomingSymbol || p.watchlist[0] || "").toUpperCase();
+  const initial: string = (history.state?.filters?.active || incomingSymbol || p.watchlist[0] || "").toUpperCase();
   const [input, setInput] = useState(initial);
   const [active, setActive] = useState(initial);
-  const [chartInterval, setChartInterval] = useState("5");
+  const [chartInterval, setChartInterval] = useState<string>(history.state?.filters?.chartInterval ?? "5");
   const [series, setSeries] = useState<Series | null>(null);
   const [chartLoading, setChartLoading] = useState(false);
   const [chartError, setChartError] = useState("");
@@ -775,9 +776,9 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
-                        onClick={() => go("D20")}
+                        onClick={() => openGuide(go, "finance-l2", "Orderbuch", {active, chartInterval})}
                       >
-                        Datenquellen öffnen
+                        Level 2: Anleitung zur Serverkonfiguration
                       </Button>
                       <Button
                         className="fin-small-btn"
@@ -890,9 +891,9 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
-                        onClick={() => go("D20")}
+                        onClick={() => openGuide(go, "finance-l2", "Orderbuch", {active, chartInterval})}
                       >
-                        Datenquellen öffnen
+                        Level 2: Anleitung zur Serverkonfiguration
                       </Button>
                       <Button
                         className="fin-small-btn"

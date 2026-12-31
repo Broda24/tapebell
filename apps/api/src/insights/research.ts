@@ -1600,15 +1600,19 @@ function normalizeImportance(value: unknown): CalendarEvent["importance"] {
   return "unknown";
 }
 
+const CALENDAR_EVENT_LIMIT = 600;
+
 function normalizeCalendarPayload(
   parsed: unknown,
   fetchedAt: number,
+  range: { from: string; to: string; types: string[]; zone: string },
 ): {
   events: CalendarEvent[];
   source: string;
   asOf: number;
   gaps: string[];
   skipped: number;
+  omitted: number;
 } | null {
   const record = asRecord(unwrapEnvelope(parsed));
   const raw = Array.isArray(parsed)
@@ -1620,36 +1624,53 @@ function normalizeCalendarPayload(
         : null;
   if (!raw) return null;
   const rootSource = (record && text(record.source, 120)) ?? "Kalenderquelle";
+  const wanted = new Set(range.types);
+  const dateFormat = new Intl.DateTimeFormat("en-CA", {
+    timeZone: range.zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
   const events: CalendarEvent[] = [];
   let skipped = 0;
-  for (const entry of raw.slice(0, 600)) {
+  let omitted = 0;
+  // The upstream body is size-bounded by fetchJson. Scan it for matches,
+  // but fully normalize and retain at most CALENDAR_EVENT_LIMIT events.
+  for (const entry of raw) {
     const item = asRecord(entry);
     if (!item) {
       skipped += 1;
       continue;
     }
-    const title = text(item.title ?? item.name ?? item.event, 240);
-    if (!title) {
-      skipped += 1;
-      continue;
-    }
+    const type = normalizeCalendarType(item.type);
+    if (wanted.size && !wanted.has(type)) continue;
     const explicitTime = item.time ?? item.timestamp ?? item.dateTime;
     const allDay =
       item.allDay === true ||
       item.all_day === true ||
       explicitTime === undefined ||
       explicitTime === null;
-    const time = allDay ? null : parseTime(explicitTime);
-    const date = dateOnly(item.date ?? (time !== null ? explicitTime : null));
-    if (date === null && time === null) {
+    const timestamp = allDay ? null : parseTime(explicitTime);
+    const time =
+      timestamp !== null && Number.isFinite(new Date(timestamp).getTime())
+        ? timestamp
+        : null;
+    const date = dateOnly(item.date);
+    const day = date ?? (time === null ? null : dateFormat.format(time));
+    if (day !== null && (day < range.from || day > range.to)) continue;
+    const title = text(item.title ?? item.name ?? item.event, 240);
+    if (!title || day === null) {
       skipped += 1;
+      continue;
+    }
+    if (events.length === CALENDAR_EVENT_LIMIT) {
+      omitted += 1;
       continue;
     }
     const source = text(item.source, 120) ?? rootSource;
     const revisionRaw = finiteNumber(item.revision ?? item.version);
     const revision =
       revisionRaw !== null && revisionRaw >= 1 ? Math.trunc(revisionRaw) : 1;
-    const type = normalizeCalendarType(item.type);
     const rawSymbol = text(item.symbol ?? item.ticker, 31)?.toUpperCase();
     const symbol =
       rawSymbol && SYMBOL_PATTERN.test(rawSymbol) ? rawSymbol : null;
@@ -1712,6 +1733,7 @@ function normalizeCalendarPayload(
     asOf: (record && parseTime(record.asOf)) ?? fetchedAt,
     gaps: gapList(record?.gaps),
     skipped,
+    omitted,
   };
 }
 
@@ -1720,6 +1742,7 @@ export async function fetchCalendar(
   from: string,
   to: string,
   types: string[],
+  zone = "UTC",
 ): Promise<{
   events: CalendarEvent[];
   source: string;
@@ -1802,7 +1825,9 @@ export async function fetchCalendar(
       configured: false,
     };
   }
-  const normalized = normalizeCalendarPayload(result.data, result.fetchedAt);
+  const normalized = normalizeCalendarPayload(result.data, result.fetchedAt, {
+    from, to, types, zone,
+  });
   if (!normalized) {
     gaps.push({
       area: "calendar",
@@ -1824,14 +1849,17 @@ export async function fetchCalendar(
       message: `${normalized.skipped} Kalendereinträge ohne Titel, Datum oder Zeit wurden ausgelassen.`,
     });
   }
+  if (normalized.omitted) {
+    gaps.push({
+      area: "calendar",
+      code: "omitted",
+      message: `${normalized.omitted} passende Kalendereinträge fehlen wegen des Limits von ${CALENDAR_EVENT_LIMIT} Terminen.`,
+    });
+  }
   for (const message of normalized.gaps)
     gaps.push({ area: "calendar", code: "partial", message });
-  const wanted = new Set(types);
-  const events = wanted.size
-    ? normalized.events.filter((e) => wanted.has(e.type))
-    : normalized.events;
   return {
-    events,
+    events: normalized.events,
     source: normalized.source,
     asOf: normalized.asOf,
     gaps,

@@ -796,6 +796,7 @@ export async function handle(ctx: Context): Promise<Response> {
       return json({
         generatedAt: now,
         basis: "option-chain-snapshot",
+        successfulSymbols: symbols.filter((_, index) => results[index]?.chain),
         items: items.slice(0, 8),
         ...diag.toJSON(),
       });

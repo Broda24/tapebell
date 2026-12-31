@@ -174,7 +174,7 @@ export async function buildMarketEarnings(
     configured: false,
     entries: [],
   };
-  const calendar = await fetchCalendar(ctx, today, today, ["earnings"]);
+  const calendar = await fetchCalendar(ctx, today, today, ["earnings"], params.zone);
   if (calendar.configured && calendar.asOf !== null) {
     const events = sortEvents(
       calendarToEarnings(calendar.events, today, params.zone, universe, calendar.source),

@@ -218,6 +218,8 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
       const active =
         detail.versions.find((entry) => entry.active) ?? detail.versions[0];
       setSelectedId(id);
+      setBreakpoints([]);
+      setBreakpointInput("");
       setScriptName(detail.script.name);
       setSource(active?.source ?? "");
       setLoadedSource(active?.source ?? "");
@@ -240,11 +242,12 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   }
 
   function addBreakpoint() {
+    if (!source.trim() || busy) return;
     if (!bars) {
       setJobMessage("Zuerst Marktdaten laden.");
       return;
     }
-    const value = Number(breakpointInput);
+    const value = breakpointInput.trim() ? Number(breakpointInput) : NaN;
     if (!Number.isInteger(value) || value < 0 || value >= bars.length) {
       setJobMessage(
         `Bar-Index muss eine ganze Zahl zwischen 0 und ${Math.max(0, bars.length - 1)} sein.`,
@@ -498,7 +501,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
             <p className="pine-muted pine-small">
               Pine führt Skripte barschrittweise aus. Ein Haltepunkt hält bei
               der gewählten Bar an; gerechnet wird ausschließlich mit Bars bis
-              zu diesem Index.
+              zu diesem Index. Beim Skriptwechsel werden Haltepunkte gelöscht.
             </p>
             <div className="pine-field-row">
               <label className="pine-field pine-grow">
@@ -508,6 +511,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                   min={0}
                   max={lastBarIndex ?? 0}
                   value={breakpointInput}
+                  disabled={!source.trim() || !bars || busy}
                   onChange={(event) => setBreakpointInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
@@ -523,7 +527,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                   aria-label="Bar-Index für Haltepunkt"
                 />
               </label>
-              <Button onClick={addBreakpoint} disabled={!bars || busy}>
+              <Button onClick={addBreakpoint} disabled={!source.trim() || !bars || busy}>
                 <Plus />
                 Setzen
               </Button>
@@ -609,9 +613,10 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                 <strong>{scriptName || "Kein Skript geladen"}</strong>
                 <span className="pine-muted pine-small">
                   {" "}
-                  {dirty
-                    ? "· lokale Änderungen (nicht gespeichert)"
-                    : "· entspricht der gespeicherten aktiven Version"}
+                  {!source.trim() ? "· leerer Editor" : !loadedSource
+                    ? "· lokaler Entwurf (nicht gespeichert)"
+                    : dirty ? "· lokale Änderungen (nicht gespeichert)"
+                    : "· entspricht der geladenen gespeicherten Version"}
                 </span>
               </div>
               <div className="pine-actions">

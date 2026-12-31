@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import type { Context } from "../apps/api/src/context";
 import { buildMarketEarnings } from "../apps/api/src/insights/marketEarnings";
+import { fetchCalendar } from "../apps/api/src/insights/research";
+import { listCoverage } from "../apps/web/src/insights/dashboardView";
 
 const originalFetch = globalThis.fetch;
 
@@ -38,6 +40,70 @@ test("empty earnings distinguish successful, incomplete and malformed coverage",
     assert.ok(result.asOf);
     assert.deepEqual(result.gaps.map(gap => gap.code), symbol === "EMPTY" ? [] : ["partial"]);
   }
+});
+
+test("a successful empty earnings response alongside HTTP 503 means partial coverage", async () => {
+  globalThis.fetch = async input => {
+    const params = new URL(String(input)).searchParams;
+    if (params.get("kind") === "calendar") return new Response(null, { status: 422 });
+    if (params.get("symbol") === "NOEVENTS") return Response.json({ earnings: [] });
+    return new Response(null, { status: 503 });
+  };
+  const ctx = makeContext({ MARKET_COMPANION_TOKEN: "mixed-fixture" });
+  for (const [symbols, expected] of [
+    [["NOEVENTS", "FAILED"], "partial"],
+    [["FAILED", "ALSODOWN"], "error"],
+    [["NOEVENTS"], "covered"],
+  ] as const) {
+    const result = await buildMarketEarnings(ctx, {
+      now: NOW, zone: "Europe/Berlin",
+      universe: {
+        configured: true, complete: true,
+        entries: symbols.map(symbol => ({ symbol, name: null })),
+      },
+    });
+    assert.deepEqual(result.events, []);
+    assert.equal(result.configured, true);
+    assert.equal(result.asOf !== null, expected !== "error");
+    assert.equal(result.gaps.some(gap => gap.code === "unavailable"), expected !== "covered");
+    assert.equal(listCoverage(
+      { loading: false, error: null },
+      { configured: result.configured, ok: result.asOf !== null },
+      result.gaps, result.events,
+    ), expected);
+  }
+});
+
+test("calendar selects today's earnings after hundreds of other entries, before the event limit", async () => {
+  const today = "2026-12-29";
+  const tomorrow = "2026-12-30";
+  const earnings = { type: "earning", title: "Test Co.", symbol: "TEST", date: today };
+  const macro = Array.from({ length: 600 }, (_, i) => ({ type: "macro", title: `Fixture ${i}`, date: today }));
+  const otherDay = Array.from({ length: 600 }, (_, i) => ({ ...earnings, title: `Other ${i}`, date: tomorrow }));
+  const ctx = makeContext({ INSIGHTS_CALENDAR_URL: "https://calendar.test" });
+  for (const preceding of [macro, otherDay]) {
+    globalThis.fetch = async () => Response.json({ events: [...preceding, earnings] });
+    const result = await buildMarketEarnings(ctx, { now: NOW, zone: "Europe/Berlin" });
+    assert.deepEqual(result.events.map(event => event.symbol), ["TEST"]);
+    assert.deepEqual(result.gaps, []);
+  }
+
+  globalThis.fetch = async () => Response.json({ events: [
+    ...macro, { ...earnings, title: "" },
+    ...Array.from({ length: 602 }, (_, i) => ({ ...earnings, title: `Report ${i}` })),
+  ] });
+  const result = await fetchCalendar(ctx, today, today, ["earnings"]);
+  assert.equal(result.events.length, 600);
+  assert.deepEqual(result.gaps.map(gap => gap.code).sort(), ["omitted", "partial"]);
+  assert.match(result.gaps.find(gap => gap.code === "omitted")?.message ?? "", /\b2\b.*\b600\b/);
+
+  // Preserve the day boundary of a timestamp without an explicit date.
+  globalThis.fetch = async () => Response.json({ events: [
+    { type: "earnings", title: "Before midnight in New York", symbol: "NIGHT", time: "2026-12-30T01:00:00Z" },
+    { type: "earnings", title: "After midnight in New York", symbol: "NEXT", time: Date.UTC(2026, 11, 30, 5, 1) },
+  ] });
+  const zoned = await buildMarketEarnings(ctx, { now: NOW, zone: "America/New_York" });
+  assert.deepEqual(zoned.events.map(event => event.symbol), ["NIGHT"]);
 });
 
 test("market earnings without calendar or universe reports a clear gap", async () => {

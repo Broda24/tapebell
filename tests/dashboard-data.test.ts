@@ -9,7 +9,7 @@ import {
 import { finalizeQuotes, tradingDate } from "../apps/api/src/insights/market";
 import { computeSentiment } from "../apps/api/src/insights/analytics";
 import { normalizeContracts } from "../apps/api/src/insights/research";
-import { listCoverage, sentimentView } from "../apps/web/src/insights/dashboardView";
+import { heatVolumeWeights, listCoverage, sentimentView } from "../apps/web/src/insights/dashboardView";
 import { optionLegPrice } from "../apps/web/src/insights/optionsMath";
 import { searchResultProvider } from "../apps/web/src/symbolSearch";
 import type { Quote, QuoteBatch, BarsBatch } from "../apps/api/src/insights/types";
@@ -44,6 +44,14 @@ test("D00: a cached empty list never implies fresh zero during refresh or failur
   assert.equal(listCoverage(ready, { ...ok, ok: false }, [], []), "error");
   assert.equal(listCoverage(ready, { configured: false, ok: false }, [], []), "unconfigured");
   assert.equal(listCoverage(ready, ok, [{ area: "earnings", code: "omitted", message: "Limit" }], []), "partial");
+});
+
+test("D00: invalid volumes keep the minimum heatmap weight and outliers do not flatten the scale", () => {
+  const volumes = [null, 0, -1, NaN, Infinity, 200_000, 10_000_000, 2_000_000_000];
+  const weights = heatVolumeWeights(volumes.map(volume => ({ volume })));
+  assert.deepEqual(weights.slice(0, 6), [1, 1, 1, 1, 1, 1]);
+  assert.ok(weights[6]! > 2);
+  assert.ok(weights[7]! > weights[6]! && weights[7]! < 5);
 });
 
 function booking(over: Partial<BookingRow> & Pick<BookingRow, "id" | "kind" | "amount" | "currency">): BookingRow {

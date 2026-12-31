@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CellSeed } from "@luxalgo/vela/workspace";
 import { Save, X } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import { FeedStatusPill, WorkspaceActions } from "./components";
+import { toApiInterval } from "./client";
 import { HostSearchModal } from "./HostSearch";
 import { openCellPicker } from "./cellPicker";
 import { bareSymbol, velaSymbol } from "./provider";
@@ -19,6 +20,7 @@ const LAYOUTS = [
 const SYNC_KINDS = ["symbol", "timeframe", "viewport", "crosshair"] as const;
 
 interface CellInfo {
+  label: string;
   id: string;
   symbol: string;
   timeframe: string;
@@ -59,22 +61,49 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
   const [grouped, setGrouped] = useState<Record<string, boolean>>({});
   const [panelOpen, setPanelOpen] = useState(false);
 
-  const refresh = useCallback(() => {
-    if (!ws) return;
-    const activeId = ws.active.id;
-    setCellInfos(
-      ws.cells().map((cell) => ({
-        id: cell.id,
-        symbol: bareSymbol(cell.chart.market.symbol ?? ""),
-        timeframe: cell.chart.market.timeframe ?? "",
-        active: cell.id === activeId,
-      })),
-    );
-    setLayoutId(ws.layout.id);
-  }, [ws]);
-
   useEffect(() => {
-    if (!ws) return;
+    if (!ws || !ready) return;
+    // Vela emits cell events mid-rebuild and during destroy, before cleanup.
+    let disposed = false;
+    let queued = false;
+    const refresh = () => {
+      if (queued || disposed) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (disposed) return;
+        let activeId: string;
+        try {
+          activeId = ws.active.id;
+        } catch {
+          // No nullable active getter. The next activation retries the snapshot.
+          return;
+        }
+        const live = ws.cells();
+        if (!live.some(cell => cell.id === activeId)) return;
+        const link = ws.sync.state().timeframe;
+        const next: Record<string, boolean> = {};
+        for (const { id } of live) {
+          // A single selection remains checked while the user picks a peer.
+          if (link && typeof link === "object") {
+            const group = link[id];
+            next[id] = group === "a" || Boolean(group &&
+              live.some(other => other.id !== id && link[other.id] === group));
+          } else {
+            next[id] = link === true;
+          }
+        }
+        setGrouped(next);
+        setCellInfos(live.map((cell, index) => ({
+          label: `C${index + 1}`,
+          id: cell.id,
+          symbol: bareSymbol(cell.chart.market.symbol ?? ""),
+          timeframe: cell.chart.market.timeframe ?? "",
+          active: cell.id === activeId,
+        })));
+        setLayoutId(ws.layout.id);
+      });
+    };
     refresh();
     const offs = [
       ws.on("layout:changed", refresh),
@@ -83,30 +112,10 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
       ws.on("cell:active", refresh),
       ws.on("state:changed", refresh),
     ];
-    return () => offs.forEach((off) => off());
-  }, [ws, ready, refresh]);
-
-  // Derive the coupling switches from restored sync state after a workspace load.
-  useEffect(() => {
-    if (!ws || !ready) return;
-    const state = ws.sync.state();
-    const link = state.timeframe;
-    const next: Record<string, boolean> = {};
-    const ids = ws.cells().map((cell) => cell.id);
-    if (link === true) {
-      for (const id of ids) next[id] = true;
-    } else if (link && typeof link === "object") {
-      const counts = new Map<string, number>();
-      for (const id of ids) {
-        const group = link[id];
-        if (group) counts.set(group, (counts.get(group) ?? 0) + 1);
-      }
-      for (const id of ids) {
-        const group = link[id];
-        next[id] = Boolean(group && (counts.get(group) ?? 0) > 1);
-      }
-    }
-    setGrouped(next);
+    return () => {
+      disposed = true;
+      offs.forEach((off) => off());
+    };
   }, [ws, ready]);
 
   // Give every empty Vela cell its own clickable placeholder and keep the
@@ -137,7 +146,7 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             button.textContent = "Symbol wählen";
             button.setAttribute(
               "aria-label",
-              `Symbol für Zelle ${cellId.toUpperCase() || "?"} wählen`,
+              `Symbol für Zelle ${info.label} wählen`,
             );
             button.title = "Symbolsuche für diese Zelle öffnen";
             button.addEventListener("click", (event) => {
@@ -147,7 +156,11 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             });
             overlay.append(strong, button);
             cellEl.appendChild(overlay);
-          } else if (!empty && existing) {
+          } else if (empty && existing) {
+            existing.querySelector("button")?.setAttribute(
+              "aria-label", `Symbol für Zelle ${info.label} wählen`,
+            );
+          } else if (existing) {
             existing.remove();
           }
         });
@@ -235,10 +248,15 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     applySync(next);
   }
 
-  const symbolsForPills = useMemo(
-    () => [...new Set(cellInfos.map((cell) => cell.symbol).filter(Boolean))],
-    [cellInfos],
-  );
+  const feeds = new Map<string, { cell: CellInfo; labels: string[] }>();
+  for (const cell of cellInfos) {
+    if (!cell.symbol) continue;
+    const key = `${cell.symbol}|${cell.timeframe}`;
+    const entry = feeds.get(key) ?? { cell, labels: [] };
+    entry.labels.push(cell.label);
+    feeds.set(key, entry);
+  }
+  const active = cellInfos.find(cell => cell.active);
   const firstTwo = cellInfos.slice(0, 2);
   const firstTwoSymbols = firstTwo.filter((cell) => Boolean(cell.symbol));
   const canCoupleFirstTwo =
@@ -250,8 +268,8 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     : firstTwo.length < 2
       ? "Mindestens zwei Zellen nötig"
       : firstTwoSymbols.length < 2
-        ? "Zellen A und B müssen zuerst ein Symbol haben"
-        : "Zellen A und B zu Gruppe A koppeln (Symbol, Intervall, Ansicht, Fadenkreuz)";
+        ? "Zellen C1 und C2 müssen zuerst ein Symbol haben"
+        : "Zellen C1 und C2 koppeln, übrige Zellen lösen (Symbol, Intervall, Ansicht, Fadenkreuz)";
 
   return (
     <div className="market-root market-multichart">
@@ -264,7 +282,6 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             value={layoutId}
             onChange={(event) => {
               ws?.setLayout(event.target.value);
-              refresh();
             }}
           >
             {LAYOUTS.map((layout) => (
@@ -277,9 +294,9 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             className="market-coupling"
             role="group"
             aria-label="Kopplung"
-            title="Gruppe A teilt Symbol, Intervall, Ansicht und Fadenkreuz. Einzelne Zellen bleiben unabhängig; Intervallwechsel betreffen nur die Gruppe."
+            title="Die Gruppe teilt Symbol, Intervall, Ansicht und Fadenkreuz. Einzelne Zellen bleiben unabhängig; Intervallwechsel betreffen nur die Gruppe."
           >
-            <span className="market-coupling-label">Kopplung</span>
+            <span className="market-coupling-label" id="coupling-scope">Gemeinsam: Symbol, Intervall, Ansicht und Fadenkreuz</span>
             {cellInfos.map((cell) => (
               <label
                 key={cell.id}
@@ -288,19 +305,17 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
                     ? "market-chip market-chip-active market-coupling-chip"
                     : "market-chip market-coupling-chip"
                 }
-                title={`Zelle ${cell.id.toUpperCase()} koppeln · ${cell.symbol || "leer"}`}
+                title={`Zelle ${cell.label} koppeln · ${cell.symbol || "leer"}`}
               >
                 <input
                   type="checkbox"
+                  aria-describedby="coupling-scope"
                   checked={Boolean(grouped[cell.id])}
-                  aria-label={`Zelle ${cell.id.toUpperCase()} koppeln${
-                    cell.symbol ? ` (${cell.symbol})` : ""
-                  }`}
+                  aria-label={`Zelle ${cell.label} koppeln (${cell.symbol || "leer"}${cell.active ? ", aktiv" : ""})`}
                   onChange={() => toggleGroup(cell.id)}
                 />
                 <span>
-                  {cell.id.toUpperCase()} · {cell.symbol || "leer"}
-                  {cell.active ? " · aktiv" : ""}
+                  {cell.label}{cell.active ? " · aktiv" : ""} · {cell.symbol || "leer"}
                 </span>
               </label>
             ))}
@@ -308,16 +323,25 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
               onClick={coupleFirstTwo}
               disabled={!canCoupleFirstTwo}
               title={coupleTitle}
-              aria-label="Zellen A und B koppeln"
+              aria-describedby="coupling-scope"
+              aria-label="C1 + C2 koppeln, übrige Zellen lösen"
             >
-              A + B koppeln
+              C1 + C2 koppeln
             </Button>
           </div>
         </div>
         <div className="market-row market-multichart-meta">
-          {symbolsForPills.map((item) => (
-            <FeedStatusPill key={item} store={store} symbol={item} p={p} />
+          {Array.from(feeds, ([key, { cell, labels }]) => (
+            <span className="market-cell-feed" key={key} tabIndex={0}>
+              {labels.join("/")} · {cell.symbol}
+              <FeedStatusPill store={store} symbol={cell.symbol} p={p}
+                interval={toApiInterval(cell.timeframe) ?? cell.timeframe} />
+            </span>
           ))}
+          <Button disabled={!active?.symbol} onClick={() => active && ws?.cell(active.id)?.resetView()}
+            title="Ansicht der aktiven Zelle auf die gesamte Historie zurücksetzen">
+            {active?.label} · Letzte Kerze
+          </Button>
           <Tool
             label={
               panelOpen

@@ -1,3 +1,6 @@
+import { openGuide } from "../providerGuide";
+import { defaultLayout, useDashboardLayout } from "./dashboardLayout";
+import { panelProps, tabProps } from "../tabs";
 import {
   useEffect,
   useMemo,
@@ -6,6 +9,9 @@ import {
 } from "react";
 import {
   ArrowRight,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   CalendarDays,
   ChartNoAxesCombined,
   ExternalLink,
@@ -43,7 +49,8 @@ import {
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
 import {
-  benchmarkInfo, heatPeriods, listCoverage, refreshNote, sentimentView, tradingStatus, watchSummary, watchTargets,
+  benchmarkInfo, hasHeatVolume, heatPeriods, heatVolumeWeights, listCoverage,
+  refreshNote, sentimentView, tradingStatus, watchSummary, watchTargets,
 } from "./dashboardView";
 import type {
   CalendarResponse,
@@ -334,10 +341,11 @@ function useIndexSparklines(symbols: string[]): Record<string, number[] | null> 
 }
 
 function ChartRow({
-  symbol, contract, onOpen, title, children,
+  symbol, contract, returnKey, onOpen, title, children,
 }: {
   symbol: string;
   contract?: string;
+  returnKey?: string;
   onOpen: () => void;
   title?: string;
   children: ReactNode;
@@ -348,10 +356,10 @@ function ChartRow({
   // A native button's keyboard-generated click bubbles to the same row handler.
   return (
     <tr title={title} onClick={onOpen}>
-      <td>
+      <td role="rowheader">
         <button
           type="button"
-          className="dh-symbol-link dh-chart-link"
+          className="dh-symbol-link dh-chart-link" data-return-key={returnKey}
           aria-label={action}
           aria-description={title}
           title={title ? `${action} · ${title}` : action}
@@ -365,6 +373,8 @@ function ChartRow({
 }
 
 function Card({
+  panel,
+  returnModule,
   title,
   subtitle,
   actions,
@@ -372,6 +382,8 @@ function Card({
   className = "",
   source,
 }: {
+  returnModule?: string;
+  panel?: ReturnType<typeof panelProps>;
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
@@ -380,15 +392,15 @@ function Card({
   source?: ReactNode;
 }) {
   return (
-    <section className={`dh-card ${className}`}>
+    <section data-return-module={returnModule} className={`dh-card ${className}`}>
       <header className="dh-card-head">
         <div className="dh-card-title">
-          <h2>{title}</h2>
+          <h2 tabIndex={-1}>{title}</h2>
           {subtitle && <span className="dh-card-sub">{subtitle}</span>}
         </div>
         {actions && <div className="dh-card-actions">{actions}</div>}
       </header>
-      <div className="dh-card-body">{children}</div>
+      <div className="dh-card-body" {...panel}>{children}</div>
       {source && <footer className="dh-card-source">{source}</footer>}
     </section>
   );
@@ -429,7 +441,7 @@ function GapEmpty({
       <p>{info.text}</p>
       {info.setup && (
         <button type="button" className="dh-link" onClick={onSetup}>
-          In Datenquellen einrichten
+          Datenquellen prüfen
           <ArrowRight aria-hidden="true" />
         </button>
       )}
@@ -528,6 +540,13 @@ function earningsDay(event: EarningsEvent): string {
 
 export function DashboardHome({ p, go, commit }: FeatureProps) {
   const symbolKey = p.watchlist.join(",");
+  const [saved] = useState<{
+    newsTab: "personal" | "market";
+    earningsTab: "today" | "mine";
+    heatPeriod: MarketData["period"];
+    heatWeight: "equal" | "volume";
+    target?: { module: string; key: string };
+  } | undefined>(() => history.state?.filters);
   const [visibility, setVisibility] = useState<Visibility>(loadVisibility);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -536,14 +555,45 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const [earningsOpen, setEarningsOpen] = useState(false);
   const [newsOpen, setNewsOpen] = useState(false);
   const [depotOpen, setDepotOpen] = useState(false);
-  const [newsTab, setNewsTab] = useState<"personal" | "market">("personal");
-  const [earningsTab, setEarningsTab] = useState<"today" | "mine">("today");
-  const [heatPeriod, setHeatPeriod] = useState<MarketData["period"]>("1D");
-  const [heatWeight, setHeatWeight] = useState<"equal" | "volume">("volume");
+  const [newsTab, setNewsTab] = useState<"personal" | "market">(saved?.newsTab ?? "personal");
+  const [earningsTab, setEarningsTab] = useState<"today" | "mine">(saved?.earningsTab ?? "today");
+  const [heatPeriod, setHeatPeriod] = useState<MarketData["period"]>(saved?.heatPeriod ?? "1D");
+  const [heatWeight, setHeatWeight] = useState<"equal" | "volume">(saved?.heatWeight ?? "volume");
   const [addOpen, setAddOpen] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
-  const [optionsSymbols, setOptionsSymbols] = useState<string[]>([]);
+  const filters = { newsTab, earningsTab, heatPeriod, heatWeight };
+  useEffect(() => {
+    const target = saved?.target;
+    const main = document.querySelector("main");
+    if (!main) return;
+    if (!target) {
+      main.scrollTop = 0;
+      return;
+    }
+    // Rows arrive asynchronously. Keep the heading as a fallback until the user interacts.
+    let last: HTMLElement | null = null;
+    const restore = () => {
+      const module = main.querySelector<HTMLElement>(`[data-return-module="${CSS.escape(target.module)}"]`);
+      const node = module?.querySelector<HTMLElement>(`[data-return-key="${CSS.escape(target.key)}"]`) ?? module?.querySelector("h2");
+      if (!node || node === last) return;
+      last = node;
+      node.focus({preventScroll:true});
+      node.scrollIntoView({block:"center"});
+    };
+    const observer = new MutationObserver(restore);
+    const frame = requestAnimationFrame(() => {
+      observer.observe(main, { childList: true, subtree: true });
+      restore();
+    });
+    const stop = () => { observer.disconnect(); cancelAnimationFrame(frame); };
+    const events = ["keydown", "pointerdown", "wheel", "touchstart"];
+    events.forEach(event => window.addEventListener(event, stop, true));
+    return () => {
+      stop();
+      events.forEach(event => window.removeEventListener(event, stop, true));
+    };
+  }, [saved]);
 
   useEffect(() => {
     try {
@@ -669,6 +719,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     30_000,
   );
 
+  const candidates = [...new Set([
+    ...p.watchlist,
+    ...portfolioSymbols.split(",").filter(Boolean),
+  ])];
+  const optionsSymbols = candidates.slice(0, 2);
   const optionsSymbolKey = optionsSymbols.join(",");
   const localeProfile: LocaleProfile = {
     locale: p.locale,
@@ -677,14 +732,6 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     currency: p.currency,
     privacy: p.privacy,
   };
-  useEffect(() => {
-    const candidates = [
-      ...p.watchlist,
-      ...(financeResource.data?.positions ?? []).map((pos) => pos.symbol),
-    ];
-    setOptionsSymbols([...new Set(candidates)].slice(0, 2));
-  }, [symbolKey, portfolioSymbols]);
-
   const optionsResource = useResource<OptionActivityResponse>(
     `dh:options:${optionsSymbolKey}`,
     (signal) => {
@@ -750,9 +797,18 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     return map;
   }, [dash, flatCells]);
 
+  const { layout, setLayout, separator } = useDashboardLayout();
   const watchRows = useMemo(
-    () => watchTargets(p.watchlist, dash?.watchlist),
-    [p.watchlist, dash],
+    () => {
+      const rows = watchTargets(p.watchlist, dash?.watchlist);
+      if (layout.sort === "none") return rows;
+      return [...rows].sort((a, b) => {
+        const x = a.row?.changePercent, y = b.row?.changePercent;
+        if (x == null || y == null) return Number(x == null) - Number(y == null);
+        return layout.sort === "ascending" ? x - y : y - x;
+      });
+    },
+    [p.watchlist, dash, layout.sort],
   );
   const [detailSymbol, setDetailSymbol] = useState("");
   const { currency: watchCurrency, common } = watchSummary(watchRows);
@@ -824,8 +880,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   function openSymbol(
     symbol: string,
     quote?: { feed?: string | null; source?: string | null; changePercent?: number | null },
+    target?: { module: string; key: string },
   ) {
     if (!symbol) return;
+    history.replaceState({ ...history.state, filters: { ...filters, target } }, "");
     openChart(go, symbol, {
       interval: "D",
       feed: quote?.feed ?? null,
@@ -929,7 +987,6 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       ? `${fmtTime(session.close, localeProfile)} ${zoneShort(session.close, p)}`
       : null;
 
-  const sectors = market?.sectors.filter(sector => sector.cells.length) ?? [];
   const universeGaps = market?.gaps.filter(gap => gap.area === "universe") ?? [];
   const missingUniverse = !flatCells.length && !marketResource.error && !marketResource.loading &&
     (market?.universe.configured === false || universeGaps.some(gap => gap.code === "unconfigured"));
@@ -940,8 +997,16 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     : missingUniverse ? "nicht verfügbar"
     : breadth?.reason ?? (marketPending ? "wird geladen …" : marketUnavailable ? "Abruf fehlgeschlagen" : "unbekannt");
   const heat = heatPeriods[heatPeriod];
-  const hasVolume = flatCells.some(cell => cell.volume !== null && cell.volume > 0);
-  const heatWeightLabel = hasVolume && heatWeight === "volume" ? "Volumen" : "Gleich gewichtet";
+  const hasVolume = flatCells.some(cell => hasHeatVolume(cell.volume));
+  const volumeWeighted = hasVolume && heatWeight === "volume";
+  const heatWeightLabel = volumeWeighted ? "Volumen" : "Gleich gewichtet";
+  const heatWeightDetail = volumeWeighted
+    ? "Kachelbreite je Zeile nach dem letzten Tagesvolumen im Sektor. Ohne Volumendaten gilt die Grundbreite."
+    : "Gleiche Kachelbreite je Zeile.";
+  const sectors = market?.sectors.filter(sector => sector.cells.length).map(sector => ({
+    ...sector,
+    weights: volumeWeighted ? heatVolumeWeights(sector.cells) : undefined,
+  })) ?? [];
   const hasHeat = !marketResource.loading && !marketResource.error &&
     flatCells.some(cell => Number.isFinite(cell.changePercent));
 
@@ -1328,7 +1393,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     <>
       <div className={`dh-heat ${expanded ? "dh-heat-expanded" : ""}`}
         role="group" aria-label={`Sektor-Heatmap · ${heat.label}`}
-        aria-description={`${heat.change} von −3 % bis +3 %. Gewichtung: ${heatWeightLabel}.`}>
+        aria-description={`${heat.change} von −3 % bis +3 %. Gewichtung: ${heatWeightLabel}. ${heatWeightDetail}`}>
         {sectors.map((sector) => (
           <section
             key={sector.sector}
@@ -1344,12 +1409,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </small>
             </header>
             <div className="dh-heat-tiles">
-              {sector.cells.map((cell) => {
+              {sector.cells.map((cell, index) => {
                 const value = Number.isFinite(cell.changePercent) ? cell.changePercent : null;
-                const weight =
-                  heatWeight === "volume" && cell.volume !== null && cell.volume > 0
-                    ? Math.max(1, Math.min(5, Math.log10(cell.volume + 10)))
-                    : 1;
+                const volume = hasHeatVolume(cell.volume)
+                  ? `Volumen ${fmtNumber(cell.volume, p.locale, 0)}`
+                  : "Volumen unbekannt";
                 return (
                   <button
                     key={cell.symbol}
@@ -1358,13 +1422,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     aria-description={`${heat.change} · ${heat.label}`}
                     style={{
                       background: heatColor(value),
-                      flexGrow: weight,
+                      flexGrow: sector.weights?.[index] ?? 1,
                       borderColor:
                         cell.symbol === p.watchlist[0]
                           ? "rgba(134,172,255,.75)"
                           : "transparent",
                     }}
-                    title={`${cell.name ?? cell.symbol} · ${value === null ? "keine Bewertung" : fmtSignedPercent(value, p.locale)} · Kurs ${cell.price === null ? "—" : fmtNumber(cell.price, p.locale, 2)}${cell.currency ? ` ${cell.currency}` : ""} · Quelle ${cell.source ?? "unbekannt"} · Stand ${cell.time ? fmtDate(cell.time, localeProfile) : "unbekannt"}${cell.delayed ? " · verzögert" : ""}`}
+                    title={`${cell.name ?? cell.symbol} · ${value === null ? "keine Bewertung" : fmtSignedPercent(value, p.locale)} · Kurs ${cell.price === null ? "—" : fmtNumber(cell.price, p.locale, 2)}${cell.currency ? ` ${cell.currency}` : ""} · Quelle ${cell.source ?? "unbekannt"} · Stand ${cell.time ? fmtDate(cell.time, localeProfile) : "unbekannt"}${cell.delayed ? " · verzögert" : ""}${volumeWeighted ? ` · ${volume}` : ""}`}
                     onClick={() =>
                       openChart(go, cell.symbol, {
                         interval: "D",
@@ -1399,6 +1463,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     </>
   );
 
+  const adjustable = visibility.watchlist && visibility.heatmap && showMarketCards && (visibility.events || visibility.earnings);
   const failures = [
     { name: "Dashboard", resource: dashboardResource },
     { name: "Markt", resource: marketResource },
@@ -1663,10 +1728,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         </section>
       )}
 
-      <div className="dh-main-grid">
+      <div className={`dh-main-grid${adjustable ? " dh-adjustable" : ""}`}
+        style={{ "--dh-columns": `minmax(0, ${layout.left}fr) 12px minmax(0, ${100 - layout.left - layout.right}fr) 12px minmax(0, ${layout.right}fr)` } as React.CSSProperties}>
         {visibility.watchlist && (
           <Card
-            title="Watchlist"
+            title="Watchlist" returnModule="watch"
             className="dh-watchlist"
             source={
               <span>
@@ -1721,7 +1787,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </Empty>
             ) : (
               <div className="dh-watch-scroll">
-                <table className="dh-table dh-watch-table">
+                <table className="dh-table dh-watch-table"><caption className="dh-sr">Watchlist</caption>
                   <thead>
                     <tr>
                       <th scope="col">Symbol</th>
@@ -1730,7 +1796,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                         Kurs
                         {watchCurrency ? ` · ${watchCurrency}` : ""}
                       </th>
-                      <th scope="col">Heute</th>
+                      <th scope="col" aria-sort={layout.sort}>
+                        <button className="dh-sort" aria-label="Heute: nach Tagesänderung sortieren"
+                          title="Tagesänderung: absteigend, aufsteigend, eigene Reihenfolge"
+                          onClick={() => setLayout({ ...layout, sort: layout.sort === "none" ? "descending" : layout.sort === "descending" ? "ascending" : "none" })}>
+                          Heute {layout.sort === "none" ? <ArrowUpDown /> : layout.sort === "ascending" ? <ArrowUp /> : <ArrowDown />}
+                        </button>
+                      </th>
                       <th scope="col">
                         <span className="dh-sr">Entfernen</span>
                       </th>
@@ -1746,20 +1818,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                           className="dh-watch-row"
                           onFocus={() => setDetailSymbol(symbol)}
                           onBlur={() => setDetailSymbol("")}
-                          onClick={() => openSymbol(symbol, row)}
+                          onClick={() => openSymbol(symbol, row, { module: "watch", key: symbol })}
                         >
-                          <td>
+                          <td role="rowheader">
                             <button
                               type="button"
-                              className="dh-symbol-link"
+                              className="dh-symbol-link" data-return-key={symbol}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                openSymbol(symbol, row);
+                                openSymbol(symbol, row, { module: "watch", key: symbol });
                               }}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter") {
                                   event.preventDefault();
-                                  openSymbol(symbol, row);
+                                  openSymbol(symbol, row, { module: "watch", key: symbol });
                                 }
                               }}
                               aria-description={source}
@@ -1840,6 +1912,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           </Card>
         )}
 
+        {adjustable && separator("left")}
         {visibility.heatmap && showMarketCards && (
           <Card
             title="Sektor-Heatmap"
@@ -1863,7 +1936,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       className="dh-chip"
                       aria-label={`Gewichtung: ${heatWeightLabel}`}
                       disabled={!hasVolume}
-                      title={hasVolume ? "Flächengröße nach Volumen oder gleichmäßig" : "Keine Volumendaten verfügbar"}
+                      title={hasVolume ? `Gewichtung wechseln. ${heatWeightDetail}` : "Keine Volumendaten verfügbar"}
                       onClick={() => setHeatWeight(heatWeight === "volume" ? "equal" : "volume")}
                     >
                       <Layers aria-hidden="true" /> {heatWeightLabel}
@@ -1894,6 +1967,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           </Card>
         )}
 
+        {adjustable && separator("right")}
         {(visibility.events || visibility.earnings) && <div className="dh-side-stack">
           {visibility.events && (
             <Card
@@ -1967,13 +2041,13 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
 
           {visibility.earnings && (
             <Card
-              title="Earnings"
+              title="Earnings" returnModule="earnings"
+              panel={panelProps("earnings", earningsTab)}
               subtitle={
                 <span className="dh-tabs" role="tablist" aria-label="Earnings-Ansicht">
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={earningsTab === "today"}
+                    {...tabProps("earnings", "today", earningsTab)}
                     className={earningsTab === "today" ? "dh-tab-active" : ""}
                     onClick={() => setEarningsTab("today")}
                   >
@@ -1981,8 +2055,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   </button>
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={earningsTab === "mine"}
+                    {...tabProps("earnings", "mine", earningsTab)}
                     className={earningsTab === "mine" ? "dh-tab-active" : ""}
                     onClick={() => setEarningsTab("mine")}
                   >
@@ -2013,7 +2086,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                               <button
                                 type="button"
                                 className="dh-event-title"
-                                onClick={() => openSymbol(event.symbol)}
+                                data-return-key={event.symbol}
+                                onClick={() => openSymbol(event.symbol, undefined, {module: "earnings", key: event.symbol})}
                               >
                                 {event.symbol}
                               </button>
@@ -2103,7 +2177,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   ) : oppsResource.data?.gaps[0] ? (
                     <GapEmpty
                       gap={oppsResource.data.gaps[0]}
-                      fallback="Für Chancen fehlt eine erreichbare Datenquelle. Richte sie in den Datenquellen ein."
+                      fallback="Für Chancen fehlt eine erreichbare Datenquelle."
                       onSetup={() => go("D20")}
                     />
                   ) : (
@@ -2111,7 +2185,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   )
                 ) : (
                   <div className="dh-table-scroll dh-scroll-tall">
-                    <table className="dh-table dh-opps-table">
+                    <table className="dh-table dh-opps-table"><caption className="dh-sr">Chancen</caption>
                       <thead>
                         <tr>
                           <th scope="col">Symbol</th>
@@ -2169,12 +2243,12 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           {visibility.news && (
             <Card
               title="Nachrichten"
+              panel={panelProps("news", newsTab)}
               subtitle={
                 <span className="dh-tabs" role="tablist" aria-label="Nachrichtenfilter">
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={newsTab === "personal"}
+                    {...tabProps("news", "personal", newsTab)}
                     className={newsTab === "personal" ? "dh-tab-active" : ""}
                     onClick={() => setNewsTab("personal")}
                   >
@@ -2182,8 +2256,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   </button>
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={newsTab === "market"}
+                    {...tabProps("news", "market", newsTab)}
                     className={newsTab === "market" ? "dh-tab-active" : ""}
                     onClick={() => setNewsTab("market")}
                   >
@@ -2319,8 +2392,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         <div className="dh-two-grid">
           {visibility.options && (
             <Card
-              title="Optionsaktivität (geschätzt)"
-              subtitle="Kettensnapshot · keine Tick-Handelsdaten"
+              title="Optionsaktivität (geschätzt)" returnModule="options"
+              subtitle={`${optionsSymbols.length} von ${candidates.length} Basiswerten angefragt: ${optionsSymbolKey || "keine"}. Erste zwei eindeutige Titel aus Watchlist, dann Depot. Andere Basiswerte unter „Optionen öffnen“.`}
               actions={
                 <button
                   type="button"
@@ -2336,7 +2409,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   <span>
                     Schätzung aus Kettensnapshot: Volumen × Preis (Mark oder
                     Letzter) × Multiplikator, kein Tick-Handel ·{" "}
-                    {optionsSymbolKey || "keine Symbole"}
+                    Erfolgreiche Ketten: {optionsResource.data.successfulSymbols?.join(", ") ||
+                      (optionsResource.data.successfulSymbols || !optionsSymbols.length ? "keine" : "unbekannt")} ·
+                    Angezeigt: {optionsResource.data.items.length} Kontrakte ({[...new Set(optionsResource.data.items.map(item => item.symbol))].join(", ") || "keine Treffer"})
                     {optionsResource.data.gaps.length
                       ? ` · ${fmtCount(optionsResource.data.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}
@@ -2356,14 +2431,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     gap={optionsResource.data?.gaps[0]}
                     fallback={
                       optionsResource.data?.gaps[0]?.code === "unconfigured"
-                        ? "Für Optionsdaten fehlt eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                        : "Keine Optionsdaten für die aktuellen Watchlist- oder Depot-Symbole verfügbar."
+                        ? "Für Optionsdaten fehlt eine erreichbare Quelle."
+                        : "Keine Treffer für die angefragten Basiswerte."
                     }
                     onSetup={() => go("D20")}
                   />
                 ) : (
                   <div className="dh-table-scroll dh-scroll-tall">
-                    <table className="dh-table dh-options-table">
+                    <table className="dh-table dh-options-table"><caption className="dh-sr">Optionsaktivität · geschätztes Prämienvolumen</caption>
                       <thead>
                         <tr>
                           <th scope="col">Symbol</th>
@@ -2379,8 +2454,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                             key={item.id}
                             symbol={item.symbol}
                             contract={item.contract}
+                            returnKey={item.id}
                             title={optionActivityTooltip(item, p.locale)}
-                            onOpen={() => openSymbol(item.symbol)}
+                            onOpen={() => openSymbol(item.symbol, undefined, {module: "options", key: item.id})}
                           >
                             <td>{item.contract}</td>
                             <td>{formatExpiry(item.expiration)}</td>
@@ -2430,7 +2506,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     empty="Keine Termine im abgefragten Zeitraum." />
                 ) : (
                   <div className="dh-table-scroll dh-calendar-scroll">
-                    <table className="dh-table dh-calendar-table">
+                    <table className="dh-table dh-calendar-table"><caption className="dh-sr">Konjunktur · UTC</caption>
                       <thead>
                         <tr>
                           <th scope="col">Tag</th>
@@ -2443,7 +2519,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                         {calendarEvents.map((event) => (
                           <tr key={event.id}>
                             <td>{weekdayShort(event, p)}</td>
-                            <td>
+                            <td role="rowheader">
                               <span title={`${event.title} · Quelle ${event.source}${event.country ? ` · ${event.country}` : ""}`}>
                                 {event.title}
                               </span>
@@ -2477,9 +2553,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       {missingSources.length > 0 && (
         <aside className="dh-missing-sources" aria-label="Fehlende Datenquellen">
           <span>Fehlende Datenquellen: {missingSources.join(" · ")}</span>
-          <button type="button" className="dh-link" onClick={() => go("D20")}>
-            Datenquellen prüfen <ArrowRight aria-hidden="true" />
-          </button>
+          {missingUniverse && marketModules.length > 0 && <button className="dh-link" onClick={() => openGuide(go, "insights-universe", "Dashboard", filters)}>Anleitung: Marktuniversum</button>}
+          {calendarModules.length > 0 && <button className="dh-link" onClick={() => openGuide(go, "insights-calendar", "Dashboard", filters)}>Anleitung: Kalender</button>}
+          {visibility.news && newsCoverage === "unconfigured" && <button className="dh-link" onClick={() => openGuide(go, "insights-news", "Dashboard", filters)}>Anleitung: Nachrichten</button>}
+          {earningsTab === "mine" && earningsCoverage === "unconfigured" && <button className="dh-link" onClick={() => go("D20")}>Companion prüfen</button>}
         </aside>
       )}
 
@@ -2508,7 +2585,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               <Loading label="Depot wird geladen …" />
             ) : portfolioPositions.length > 0 ? (
               <div className="dh-table-scroll dh-scroll-tall">
-                <table className="dh-table dh-depot-table">
+                <table className="dh-table dh-depot-table"><caption className="dh-sr">Mein Depot · offene Positionen</caption>
                   <thead>
                     <tr>
                       <th scope="col">Symbol</th>
@@ -2520,7 +2597,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   <tbody>
                     {portfolioPositions.map((pos) => (
                       <tr key={pos.symbol}>
-                        <td>
+                        <td role="rowheader">
                           <strong className="dh-sym">{pos.symbol}</strong>
                         </td>
                         <td className="dh-num">
@@ -2617,7 +2694,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           <div className="dh-modal-actions">
             <Button
               type="button"
-              onClick={() => setVisibility(DEFAULT_VISIBILITY)}
+              onClick={() => { setVisibility(DEFAULT_VISIBILITY); setLayout(defaultLayout); }}
             >
               Standard wiederherstellen
             </Button>
@@ -2758,7 +2835,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 className="primary"
                 onClick={() => go("D20")}
               >
-                In Datenquellen einrichten
+                Datenquellen prüfen
               </Button>
               <Button type="button" onClick={() => setMoreOpen(false)}>
                 Schließen
@@ -2815,8 +2892,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               <span className="dh-tabs" role="tablist" aria-label="Earnings-Ansicht">
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={earningsTab === "today"}
+                  {...tabProps("all-earnings", "today", earningsTab)}
                   className={earningsTab === "today" ? "dh-tab-active" : ""}
                   onClick={() => setEarningsTab("today")}
                 >
@@ -2824,8 +2900,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={earningsTab === "mine"}
+                  {...tabProps("all-earnings", "mine", earningsTab)}
                   className={earningsTab === "mine" ? "dh-tab-active" : ""}
                   onClick={() => setEarningsTab("mine")}
                 >
@@ -2834,6 +2909,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </span>
               <span className="dh-foot-meta">{earningsFooter}</span>
             </div>
+            <div {...panelProps("all-earnings", earningsTab)}>
             {activeEarningsEvents.length === 0 ? (
               earningsEmpty
             ) : (
@@ -2856,7 +2932,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                             className="dh-event-title"
                             onClick={() => {
                               setEarningsOpen(false);
-                              openSymbol(event.symbol);
+                              openSymbol(event.symbol, undefined, {module: "earnings", key: event.symbol});
                             }}
                           >
                             {event.symbol}
@@ -2886,6 +2962,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 })}
               </ul>
             )}
+            </div>
           </div>
         </Modal>
       )}
@@ -3069,7 +3146,7 @@ function MoversCard({
           <Empty>Keine {title} unter den ausgewerteten Titeln.</Empty>
         ) : (
           <div className="dh-table-scroll">
-            <table className="dh-table dh-movers-table">
+            <table className="dh-table dh-movers-table"><caption className="dh-sr">{title} · heute</caption>
               <thead>
                 <tr>
                   <th scope="col">Symbol</th>

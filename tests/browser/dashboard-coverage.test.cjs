@@ -48,7 +48,9 @@ async function dashboard(t, mode, hidden = {}) {
         today:{orders:[],risks:[],alerts:[],feedFailures:[]},
         sources:[{...source,configured:true,ok:true,asOf:time,role:"Earnings-Termine"}],
         earnings:[], marketEarnings:mode === "unknown" ? undefined : {
-          ...source, source:absent ? "Earnings heute" : source.name, events:[],gaps:gaps("earnings"),
+          ...source, source:absent ? "Earnings heute" : source.name, events:[],
+          gaps:mode === "mixedEarnings"
+            ? [{area:"earnings",code:"unavailable",message:"HTTP 503"}] : gaps("earnings"),
         }});
       if (name === "news") {
         const personal = !searchParams.has("scope");
@@ -63,7 +65,9 @@ async function dashboard(t, mode, hidden = {}) {
       if (name === "market") {
         const changes = {"1D":1,"1W":5,"1M":21};
         const cells = ["ABC","XYZ","FLAT"].map((symbol,i) => ({
-          symbol,time,price:100,volume:mode === "noVolume" ? null : i ? 100 : 100000,currency:"EUR",source:"Test",
+          symbol,time,price:100,
+          volume:mode === "noVolume" || (mode === "mixedVolume" && i === 2) ? null : i ? 200000 : 10000000,
+          currency:"EUR",source:"Test",
           changePercent:mode === "unpriced" ? null : changes[period]*(1-i),dailyChangePercent:1-i,
         }));
         const populated = covered && mode !== "empty";
@@ -153,11 +157,39 @@ test("D00: empty periods have no scale or enlargement; daily movers remain indep
   assert.equal(await card(page,"Verlierer").locator("tbody tr").count(), 1);
 });
 
+test("D00: high volumes widen tiles visibly, with a readable fallback for missing volume", async t => {
+  const page = await dashboard(t, "full");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const heat = card(page, "Sektor-Heatmap");
+  const widths = async group => {
+    const tiles = group.locator(".dh-heat-tile");
+    await tiles.nth(2).waitFor();
+    return tiles.evaluateAll(els => els.map(el => el.getBoundingClientRect().width));
+  };
+  const [big, small, same] = await widths(heat);
+  assert.ok(big > small * 1.2, `Volumengewichtung: ${big} vs. ${small}`);
+  assert.ok(Math.abs(small - same) < 1);
+  await heat.getByRole("button", {name:"Heatmap vergrößern"}).click();
+  const [expandedBig, expandedSmall] = await widths(page.getByRole("dialog"));
+  assert.ok(expandedBig > expandedSmall * 1.2);
+  await page.keyboard.press("Escape");
+  await heat.getByRole("button", {name:"Gewichtung: Volumen"}).click();
+  const equal = await widths(heat);
+  assert.ok(Math.max(...equal) - Math.min(...equal) < 1);
+
+  await page.evaluate(() => window.show("mixedVolume"));
+  await heat.getByRole("group", {name:"Sektor-Heatmap · 1 Tag"}).waitFor();
+  const [, known, missing] = await widths(heat);
+  assert.ok(missing >= 52 && Math.abs(known - missing) < 1);
+  assert.match(await heat.getByRole("group").getAttribute("aria-description"), /Ohne Volumendaten.*Grundbreite/);
+  assert.match(await heat.locator(".dh-heat-tile").last().getAttribute("title"), /Volumen unbekannt/);
+});
+
 test("D00: absent shared prerequisites collapse once, preserve personal tabs and visibility", async t => {
   const page = await dashboard(t, "missing");
   const hint = page.getByRole("complementary", {name:"Fehlende Datenquellen"});
   const mood = page.locator(".dh-metric-sentiment");
-  await hint.getByText(/Marktuniversum/).waitFor();
+  await hint.getByText(/Fehlende Datenquellen: Marktuniversum/).waitFor();
   assert.match(await hint.innerText(), /Sektor-Heatmap.*Gewinner und Verlierer.*Konjunktur/);
   assert.equal(await page.locator(".dh-heatmap,.dh-breadth-bar,.dh-movers-table").count(), 0);
   assert.equal((await mood.innerText()).match(/Marktstimmung/g).length, 1);
@@ -169,7 +201,7 @@ test("D00: absent shared prerequisites collapse once, preserve personal tabs and
   assert.match(await hint.innerText(), /Nachrichtenquelle/);
   await page.getByRole("tab",{name:"Meine Earnings"}).click();
   await card(page,"Earnings").getByText(/0 kommende Termine/).waitFor();
-  await hint.getByRole("button").click();
+  await hint.getByRole("button", {name:"Anleitung: Marktuniversum"}).click();
   assert.equal(await page.evaluate(() => window.target), "D20");
   await page.getByRole("button",{name:"Dashboard anpassen"}).click();
   const toggle = page.getByRole("checkbox",{name:/Sektor-Heatmap/});
@@ -212,6 +244,9 @@ test("D00: distinguish pending, unknown, partial, source failure, HTTP error and
       assert.equal(await error.count(), 0);
     }
   }
+  await page.evaluate(() => window.show("mixedEarnings"));
+  await earnings.getByText(/Abdeckung unvollständig/).waitFor();
+  assert.doesNotMatch(await earnings.innerText(), /0 Termine|Quelle konnte nicht/);
   await page.evaluate(() => window.show("full"));
   await earnings.getByText(/0 Termine heute · Quelle Testquelle/).waitFor();
   await calendar.getByText(/Keine Termine im abgefragten Zeitraum/).waitFor();

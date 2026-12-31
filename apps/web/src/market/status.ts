@@ -28,6 +28,7 @@ type LogEvent = (event: {
  */
 export class MarketStatusStore {
   private entries = new Map<string, TickerFeedState>();
+  private series = new Map<string, TickerFeedState>();
   private listeners = new Set<() => void>();
 
   constructor(private readonly logEvent: LogEvent = postFeedEvent) {}
@@ -43,7 +44,12 @@ export class MarketStatusStore {
     return this.entries.get(symbol.toUpperCase());
   }
 
+  getSeries(symbol: string, interval: string) {
+    return this.series.get(`${symbol.toUpperCase()}|${interval}`);
+  }
+
   private set(symbol: string, next: TickerFeedState): void {
+    this.series.set(`${symbol.toUpperCase()}|${next.interval}`, next);
     const copy = new Map(this.entries);
     copy.set(symbol.toUpperCase(), next);
     this.entries = copy;

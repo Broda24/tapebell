@@ -136,7 +136,7 @@ test("Settings: all nine targets keep focus and selection across columns, zoom a
 test("Page menu and palette: reachable routes, exact aliases and delayed symbols", async (t) => {
   const page = await shell(t);
   const menu = page.locator(".page-switch");
-  for (const width of [1366, 1024, 390]) {
+  for (const width of [1366, 1024, 800, 390]) {
     await page.setViewportSize({ width, height: 800 });
     for (const route of [
       "charts",

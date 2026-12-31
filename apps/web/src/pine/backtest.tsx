@@ -617,7 +617,9 @@ function EquityDrawdown({
   );
 }
 
-export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
+export function PineBacktest({ p, go, symbol: activeSymbol }: FeatureProps) {
+  const [listAttempt, retryList] = useState(0);
+  const [listState, setListState] = useState<"loading" | "empty" | "indicators" | "ready">("loading");
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [scriptDetail, setScriptDetail] = useState<ScriptDetail | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -717,20 +719,33 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
 
   useEffect(() => {
     mountedRef.current = true;
+    const savedController = new AbortController();
+    void refreshSaved(savedController.signal);
+    return () => {
+      mountedRef.current = false;
+      savedController.abort();
+      barsAbortRef.current?.abort();
+      jobTokenRef.current++;
+      clientRef.current?.dispose();
+      clientRef.current = null;
+    };
+  }, [refreshSaved]);
+
+  useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
         const response = await pineScriptsApi.list(controller.signal);
         if (controller.signal.aborted || !mountedRef.current) return;
-        setScripts(response.scripts);
-        const preferred =
-          response.scripts.find((entry) => !entry.archived) ??
-          response.scripts[0];
+        const strategies = response.scripts.filter(entry => entry.kind === "strategy");
+        setScripts(strategies);
+        setListState(strategies.length ? "ready" : response.scripts.length ? "indicators" : "empty");
+        const preferred = strategies.find(entry => !entry.archived) ?? strategies[0];
         if (preferred) void loadScript(preferred.id);
-        else
-          setScriptError(
-            "Keine gespeicherten Skripte. Lege zuerst im Pine Studio eine Strategie an.",
-          );
+        else {
+          setSelectedId("");
+          setScriptDetail(null);
+        }
       } catch (err) {
         if (!controller.signal.aborted && mountedRef.current)
           setScriptError(
@@ -738,18 +753,8 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
           );
       }
     })();
-    const savedController = new AbortController();
-    void refreshSaved(savedController.signal);
-    return () => {
-      mountedRef.current = false;
-      controller.abort();
-      savedController.abort();
-      barsAbortRef.current?.abort();
-      jobTokenRef.current++;
-      clientRef.current?.dispose();
-      clientRef.current = null;
-    };
-  }, [loadScript, refreshSaved]);
+    return () => controller.abort();
+  }, [loadScript, listAttempt]);
 
   useEffect(() => {
     if (!validSymbol) {
@@ -1043,11 +1048,11 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
               <div className="pine-bt-empty">
                 <div className="pine-empty">
                   <FlaskConical />
-                  <p>
-                    Noch kein Bericht. Wähle rechts ein strategy()-Skript, prüfe
-                    Zeitraum und Parameter und starte den Backtest. Fehlende
-                    Daten werden als Fehler gemeldet.
-                  </p>
+                  <p>{scriptError ? "Skripte konnten nicht geladen werden." : listState === "loading"
+                    ? "Skripte werden geladen …" : listState === "ready"
+                    ? "Noch kein Bericht. Wähle rechts eine Strategie, prüfe Zeitraum und Parameter und starte den Backtest."
+                    : listState === "indicators" ? "Nur Indikatoren vorhanden. Für einen Backtest brauchst du ein strategy()-Skript."
+                    : "Noch keine Strategie gespeichert."}</p>
                 </div>
                 <div className="pine-bt-empty-grid" aria-hidden="true">
                   <div>
@@ -1212,7 +1217,15 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
             {scriptError && (
               <div className="pine-error-box" role="alert">
                 {scriptError}
+                <Button onClick={() => {
+                  setScriptError("");
+                  setListState("loading");
+                  retryList(n => n + 1);
+                }}>Erneut versuchen</Button>
               </div>
+            )}
+            {!scriptError && (listState === "empty" || listState === "indicators") && (
+              <Button onClick={() => go("D18")}>Strategie im Pine Studio erstellen</Button>
             )}
             <label className="pine-field">
               <span>Strategieskript</span>
@@ -1222,7 +1235,7 @@ export function PineBacktest({ p, symbol: activeSymbol }: FeatureProps) {
                 disabled={busy || !scripts.length}
                 aria-label="Strategieskript"
               >
-                {!scripts.length && <option value="">Keine Skripte</option>}
+                {!scripts.length && <option value="">Keine Strategie</option>}
                 {scripts.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name} (

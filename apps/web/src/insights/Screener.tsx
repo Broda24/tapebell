@@ -334,7 +334,7 @@ function MetricValue({
   return <>{fmtNumber(value, locale, 2)}</>;
 }
 
-function ScreenerResults({
+export function ScreenerResults({
   result,
   running,
   progress,
@@ -554,7 +554,7 @@ function ScreenerResults({
           </EmptyState>
         )}
         {result && result.rows.length > 0 && (
-          <div className="insights-table-scroll">
+          <div className="insights-table-scroll screener-results" role="region" aria-label="Treffer horizontal und vertikal scrollen" tabIndex={0}>
             <table className="insights-table insights-screener-table">
               <thead>
                 <tr>

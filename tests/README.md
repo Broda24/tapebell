@@ -3,7 +3,20 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.14
+## Regressionstests 0.9.9 bis 0.9.15
+
+Für 0.9.15 prüft `insights-market-periods` die Kursbasis der Tages-, Wochen-
+und Monatsrenditen. `dashboard-coverage`, `dashboard-data` und
+`insights-audit-earnings` prüfen die Volumengewichtung, unvollständige
+Earnings-Abfragen und das Kalenderlimit.
+
+`browser/chart-grid` prüft mit echtem Vela und isolierter IndexedDB das
+Wiederöffnen gekoppelter Zellen, Listener-Abbau und angedockte Werkzeuge.
+`browser/guide-screener` prüft Dienstanleitungen und die fixierte Symbolspalte.
+`browser/pine-states` simuliert Benachrichtigungsrechte, Replay und Skriptlisten.
+`browser/dashboard` prüft zusätzlich Verlauf, Tastatur, Spaltenbreiten und
+Optionsabdeckung. `options-coverage.test.ts` trennt erfolgreiche Ketten ohne
+Treffer von fehlgeschlagenen Abrufen mit einem lokalen Fetch-Stub.
 
 Für 0.9.14 prüfen `dashboard-coverage` sowie `dashboard-data` und
 `insights-audit-earnings` Perioden- und Abdeckungszustände. Die aktualisierten

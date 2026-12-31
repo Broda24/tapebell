@@ -652,6 +652,7 @@ export type OptionActivityItem = {
 export type OptionActivityResponse = {
   generatedAt: number;
   basis: "option-chain-snapshot";
+  successfulSymbols?: string[];
   items: OptionActivityItem[];
   gaps: Gap[];
   sources: SourceStatus[];
