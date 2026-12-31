@@ -632,7 +632,6 @@ export async function buildDashboard(
   );
   let earningsOk = false;
   let earningsConfigured = false;
-  const withoutUpcoming: string[] = [];
   if (selectedEarningsSymbols.length) {
     const results = await mapWithConcurrency(
       selectedEarningsSymbols,
@@ -646,7 +645,6 @@ export async function buildDashboard(
       if (result.ok) {
         earningsOk = true;
         const next = upcomingEarnings(result.events, now, zone).slice(0, 2);
-        if (!next.length) withoutUpcoming.push(requestedSymbol);
         for (const event of next)
           earnings.push({
             ...event,
@@ -655,13 +653,6 @@ export async function buildDashboard(
       }
       for (const gap of result.gaps)
         diag.gap(gap.area, gap.code, gap.message, gap.symbols);
-    }
-    if (withoutUpcoming.length && earningsOk) {
-      diag.gap(
-        "earnings",
-        "partial",
-        `Keine kommenden Earnings-Termine geliefert für: ${withoutUpcoming.join(", ")}.`,
-      );
     }
   }
   diag.source({
@@ -692,6 +683,8 @@ export async function buildDashboard(
     zone,
     universe: {
       configured: universe.configured,
+      complete: universe.complete,
+      gapCode: universe.gapCode,
       entries: universe.entries.map((entry) => ({
         symbol: entry.symbol,
         name: entry.name,

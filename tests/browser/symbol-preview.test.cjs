@@ -105,6 +105,7 @@ for (const size of [2, 100]) {
       assert.equal(await input.getAttribute("aria-invalid"), "true");
       const error = page.locator("#" + await input.getAttribute("aria-describedby"));
       assert.match(await error.innerText(), /Tickerformat/);
+      assert.equal(await page.locator(".market-detail-head").count(), 0);
       assert.deepEqual(await page.evaluate(() => window.reads), expected);
       for (const ticker of ["NVDA", "MSFT"]) {
         await input.fill(ticker.toLowerCase());
@@ -120,9 +121,18 @@ for (const size of [2, 100]) {
       }
     }
     assert.deepEqual(await page.evaluate(() => [window.list,window.commits,window.writes]), [list,[],[]]);
-    await page.getByRole("button", {name:"Zur Watchlist",exact:true}).click();
+    const add = page.getByRole("button", {name:"Zur Watchlist",exact:true});
+    await add.press("Enter");
     if (size === 100) {
-      await page.getByText(/Watchlist ist voll/).waitFor();
+      const notice = page.getByRole("alert").filter({hasText:/Watchlist ist voll/});
+      await notice.waitFor();
+      assert.equal(await add.getAttribute("aria-describedby"), await notice.getAttribute("id"));
+      assert.match(await notice.innerText(), /MSFT:.*100 Symbole/);
+      await input.fill("??");
+      assert.equal(await notice.count(), 0);
+      await input.press("Enter");
+      assert.equal(await input.getAttribute("aria-invalid"), "true");
+      assert.deepEqual(await page.evaluate(() => window.list), list);
       assert.deepEqual(await page.evaluate(() => window.commits), []);
     } else {
       await page.getByText(/lokalen Watchlist hinzugefügt/).waitFor();

@@ -42,7 +42,9 @@ import {
   type LocaleProfile,
 } from "./format";
 import { ErrorNote, Loading, useResource } from "./shared";
-import { benchmarkInfo, tradingStatus, watchSummary, watchTargets } from "./dashboardView";
+import {
+  benchmarkInfo, heatPeriods, listCoverage, refreshNote, sentimentView, tradingStatus, watchSummary, watchTargets,
+} from "./dashboardView";
 import type {
   CalendarResponse,
   DashboardData,
@@ -396,6 +398,22 @@ function Empty({ children }: { children: ReactNode }) {
   return <div className="dh-empty">{children}</div>;
 }
 
+function ListNotice({ state, empty, retry }: {
+  state: ReturnType<typeof listCoverage>;
+  empty: string;
+  retry: () => void;
+}) {
+  if (state === "loading") return <Loading label="Daten werden geladen …" />;
+  if (state === "error")
+    return <ErrorNote message="Die Quelle konnte nicht abgefragt werden." onRetry={retry} />;
+  return <Empty>{{
+    covered: empty,
+    partial: "Abdeckung unvollständig. Keine Einträge im geprüften Teil.",
+    unconfigured: "Keine Quelle eingerichtet.",
+    unknown: "Abdeckung unbekannt.",
+  }[state]}</Empty>;
+}
+
 function GapEmpty({
   gap,
   fallback,
@@ -520,7 +538,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const [depotOpen, setDepotOpen] = useState(false);
   const [newsTab, setNewsTab] = useState<"personal" | "market">("personal");
   const [earningsTab, setEarningsTab] = useState<"today" | "mine">("today");
-  const [heatPeriod, setHeatPeriod] = useState<"1D" | "1W" | "1M">("1D");
+  const [heatPeriod, setHeatPeriod] = useState<MarketData["period"]>("1D");
   const [heatWeight, setHeatWeight] = useState<"equal" | "volume">("volume");
   const [addOpen, setAddOpen] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
@@ -555,17 +573,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
 
   const marketResource = useResource<MarketData>(
     `dh:market:${symbolKey}|${p.market}|${heatPeriod}`,
-    (signal) => {
+    async (signal) => {
       const query = new URLSearchParams({
         symbols: symbolKey,
         period: heatPeriod,
         market: p.market,
       });
-      return api<MarketData>(
+      const result = await api<MarketData>(
         `insights/market?${query.toString()}`,
         undefined,
         signal,
       );
+      if (result.period !== heatPeriod || (result.comparison && result.comparison.period !== heatPeriod))
+        throw new Error("Die Marktdaten passen nicht zum gewählten Zeitraum.");
+      return result;
     },
     32_000,
   );
@@ -725,7 +746,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     const map = new Map<string, number | null>();
     for (const row of dash?.watchlist ?? []) map.set(row.symbol, row.changePercent);
     for (const cell of flatCells)
-      map.set(cell.symbol, cell.dailyChangePercent ?? cell.changePercent);
+      if (cell.dailyChangePercent != null) map.set(cell.symbol, cell.dailyChangePercent);
     return map;
   }, [dash, flatCells]);
 
@@ -877,8 +898,18 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         .find((point) => point.portfolio !== null)?.portfolio ?? null
     : null;
 
-  const sentiment = market?.sentiment ?? dash?.sentiment;
-  const breadth = sentiment?.components.breadth;
+  const marketSentiment = marketResource.error ? undefined : market?.sentiment;
+  const dashboardSentiment = dashboardResource.error ? undefined : dash?.sentiment;
+  const sentiment = marketSentiment?.basis === "unavailable" && dashboardSentiment
+    ? dashboardSentiment : marketSentiment ?? dashboardSentiment;
+  const mood = sentimentView(sentiment);
+  const marketPending = marketResource.loading || dashboardResource.loading;
+  const marketUnavailable = marketResource.error || dashboardResource.error;
+  const moodFallback = marketPending ? "Wird geladen …"
+    : marketUnavailable ? "Abruf fehlgeschlagen" : "Nicht verfügbar";
+  const breadth = marketSentiment?.components.breadth.available
+    ? marketSentiment.components.breadth
+    : dashboardSentiment?.components.breadth ?? marketSentiment?.components.breadth;
   const breadthTotal =
     breadth && breadth.available
       ? breadth.advancers + breadth.decliners + breadth.unchanged
@@ -898,7 +929,21 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       ? `${fmtTime(session.close, localeProfile)} ${zoneShort(session.close, p)}`
       : null;
 
-  const sectors = market?.sectors ?? [];
+  const sectors = market?.sectors.filter(sector => sector.cells.length) ?? [];
+  const universeGaps = market?.gaps.filter(gap => gap.area === "universe") ?? [];
+  const missingUniverse = !flatCells.length && !marketResource.error && !marketResource.loading &&
+    (market?.universe.configured === false || universeGaps.some(gap => gap.code === "unconfigured"));
+  const failedUniverse = !flatCells.length && !marketResource.error && !marketResource.loading &&
+    universeGaps.some(gap => ["timeout", "unavailable", "invalid_response"].includes(gap.code));
+  const showMarketCards = !missingUniverse && !failedUniverse;
+  const breadthFallback = failedUniverse ? "Abruf fehlgeschlagen"
+    : missingUniverse ? "nicht verfügbar"
+    : breadth?.reason ?? (marketPending ? "wird geladen …" : marketUnavailable ? "Abruf fehlgeschlagen" : "unbekannt");
+  const heat = heatPeriods[heatPeriod];
+  const hasVolume = flatCells.some(cell => cell.volume !== null && cell.volume > 0);
+  const heatWeightLabel = hasVolume && heatWeight === "volume" ? "Volumen" : "Gleich gewichtet";
+  const hasHeat = !marketResource.loading && !marketResource.error &&
+    flatCells.some(cell => Number.isFinite(cell.changePercent));
 
   // Today's relevant events (alarms, risks, open orders, today's earnings).
   // Technical feed failures stay in diagnostics instead of becoming user events.
@@ -1015,10 +1060,80 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const myEarningsEvents = dash?.earnings ?? [];
   const activeEarningsEvents =
     earningsTab === "today" ? marketEarningsEvents : myEarningsEvents;
-  const activeEarningsGaps =
-    earningsTab === "today"
-      ? (marketEarnings?.gaps ?? [])
-      : (dash?.gaps.filter((gap) => gap.area === "earnings") ?? []);
+  const todaySource = marketEarnings && {
+    name: marketEarnings.source,
+    configured: marketEarnings.configured,
+    ok: marketEarnings.configured && Number.isFinite(marketEarnings.asOf),
+    asOf: marketEarnings.asOf,
+  };
+  const personalSource = dash?.sources.find(source => source.role === "Earnings-Termine");
+  const earningsSource = earningsTab === "today" ? todaySource : personalSource;
+  const todayCoverage = listCoverage(dashboardResource, todaySource, marketEarnings?.gaps ?? [], marketEarnings?.events);
+  const earningsCoverage = earningsTab === "today" ? todayCoverage :
+    listCoverage(dashboardResource, personalSource, dash?.gaps.filter(gap => gap.area === "earnings") ?? [], dash?.earnings);
+  const calendar = calendarResource.data;
+  const calendarSource = calendar?.sources.find(source => source.role === "Makrokalender");
+  const calendarCoverage = listCoverage(calendarResource, calendarSource,
+    calendar?.gaps.filter(gap => gap.area === "calendar") ?? [], calendar?.events);
+  const showCalendar = visibility.calendar && calendarCoverage !== "unconfigured";
+  const newsCoverage = listCoverage(activeNewsResource, activeNewsData?.source, activeNewsGaps,
+    activeNewsData?.items && displayedNews);
+  const noPersonalSymbols = !symbolKey && !portfolioSymbols && !financeResource.loading &&
+    !financeResource.error && !dashboardResource.loading && !dashboardResource.error;
+  const needsSymbols = (
+    <Empty>
+      Depot und Watchlist sind leer.
+      <button type="button" className="dh-link" onClick={() => go("D03")}>Symbol hinzufügen</button>
+    </Empty>
+  );
+  const earningsEmpty = earningsTab === "mine" && noPersonalSymbols ? needsSymbols : (
+    <ListNotice state={earningsCoverage} retry={dashboardResource.reload}
+      empty={earningsTab === "today" ? "Heute stehen keine Earnings an." : "Keine anstehenden Earnings für Depot und Watchlist."} />
+  );
+  const newsEmpty = newsTab === "personal" && noPersonalSymbols ? needsSymbols : (
+    <ListNotice state={newsCoverage} retry={activeNewsResource.reload}
+      empty={newsTab === "personal" ? "Keine Meldungen mit Bezug zu Depot oder Watchlist." : "Keine Meldungen zum Gesamtmarkt."} />
+  );
+  const earningsFooter = (activeEarningsEvents.length > 0 ||
+    (earningsCoverage === "covered" && (earningsTab === "today" || !noPersonalSymbols))) && (
+    <span>
+      {earningsTab === "today"
+        ? `${fmtCount(activeEarningsEvents.length, "Termin", "Termine")} heute`
+        : fmtCount(activeEarningsEvents.length, "kommender Termin", "kommende Termine")}
+      {refreshNote(earningsCoverage)}
+      {earningsSource?.name && earningsSource.name !== "Earnings heute" && ` · Quelle ${sourceLabel(earningsSource.name)}`}
+      {earningsSource?.asOf != null && ` · Stand ${fmtDate(earningsSource.asOf, localeProfile)}`}
+    </span>
+  );
+  const newsFooter = (displayedNews.length > 0 || newsCoverage === "covered") && activeNewsData?.source && (
+    <span>
+      Quelle {sourceLabel(activeNewsData.source.name)}
+      {activeNewsData.source.asOf != null && ` · Stand ${fmtDate(activeNewsData.source.asOf, localeProfile)}`}
+      {refreshNote(newsCoverage)}
+    </span>
+  );
+  const marketModules = [
+    visibility.metrics && !breadth?.available && "Marktbreite",
+    visibility.heatmap && "Sektor-Heatmap",
+    visibility.movers && "Gewinner und Verlierer",
+  ].filter(Boolean);
+  const calendarModules = [
+    visibility.calendar && calendarCoverage === "unconfigured" && "Konjunktur",
+    visibility.earnings && earningsTab === "today" && earningsCoverage === "unconfigured" && "Earnings heute",
+  ].filter(Boolean);
+  const missingSources = [
+    missingUniverse && !failedUniverse && marketModules.length > 0 && `Marktuniversum für ${marketModules.join(", ")}`,
+    calendarModules.length > 0 && `Kalenderquelle für ${calendarModules.join(" und ")}`,
+    visibility.earnings && earningsTab === "mine" && !noPersonalSymbols &&
+      earningsCoverage === "unconfigured" && "Companion für meine Earnings",
+    visibility.news && newsCoverage === "unconfigured" &&
+      (newsTab === "market" ? "Nachrichtenquelle für den Gesamtmarkt" : !noPersonalSymbols && "Persönliche Nachrichtenquelle"),
+  ].filter(Boolean);
+  const eventsFailed = dashboardResource.error || dash?.gaps.some(gap => gap.area === "today");
+  const eventsEmpty = dashboardResource.loading ? <Loading label="Ereignisse werden geladen …" />
+    : eventsFailed ? <ErrorNote message="Ereignisse nicht verfügbar." onRetry={dashboardResource.reload} />
+    : <Empty>{todayCoverage === "covered" ? "Keine wichtigen Ereignisse für heute vorhanden."
+      : "Keine Alarme, Risiken oder offenen Orders. Earnings sind nicht vollständig geprüft."}</Empty>;
 
   const diagnosisSources = useMemo(() => {
     const map = new Map<
@@ -1095,7 +1210,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         message: source.message,
       });
     }
-    if (personalNewsResource.data) {
+    if (personalNewsResource.data?.source) {
       const source = personalNewsResource.data.source;
       add({
         role: "Nachrichten (Für mich)",
@@ -1106,7 +1221,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         message: source.message,
       });
     }
-    if (marketNewsResource.data) {
+    if (marketNewsResource.data?.source) {
       const source = marketNewsResource.data.source;
       add({
         role: "Nachrichten (Gesamtmarkt)",
@@ -1122,9 +1237,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         role: "Earnings heute",
         name: marketEarnings.source,
         configured: marketEarnings.configured,
-        ok:
-          marketEarnings.configured &&
-          !marketEarnings.gaps.some((gap) => gap.code === "unavailable"),
+        ok: todayCoverage === "covered",
         asOf: marketEarnings.asOf,
         message: marketEarnings.gaps[0]?.message,
       });
@@ -1138,6 +1251,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     personalNewsResource.data,
     marketNewsResource.data,
     marketEarnings,
+    todayCoverage,
   ]);
 
   const diagnosisGaps = useMemo(() => {
@@ -1187,8 +1301,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       (a, b) => (b.dailyChangePercent ?? 0) - (a.dailyChangePercent ?? 0),
     );
     return {
-      gainers: sorted.slice(0, 4),
-      losers: [...sorted].reverse().slice(0, 4),
+      gainers: sorted.filter(cell => cell.dailyChangePercent! > 0).slice(0, 4),
+      losers: sorted.filter(cell => cell.dailyChangePercent! < 0).reverse().slice(0, 4),
+      covered: valid.length,
       currency: moversCurrency(valid),
     };
   }, [flatCells]);
@@ -1203,25 +1318,18 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         : "#2c3037";
   };
 
-  const renderHeatmap = (expanded: boolean) => (
-    <div className={`dh-heat ${expanded ? "dh-heat-expanded" : ""}`}>
-      {sectors.length === 0 ? (
-        marketResource.loading ? (
-          <Empty>Marktbreite und Sektoren werden geladen …</Empty>
-        ) : marketResource.error ? (
-          <Empty>
-            Sektordaten sind derzeit nicht verfügbar.{" "}
-            {friendlyError(marketResource.error)}
-          </Empty>
-        ) : (
-          <GapEmpty
-            gap={market?.gaps.find((gap) => gap.area === "universe") ?? market?.gaps[0]}
-            fallback="Für Heatmap und Marktbreite fehlt ein Marktuniversum. Richte es in den Datenquellen ein."
-            onSetup={() => go("D20")}
-          />
-        )
-      ) : (
-        sectors.map((sector) => (
+  const renderHeatmap = (expanded: boolean) => !hasHeat ? (
+    <PanelState loading={marketResource.loading}
+      error={marketResource.error ? friendlyError(marketResource.error) : null}
+      onRetry={marketResource.reload}>
+      <Empty>Keine auswertbaren Sektordaten für {heat.label}.</Empty>
+    </PanelState>
+  ) : (
+    <>
+      <div className={`dh-heat ${expanded ? "dh-heat-expanded" : ""}`}
+        role="group" aria-label={`Sektor-Heatmap · ${heat.label}`}
+        aria-description={`${heat.change} von −3 % bis +3 %. Gewichtung: ${heatWeightLabel}.`}>
+        {sectors.map((sector) => (
           <section
             key={sector.sector}
             className="dh-heat-sector"
@@ -1237,10 +1345,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             </header>
             <div className="dh-heat-tiles">
               {sector.cells.map((cell) => {
-                const value =
-                  heatPeriod === "1D"
-                    ? cell.dailyChangePercent ?? cell.changePercent
-                    : cell.changePercent;
+                const value = Number.isFinite(cell.changePercent) ? cell.changePercent : null;
                 const weight =
                   heatWeight === "volume" && cell.volume !== null && cell.volume > 0
                     ? Math.max(1, Math.min(5, Math.log10(cell.volume + 10)))
@@ -1250,6 +1355,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     key={cell.symbol}
                     type="button"
                     className="dh-heat-tile"
+                    aria-description={`${heat.change} · ${heat.label}`}
                     style={{
                       background: heatColor(value),
                       flexGrow: weight,
@@ -1278,9 +1384,19 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               })}
             </div>
           </section>
-        ))
-      )}
-    </div>
+        ))}
+      </div>
+      <div className="dh-heat-legend">
+        <span>{heat.change} · {heat.label}</span>
+        <span>−3 %</span>
+        <span className="dh-legend-blocks" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+            <i key={index} className={`dh-legend-block dh-legend-${index}`} />
+          ))}
+        </span>
+        <span>+3 %</span>
+      </div>
+    </>
   );
 
   const failures = [
@@ -1508,41 +1624,41 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             );
           })}
           <div className="dh-metric dh-metric-sentiment">
-            <span className="dh-metric-label">Marktstimmung</span>
+            <span className="dh-metric-label">{mood?.title ?? "Marktstimmung"}</span>
             <strong
               className={`dh-metric-value dh-sentiment-value ${
-                sentimentToneText(sentiment?.label ?? "")
+                sentimentToneText(mood?.value ?? "")
               }`}
             >
-              {breadth?.available || sentiment?.basis === "market"
-                ? (sentiment?.label ?? "—")
-                : "Nicht verfügbar"}
+              {mood?.value ?? moodFallback}
             </strong>
+            {mood && <span className="dh-metric-sub">Basis: {mood.basis}</span>}
             <span className="dh-metric-sub">
+              Marktbreite:{" "}
               {breadth?.available && breadthTotal > 0
-                ? `${fmtNumber(advancePct, p.locale, 0)} % steigen · ${breadthTotal} Titel${breadth.coverage < breadth.total ? ` von ${breadth.total} (Stichprobe)` : ""}`
-                : breadth?.reason ?? "Marktbreite nicht verfügbar"}
+                ? `${fmtNumber(advancePct, p.locale, 0)} % steigen · ${breadthTotal}${breadthTotal < breadth.total ? ` von ${breadth.total}` : ""} Titel`
+                : breadthFallback}
             </span>
-            <div className="dh-breadth-bar" aria-hidden="true">
+            {breadth && breadthTotal > 0 && <div className="dh-breadth-bar" aria-hidden="true">
               <span
                 className="dh-breadth-up"
                 style={{
-                  width: breadthTotal ? `${(breadth!.advancers / breadthTotal) * 100}%` : "0%",
+                  width: `${advancePct}%`,
                 }}
               />
               <span
                 className="dh-breadth-flat"
                 style={{
-                  width: breadthTotal ? `${(breadth!.unchanged / breadthTotal) * 100}%` : "0%",
+                  width: `${(breadth.unchanged / breadthTotal) * 100}%`,
                 }}
               />
               <span
                 className="dh-breadth-down"
                 style={{
-                  width: breadthTotal ? `${(breadth!.decliners / breadthTotal) * 100}%` : "0%",
+                  width: `${(breadth.decliners / breadthTotal) * 100}%`,
                 }}
               />
-            </div>
+            </div>}
           </div>
         </section>
       )}
@@ -1724,10 +1840,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           </Card>
         )}
 
-        {visibility.heatmap && (
+        {visibility.heatmap && showMarketCards && (
           <Card
             title="Sektor-Heatmap"
-            className="dh-heatmap"
+            className={`dh-heatmap${hasHeat ? " dh-heat-filled" : ""}`}
             subtitle={p.market}
             actions={
               <>
@@ -1735,42 +1851,35 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   type="button"
                   className="dh-chip"
                   title="Zeitraum wechseln: 1 Tag, 1 Woche, 1 Monat"
-                  onClick={() =>
-                    setHeatPeriod((current) =>
-                      current === "1D" ? "1W" : current === "1W" ? "1M" : "1D",
-                    )
-                  }
+                  onClick={() => setHeatPeriod(heat.next)}
                 >
                   <CalendarDays aria-hidden="true" />
-                  {heatPeriod === "1D"
-                    ? "1 Tag"
-                    : heatPeriod === "1W"
-                      ? "1 Woche"
-                      : "1 Monat"}
+                  {heat.label}
                 </button>
-                <button
-                  type="button"
-                  className="dh-chip"
-                  aria-pressed={heatWeight === "volume"}
-                  title="Flächengröße nach Volumen oder gleichmäßig"
-                  onClick={() =>
-                    setHeatWeight((current) =>
-                      current === "volume" ? "equal" : "volume",
-                    )
-                  }
-                >
-                  <Layers aria-hidden="true" /> Gewichtung
-                </button>
-                <Tool
-                  label="Heatmap vergrößern"
-                  onClick={() => setExpandedHeat(true)}
-                >
-                  <Maximize2 />
-                </Tool>
+                {hasHeat && (
+                  <>
+                    <button
+                      type="button"
+                      className="dh-chip"
+                      aria-label={`Gewichtung: ${heatWeightLabel}`}
+                      disabled={!hasVolume}
+                      title={hasVolume ? "Flächengröße nach Volumen oder gleichmäßig" : "Keine Volumendaten verfügbar"}
+                      onClick={() => setHeatWeight(heatWeight === "volume" ? "equal" : "volume")}
+                    >
+                      <Layers aria-hidden="true" /> {heatWeightLabel}
+                    </button>
+                    <Tool
+                      label="Heatmap vergrößern"
+                      onClick={() => setExpandedHeat(true)}
+                    >
+                      <Maximize2 />
+                    </Tool>
+                  </>
+                )}
               </>
             }
             source={
-              market ? (
+              hasHeat && market && (
                 <span>
                   Quelle {market.sources.find((s) => s.role === "Kurse")?.name ?? market.sources[0]?.name ?? "unbekannt"} · Stand{" "}
                   {fmtDate(market.generatedAt, localeProfile)} · Abdeckung{" "}
@@ -1778,32 +1887,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   {market.universe.complete ? "" : " (unvollständig)"}
                   {market.gaps.length ? ` · ${fmtCount(market.gaps.length, "Hinweis", "Hinweise")}` : ""}
                 </span>
-              ) : (
-                "Sektordaten werden geladen"
               )
             }
           >
-            <PanelState
-              loading={marketResource.loading && !market}
-              error={marketResource.error ? friendlyError(marketResource.error) : null}
-              onRetry={marketResource.reload}
-            >
-              {renderHeatmap(false)}
-              <div className="dh-heat-legend" aria-hidden="true">
-                <span>Tagesveränderung</span>
-                <span>−3 %</span>
-                <span className="dh-legend-blocks">
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
-                    <i key={index} className={`dh-legend-block dh-legend-${index}`} />
-                  ))}
-                </span>
-                <span>+3 %</span>
-              </div>
-            </PanelState>
+            {renderHeatmap(false)}
           </Card>
         )}
 
-        <div className="dh-side-stack">
+        {(visibility.events || visibility.earnings) && <div className="dh-side-stack">
           {visibility.events && (
             <Card
               title="Heute wichtig"
@@ -1819,7 +1910,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 </span>
               }
               source={
-                dash ? (
+                dash && !eventsFailed && !dashboardResource.loading ? (
                   <span>
                     {fmtCount(dash.today.alerts.length, "Alarm", "Alarme")} ·{" "}
                     {fmtCount(dash.today.orders.length, "Order", "Orders")} ·{" "}
@@ -1831,10 +1922,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 ) : undefined
               }
             >
-              {!dash && dashboardResource.loading ? (
-                <Loading label="Ereignisse werden geladen …" />
-              ) : todayItems.length === 0 ? (
-                <Empty>Keine wichtigen Ereignisse für heute vorhanden.</Empty>
+              {todayItems.length === 0 ? (
+                eventsEmpty
               ) : (
                 <>
                   <ul className="dh-event-list">
@@ -1901,50 +1990,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   </button>
                 </span>
               }
-              source={
-                earningsTab === "today" ? (
-                  marketEarnings ? (
-                    <span>
-                      {fmtCount(marketEarningsEvents.length, "Termin", "Termine")} heute · Quelle{" "}
-                      {sourceLabel(marketEarnings.source)}
-                      {marketEarnings.asOf
-                        ? ` · Stand ${fmtDate(marketEarnings.asOf, localeProfile)}`
-                        : ""}
-                    </span>
-                  ) : dashboardResource.loading ? (
-                    "Earnings heute werden geladen"
-                  ) : undefined
-                ) : dash ? (
-                  <span>
-                    {fmtCount(myEarningsEvents.length, "kommender Termin", "kommende Termine")} · Quelle{" "}
-                    {sourceLabel(
-                      myEarningsEvents[0]?.source ??
-                        "yfinance Companion (earnings)",
-                    )}
-                    {myEarningsEvents[0]?.updatedAt
-                      ? ` · Stand ${fmtDate(myEarningsEvents[0].updatedAt, localeProfile)}`
-                      : ""}
-                  </span>
-                ) : undefined
-              }
+              source={earningsFooter}
             >
-              {!dash && dashboardResource.loading ? (
-                <Loading label="Earnings werden geladen …" />
-              ) : activeEarningsEvents.length === 0 ? (
-                <GapEmpty
-                  gap={activeEarningsGaps[0]}
-                  fallback={
-                    earningsTab === "today"
-                      ? activeEarningsGaps[0]?.code === "unconfigured" ||
-                        marketEarnings?.configured === false
-                        ? "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig."
-                        : "Keine Earnings-Termine für heute verfügbar."
-                      : activeEarningsGaps[0]?.code === "unconfigured"
-                        ? "Für Earnings fehlt eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                        : "Keine anstehenden Earnings-Termine für Depot und Watchlist."
-                  }
-                  onSetup={() => go("D20")}
-                />
+              {activeEarningsEvents.length === 0 ? (
+                earningsEmpty
               ) : (
                 <>
                   <ul className="dh-earnings-list">
@@ -2006,7 +2055,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               )}
             </Card>
           )}
-        </div>
+        </div>}
       </div>
 
       {(visibility.opportunities || visibility.news) && (
@@ -2142,7 +2191,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   </button>
                 </span>
               }
-              actions={
+              actions={displayedNews.length > 0 &&
                 <button
                   type="button"
                   className="dh-link"
@@ -2152,43 +2201,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   <ArrowRight aria-hidden="true" />
                 </button>
               }
-              source={
-                activeNewsData ? (
-                  <span>
-                    Quelle {sourceLabel(activeNewsData.source?.name)} ·{" "}
-                    {activeNewsData.source?.asOf
-                      ? fmtDate(activeNewsData.source.asOf, localeProfile)
-                      : "Stand unbekannt"}
-                    {activeNewsData.gaps.length
-                      ? ` · ${fmtCount(activeNewsData.gaps.length, "Hinweis", "Hinweise")}`
-                      : ""}
-                  </span>
-                ) : undefined
-              }
+              source={newsFooter}
             >
-              <PanelState
-                loading={activeNewsResource.loading && !activeNewsData}
-                error={
-                  activeNewsResource.error
-                    ? friendlyError(activeNewsResource.error)
-                    : null
-                }
-                onRetry={activeNewsResource.reload}
-              >
                 {displayedNews.length === 0 ? (
-                  <GapEmpty
-                    gap={activeNewsGaps[0]}
-                    fallback={
-                      activeNewsGaps[0]?.code === "unconfigured"
-                        ? newsTab === "personal"
-                          ? "Für Meldungen zu Depot und Watchlist fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                          : "Für Marktnachrichten fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                        : newsTab === "personal"
-                          ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
-                          : "Keine Marktnachrichten verfügbar."
-                    }
-                    onSetup={() => go("D20")}
-                  />
+                  newsEmpty
                 ) : (
                   <>
                     <ul className="dh-news-list">
@@ -2253,38 +2269,36 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     )}
                   </>
                 )}
-              </PanelState>
             </Card>
           )}
         </div>
       )}
 
-      {visibility.movers && (
+      {failedUniverse && marketModules.length > 0 && (
+        <ErrorNote message={`Marktuniversum für ${marketModules.join(", ")} nicht erreichbar.`}
+          onRetry={marketResource.reload} />
+      )}
+      {visibility.movers && showMarketCards && !movers.covered && (
+        <Card title="Gewinner und Verlierer">
+          <PanelState loading={marketResource.loading}
+            error={marketResource.error ? friendlyError(marketResource.error) : null}
+            onRetry={marketResource.reload}>
+            <Empty>Keine auswertbaren Tageskurse.</Empty>
+          </PanelState>
+        </Card>
+      )}
+      {visibility.movers && movers.covered > 0 && (
         <div className="dh-two-grid">
-          <MoversCard
-            title="Gewinner"
-            items={movers.gainers}
+          {(["Gewinner", "Verlierer"] as const).map(title => <MoversCard
+            key={title}
+            title={title}
+            items={title === "Gewinner" ? movers.gainers : movers.losers}
             currency={movers.currency}
             profile={p}
             subtitle={`${sessionState} · ${p.market}`}
             loading={marketResource.loading && !market}
             error={marketResource.error}
             onRetry={marketResource.reload}
-            emptyReason={
-              friendlyGapText(
-                market?.gaps.find((gap) => gap.area === "universe") ??
-                  market?.gaps[0],
-                "Keine Marktbewegungen verfügbar. Für Gewinner und Verlierer fehlt ein Marktuniversum oder ein Kurs.",
-              ).text
-            }
-            setupNeeded={
-              friendlyGapText(
-                market?.gaps.find((gap) => gap.area === "universe") ??
-                  market?.gaps[0],
-                "Keine Marktbewegungen verfügbar.",
-              ).setup
-            }
-            onSetup={() => go("D20")}
             source={
               market
                 ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
@@ -2297,48 +2311,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 source: cell.source,
               })
             }
-          />
-          <MoversCard
-            title="Verlierer"
-            items={movers.losers}
-            currency={movers.currency}
-            profile={p}
-            subtitle={`${sessionState} · ${p.market}`}
-            loading={marketResource.loading && !market}
-            error={marketResource.error}
-            onRetry={marketResource.reload}
-            emptyReason={
-              friendlyGapText(
-                market?.gaps.find((gap) => gap.area === "universe") ??
-                  market?.gaps[0],
-                "Keine Marktbewegungen verfügbar. Für Gewinner und Verlierer fehlt ein Marktuniversum oder ein Kurs.",
-              ).text
-            }
-            setupNeeded={
-              friendlyGapText(
-                market?.gaps.find((gap) => gap.area === "universe") ??
-                  market?.gaps[0],
-                "Keine Marktbewegungen verfügbar.",
-              ).setup
-            }
-            onSetup={() => go("D20")}
-            source={
-              market
-                ? `Quelle ${market.sources.find((s) => s.role === "Kurse")?.name ?? "unbekannt"} · Stand ${fmtDate(market.generatedAt, localeProfile)}`
-                : undefined
-            }
-            onOpen={(cell) =>
-              openChart(go, cell.symbol, {
-                interval: "D",
-                feed: null,
-                source: cell.source,
-              })
-            }
-          />
+          />)}
         </div>
       )}
 
-      {(visibility.options || visibility.calendar) && (
+      {(visibility.options || showCalendar) && (
         <div className="dh-two-grid">
           {visibility.options && (
             <Card
@@ -2423,7 +2400,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
             </Card>
           )}
 
-          {visibility.calendar && (
+          {showCalendar && (
             <Card
               title="Konjunktur"
               actions={
@@ -2437,38 +2414,20 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 </button>
               }
               source={
-                calendarResource.data ? (
+                calendarSource && (calendarCoverage === "covered" || calendarEvents.length > 0) ? (
                   <span>
-                    {sourceLabel(calendarResource.data.sources[0]?.name)} ·{" "}
-                    {calendarResource.data.sources[0]?.asOf
-                      ? fmtDate(calendarResource.data.sources[0].asOf!, localeProfile)
+                    {sourceLabel(calendarSource.name)} ·{" "}
+                    {calendarSource.asOf
+                      ? fmtDate(calendarSource.asOf, localeProfile)
                       : "Stand unbekannt"}
-                    {calendarResource.data.gaps.length
-                      ? ` · ${fmtCount(calendarResource.data.gaps.length, "Hinweis", "Hinweise")}`
-                      : ""}
+                    {refreshNote(calendarCoverage)}
                   </span>
                 ) : undefined
               }
             >
-              <PanelState
-                loading={calendarResource.loading && !calendarResource.data}
-                error={
-                  calendarResource.error
-                    ? friendlyError(calendarResource.error)
-                    : null
-                }
-                onRetry={calendarResource.reload}
-              >
                 {calendarEvents.length === 0 ? (
-                  <GapEmpty
-                    gap={calendarResource.data?.gaps[0]}
-                    fallback={
-                      calendarResource.data?.gaps[0]?.code === "unconfigured"
-                        ? "Für Konjunkturtermine fehlt eine Kalenderquelle. Richte sie in den Datenquellen ein."
-                        : "Keine Konjunktur- oder Kalendertermine verfügbar."
-                    }
-                    onSetup={() => go("D20")}
-                  />
+                  <ListNotice state={calendarCoverage} retry={calendarResource.reload}
+                    empty="Keine Termine im abgefragten Zeitraum." />
                 ) : (
                   <div className="dh-table-scroll dh-calendar-scroll">
                     <table className="dh-table dh-calendar-table">
@@ -2510,10 +2469,18 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     </table>
                   </div>
                 )}
-              </PanelState>
             </Card>
           )}
         </div>
+      )}
+
+      {missingSources.length > 0 && (
+        <aside className="dh-missing-sources" aria-label="Fehlende Datenquellen">
+          <span>Fehlende Datenquellen: {missingSources.join(" · ")}</span>
+          <button type="button" className="dh-link" onClick={() => go("D20")}>
+            Datenquellen prüfen <ArrowRight aria-hidden="true" />
+          </button>
+        </aside>
       )}
 
       {depotOpen && (
@@ -2802,7 +2769,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       )}
 
       {expandedHeat && (
-        <Modal title="Sektor-Heatmap" close={() => setExpandedHeat(false)}>
+        <Modal title={`Sektor-Heatmap · ${heat.label} · ${heatWeightLabel}`} close={() => setExpandedHeat(false)}>
           <div className="dh-heat-modal">{renderHeatmap(true)}</div>
         </Modal>
       )}
@@ -2810,7 +2777,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       {eventsOpen && (
         <Modal title="Heute wichtig" close={() => setEventsOpen(false)}>
           {todayItems.length === 0 ? (
-            <Empty>Keine wichtigen Ereignisse für heute vorhanden.</Empty>
+            eventsEmpty
           ) : (
             <ul className="dh-event-list dh-event-list-all">
               {todayItems.map((item) => (
@@ -2865,26 +2832,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   Meine Earnings
                 </button>
               </span>
-              <span className="dh-foot-meta">
-                {earningsTab === "today"
-                  ? marketEarnings
-                    ? `Quelle ${sourceLabel(marketEarnings.source)}${marketEarnings.asOf ? ` · Stand ${fmtDate(marketEarnings.asOf, localeProfile)}` : ""}`
-                    : "Earnings heute"
-                  : `Quelle ${sourceLabel(myEarningsEvents[0]?.source ?? "yfinance Companion (earnings)")}`}
-              </span>
+              <span className="dh-foot-meta">{earningsFooter}</span>
             </div>
             {activeEarningsEvents.length === 0 ? (
-              <GapEmpty
-                gap={activeEarningsGaps[0]}
-                fallback={
-                  earningsTab === "today"
-                    ? marketEarnings?.configured === false
-                      ? "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig."
-                      : "Keine Earnings-Termine für heute verfügbar."
-                    : "Keine anstehenden Earnings-Termine für Depot und Watchlist."
-                }
-                onSetup={() => go("D20")}
-              />
+              earningsEmpty
             ) : (
               <ul className="dh-earnings-list dh-earnings-list-all">
                 {activeEarningsEvents.map((event) => {
@@ -2946,30 +2897,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
         >
           <div className="dh-news-modal">
             <div className="dh-modal-toolbar">
-              <span className="dh-foot-meta">
-                {activeNewsData
-                  ? `Quelle ${sourceLabel(activeNewsData.source?.name)}${
-                      activeNewsData.source?.asOf
-                        ? ` · Stand ${fmtDate(activeNewsData.source.asOf, localeProfile)}`
-                        : ""
-                    }`
-                  : "Nachrichten"}
-              </span>
+              <span className="dh-foot-meta">{newsFooter}</span>
             </div>
             {displayedNews.length === 0 ? (
-              <GapEmpty
-                gap={activeNewsGaps[0]}
-                fallback={
-                  activeNewsGaps[0]?.code === "unconfigured"
-                    ? newsTab === "personal"
-                      ? "Für Meldungen zu Depot und Watchlist fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                      : "Für Marktnachrichten fehlt noch eine erreichbare Quelle. Richte sie in den Datenquellen ein."
-                    : newsTab === "personal"
-                      ? "Keine Meldungen mit Bezug zu Depot oder Watchlist."
-                      : "Keine Marktnachrichten verfügbar."
-                }
-                onSetup={() => go("D20")}
-              />
+              newsEmpty
             ) : (
               <ul className="dh-news-list dh-news-list-all">
                 {displayedNews.map((item) => {
@@ -3113,9 +3044,6 @@ function MoversCard({
   loading,
   error,
   onRetry,
-  emptyReason,
-  setupNeeded,
-  onSetup,
   source,
   onOpen,
 }: {
@@ -3127,9 +3055,6 @@ function MoversCard({
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-  emptyReason: string;
-  setupNeeded?: boolean;
-  onSetup?: () => void;
   source?: string;
   onOpen: (cell: MarketCell) => void;
 }) {
@@ -3141,15 +3066,7 @@ function MoversCard({
         onRetry={onRetry}
       >
         {items.length === 0 ? (
-          <Empty>
-            <p>{emptyReason}</p>
-            {setupNeeded && onSetup && (
-              <button type="button" className="dh-link" onClick={onSetup}>
-                In Datenquellen einrichten
-                <ArrowRight aria-hidden="true" />
-              </button>
-            )}
-          </Empty>
+          <Empty>Keine {title} unter den ausgewerteten Titeln.</Empty>
         ) : (
           <div className="dh-table-scroll">
             <table className="dh-table dh-movers-table">

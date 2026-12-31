@@ -77,7 +77,7 @@ test("D00: all chart rows support one activation; delayed prices preserve target
           portfolio:{positions:[],value:null,day:null,missing:[],notes:[]},
           watchlist:cells, indices:[], earnings:[], news:[]});
       }
-      if (path.includes("insights/market?")) return Response.json({...base, indices:[
+      if (path.includes("insights/market?")) return Response.json({...base, period:"1D", indices:[
           {...cells[0],symbol:"FUND.DE",label:"FUND.DE",assetClass:"ETF",currency:"EUR"},
           {...cells[1],symbol:"CUSTOM",label:"CUSTOM",assetClass:"INDEX",price:null}
         ],

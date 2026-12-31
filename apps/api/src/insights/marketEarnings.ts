@@ -10,6 +10,8 @@ import type {
 
 export type MarketEarningsUniverse = {
   configured: boolean;
+  complete?: boolean;
+  gapCode?: Gap["code"] | null;
   entries: { symbol: string; name: string | null }[];
 };
 
@@ -208,6 +210,13 @@ export async function buildMarketEarnings(
         symbols: universe.entries.slice(limit, limit + 20).map((entry) => entry.symbol),
       });
     }
+    if (universe.complete === false) {
+      gaps.push({
+        area: "earnings",
+        code: "partial",
+        message: "Das Marktuniversum wurde nur teilweise geladen.",
+      });
+    }
     const results = await mapWithConcurrency(selected, 3, async (entry) => ({
       entry,
       result: await fetchEarnings(ctx, entry.symbol),
@@ -295,6 +304,21 @@ export async function buildMarketEarnings(
       configured: true,
       asOf: null,
       gaps,
+    };
+  }
+
+  if (universe.configured && universe.gapCode && universe.gapCode !== "unconfigured") {
+    return {
+      date: today,
+      events: [],
+      source: "Marktuniversum",
+      configured: true,
+      asOf: null,
+      gaps: [{
+        area: "earnings",
+        code: universe.gapCode,
+        message: "Das Marktuniversum für die Earnings-Abfrage konnte nicht geladen werden.",
+      }],
     };
   }
 

@@ -22,6 +22,24 @@ function makeContext(env: Record<string, string | undefined>): Context {
 
 const NOW = Date.UTC(2026, 11, 29, 12, 0);
 
+test("empty earnings distinguish successful, incomplete and malformed coverage", async () => {
+  const ctx = makeContext({ MARKET_COMPANION_TOKEN: "fixture" });
+  globalThis.fetch = async input => {
+    const params = new URL(String(input)).searchParams;
+    if (params.get("kind") === "calendar") return new Response(null, { status: 422 });
+    return Response.json({ earnings: params.get("symbol") === "BAD" ? [{ date: null }] : [] });
+  };
+  for (const [symbol, complete] of [["EMPTY", true], ["SAMPLE", false], ["BAD", true]] as const) {
+    const result = await buildMarketEarnings(ctx, {
+      now: NOW, zone: "Europe/Berlin",
+      universe: { configured: true, complete, entries: [{ symbol, name: null }] },
+    });
+    assert.deepEqual(result.events, []);
+    assert.ok(result.asOf);
+    assert.deepEqual(result.gaps.map(gap => gap.code), symbol === "EMPTY" ? [] : ["partial"]);
+  }
+});
+
 test("market earnings without calendar or universe reports a clear gap", async () => {
   const result = await buildMarketEarnings(makeContext({}), {
     now: NOW,
@@ -38,6 +56,16 @@ test("market earnings without calendar or universe reports a clear gap", async (
     result.gaps[0]?.message,
     "Für alle Earnings heute ist eine Kalenderquelle oder ein Marktuniversum nötig.",
   );
+});
+
+test("failure of a configured universe is not reported as missing setup", async () => {
+  const result = await buildMarketEarnings(makeContext({}), {
+    now: NOW, zone: "Europe/Berlin",
+    universe: { configured: true, entries: [], gapCode: "timeout" },
+  });
+  assert.equal(result.configured, true);
+  assert.equal(result.asOf, null);
+  assert.equal(result.gaps[0]?.code, "timeout");
 });
 
 test("market earnings prefer the earnings calendar for today", async () => {

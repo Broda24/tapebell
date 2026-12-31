@@ -11,6 +11,7 @@ test("D21: only the latest symbol, interval and provider may publish status or e
     import {RoutingPage} from "./apps/web/src/market/RoutingPage";
     window.checks = [];
     window.logs = [];
+    window.logSignals = [];
     window.writes = [];
     // Deliberately ignore abort to exercise late resolutions and rejections.
     window.fetch = async (path, init) => {
@@ -20,10 +21,13 @@ test("D21: only the latest symbol, interval and provider may publish status or e
         window.writes.push(JSON.parse(init.body));
         return Response.json({});
       }
-      if (pathname.endsWith("feed-events")) return new Promise(resolve =>
+      if (pathname.endsWith("feed-events")) {
+        window.logSignals.push(init.signal);
+        return new Promise(resolve =>
         window.logs.push(() => resolve(Response.json({events:[{
           id:symbol,symbol,kind:"probe",detail:"Log " + symbol,occurredAt:Date.now()
         }]}))));
+      }
       return new Promise(resolve => window.checks.push((extra = {}, status = 200) =>
         resolve(Response.json({
           symbol, interval, provider:provider || "alpaca", status:"ok",
@@ -50,6 +54,9 @@ test("D21: only the latest symbol, interval and provider may publish status or e
   await page.waitForFunction(() => window.logs.length === 1);
   assert.match(await summary.innerText(), /NVDA · 1 Tag · Automatisch → alpaca/);
   await field.fill("tsla");
+  assert.ok(await page.evaluate(() => window.logSignals[0].aborted));
+  for (const control of [field, ...await form.getByRole("combobox").all()])
+    assert.equal(await control.getAttribute("aria-describedby"), await summary.getAttribute("id"));
   assert.match(await summary.innerText(), /Noch nicht geprüft: TSLA/);
   assert.equal(await grid.count(), 0);
   await form.getByText("Status prüfen", { exact:true }).click();
@@ -57,6 +64,8 @@ test("D21: only the latest symbol, interval and provider may publish status or e
   await page.getByLabel("Datenquellen-Wahl").selectOption("yfinance");
   await field.fill("AMD");
   await field.press("Enter");
+  await field.press("Enter");
+  assert.equal(await page.evaluate(() => window.checks.length), 5);
   await finish(1);
   await finish(2, {reason:"upstream_timeout"}, 503);
   assert.match(await summary.innerText(), /Prüfung läuft: AMD · 15 Minuten · yfinance/);
@@ -83,6 +92,7 @@ test("D21: only the latest symbol, interval and provider may publish status or e
   assert.match(await summary.innerText(), /fehlgeschlagen: MSFT/);
   assert.equal(await grid.locator(".market-pill-ok, .routing-list-row.is-active").count(), 0);
   assert.equal(await grid.locator(".routing-feed-card .routing-tech").innerText(), "Diagnosecode: provider_unknown");
+  assert.doesNotMatch(await grid.innerText(), /keine erkannt|Daten verfügbar/);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await field.press("Enter");
   await finish(7, {provider:"alpaca"});

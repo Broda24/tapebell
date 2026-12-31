@@ -95,7 +95,11 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
   const [recordsState, setRecordsState] = useState<"loading" | "ready" | "error">("loading");
   const [saving, setSaving] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<{ text: string; failed: boolean } | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [addition, setAddition] = useState<{
+    symbol: string;
+    text: string;
+    failed: boolean;
+  } | null>(null);
   const [manual, setManual] = useState("");
   const [formatError, setFormatError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -172,26 +176,23 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
   async function add(symbolToAdd: string) {
     if (busy) return;
     const clean = symbolToAdd.trim().toUpperCase();
-    if (watchlistNow.includes(clean)) {
-      setMessage(`${clean} ist bereits in der Watchlist.`);
+    const fail = (text: string) => {
+      setAddition({ symbol: clean, text, failed: true });
       return false;
-    }
+    };
+    if (watchlistNow.includes(clean))
+      return fail(`${clean} ist bereits in der aktiven Watchlist.`);
     const built = addSymbolToActive(p, clean);
-    if (!built.ok) {
-      setMessage(built.error);
-      return false;
-    }
+    if (!built.ok) return fail(`${clean}: ${built.error}`);
+    setAddition(null);
     setBusy(true);
     try {
       const ok = await commit(built.profile).catch(() => false);
-      if (!ok) {
-        setMessage("Lokales Speichern der Watchlist fehlgeschlagen.");
-        return false;
-      }
+      if (!ok) return fail(`${clean}: Lokales Speichern der Watchlist fehlgeschlagen.`);
       setJustAdded((previous) =>
         previous.includes(clean) ? previous : [...previous, clean],
       );
-      setMessage(`${clean} zur lokalen Watchlist hinzugefügt.`);
+      setAddition({ symbol: clean, text: `${clean} zur lokalen Watchlist hinzugefügt.`, failed: false });
       return true;
     } finally {
       setBusy(false);
@@ -200,7 +201,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
 
   function select(next: typeof selection) {
     setSelection(next);
-    setMessage(null);
+    setAddition(null);
     setFormatError(false);
     setSaveNotice(null);
   }
@@ -208,6 +209,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
   function manualCheck() {
     const clean = manual.trim().toUpperCase();
     if (!tickerSymbol.safeParse(clean).success) {
+      select({ symbol: "" });
       setFormatError(true);
       return;
     }
@@ -297,9 +299,13 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
         </div>
       </div>
 
-      {message && (
-        <div className="market-banner" role="status">
-          <span>{message}</span>
+      {addition && (
+        <div
+          id="watchlist-addition"
+          className={`market-banner${addition.failed ? " market-banner-warn" : ""}`}
+          role={addition.failed ? "alert" : "status"}
+        >
+          <span>{addition.text}</span>
         </div>
       )}
 
@@ -337,6 +343,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                     onChange={(event) => {
                       setManual(event.target.value.toUpperCase());
                       setFormatError(false);
+                      setAddition(null);
                       if (selection.manual) select({ symbol: "" });
                     }}
                     onKeyDown={(event) => {
@@ -466,6 +473,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                     <Button
                       className="primary"
                       disabled={busy || inWatchlist || !preview}
+                      aria-describedby={addition?.symbol === selectedSymbol ? "watchlist-addition" : undefined}
                       onClick={() => void add(selectedSymbol)}
                     >
                       {inWatchlist ? <CheckCircle2 /> : <Plus />}

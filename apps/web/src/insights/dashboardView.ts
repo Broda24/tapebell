@@ -1,4 +1,55 @@
-import type { IndexQuote, VenueSession, WatchlistRow } from "./types";
+import type { Gap, IndexQuote, MarketData, Sentiment, VenueSession, WatchlistRow } from "./types";
+
+export const heatPeriods = {
+  "1D": { label: "1 Tag", change: "Tagesveränderung", next: "1W" },
+  "1W": { label: "1 Woche", change: "Wochenveränderung", next: "1M" },
+  "1M": { label: "1 Monat", change: "Monatsveränderung", next: "1D" },
+} as const satisfies Record<MarketData["period"], {
+  label: string; change: string; next: MarketData["period"];
+}>;
+
+/** Never infer successful coverage from an empty array or from configuration alone. */
+export function listCoverage(
+  resource: { loading: boolean; error: string | null },
+  source: { configured: boolean; ok: boolean } | undefined,
+  gaps: Gap[],
+  entries: unknown[] | undefined,
+) {
+  if (resource.error) return "error";
+  if (resource.loading) return "loading";
+  if (entries?.length) return source?.configured && source.ok && !gaps.length ? "covered" : "partial";
+  if (gaps.some(gap => ["unavailable", "timeout", "invalid_response"].includes(gap.code)))
+    return "error";
+  if (source?.configured === false || gaps.some(gap => gap.code === "unconfigured"))
+    return "unconfigured";
+  if (source?.ok === false) return "error";
+  if (gaps.length) return "partial";
+  return source?.configured && source.ok && Array.isArray(entries) ? "covered" : "unknown";
+}
+
+export function refreshNote(state: ReturnType<typeof listCoverage>) {
+  if (state === "loading") return " · Aktualisierung läuft";
+  if (state === "error") return " · Aktualisierung fehlgeschlagen";
+  if (state === "partial") return " · Abdeckung unvollständig";
+  return "";
+}
+
+export function sentimentView(sentiment?: Sentiment) {
+  if (!sentiment || sentiment.basis === "unavailable" || !Number.isFinite(sentiment.score))
+    return null;
+  const { indices, breadth, volatility } = sentiment.components;
+  const watchlist = sentiment.basis === "watchlist";
+  const basis = watchlist ? "Nur Watchlist-Kurse" : [
+    indices.available && "Indizes",
+    breadth.available && "Marktbreite",
+    volatility.available && "Volatilität",
+  ].filter(Boolean).join(", ");
+  return {
+    title: watchlist ? "Watchlist-Stimmung" : "Marktstimmung",
+    value: sentiment.label.replace(/^(Marktstimmung|Stimmung meiner Liste):\s*/i, ""),
+    basis,
+  };
+}
 
 // Quote responses can be partial or arrive out of order. Only profile edits move targets.
 export function watchTargets(symbols: string[], quotes: WatchlistRow[] = []) {

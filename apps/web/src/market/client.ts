@@ -226,11 +226,13 @@ export function getFeedStatus(
   );
 }
 
-export function getFeedEvents(symbol?: string, limit = 30) {
+export function getFeedEvents(symbol?: string, limit = 30, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (symbol) params.set("symbol", symbol.trim().toUpperCase());
   return marketRequest<{ events: FeedEvent[] }>(
     `market/feed-events?${params.toString()}`,
+    undefined,
+    signal,
   );
 }
 

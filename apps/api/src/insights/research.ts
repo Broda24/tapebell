@@ -862,7 +862,10 @@ function normalizeEarnings(
     const bt = b.time ?? (b.date ? Date.parse(`${b.date}T12:00:00Z`) : 0);
     return at - bt;
   });
-  return { events, source: rootSource, asOf, gaps: gapList(record?.gaps) };
+  const gaps = gapList(record?.gaps);
+  if (events.length < raw.length)
+    gaps.push(`${raw.length - events.length} Earnings-Einträge konnten nicht ausgewertet werden.`);
+  return { events, source: rootSource, asOf, gaps };
 }
 
 type EarningsOutcome = {

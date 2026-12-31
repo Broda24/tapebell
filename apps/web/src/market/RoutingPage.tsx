@@ -223,7 +223,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
         }
         void Promise.resolve(logged).then(async () => {
           if (signal.aborted) return;
-          const response = await getFeedEvents(clean, 40);
+          const response = await getFeedEvents(clean, 40, signal);
           if (!signal.aborted && Array.isArray(response.events)) {
             setEvents(response.events.filter((event) => event.symbol === clean));
           }
@@ -353,6 +353,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             <span>Symbol</span>
             <input
               aria-label="Symbol"
+              aria-describedby="routing-query"
               list="market-routing-symbols"
               value={symbolInput}
               maxLength={31}
@@ -362,7 +363,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                 setSymbolInput(event.target.value.toUpperCase());
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter")
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && !loading)
                   void loadStatus(symbolInput, interval, override);
               }}
             />
@@ -376,6 +377,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             <span>Intervall</span>
             <select
               aria-label="Intervall"
+              aria-describedby="routing-query"
               value={interval}
               onChange={(event) => {
                 setInterval(event.target.value);
@@ -393,6 +395,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             <span>Datenquelle</span>
             <select
               aria-label="Datenquellen-Wahl"
+              aria-describedby="routing-query"
               value={override}
               onChange={(event) =>
                 chooseProvider(
@@ -425,7 +428,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             Neu verbinden / Lücken ergänzen
           </Button>
         </div>
-        <p className="market-small" role="status">
+        <p id="routing-query" className="market-small" role="status" aria-atomic="true">
           {loading ? "Prüfung läuft" : error || errorStatus ? "Prüfung fehlgeschlagen" :
             status ? "Geprüft" : "Noch nicht geprüft"}: {queryLabel}
           {status?.provider && override === "auto" && ` → ${status.provider}`}
@@ -450,8 +453,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             Datenabruf fehlgeschlagen:{" "}
             {REASON_LABELS[status.reason ?? ""] ?? "Keine Kursdaten verfügbar"} · Route{" "}
             {status.provider ?? "unbekannt"} ({status.feed ?? "kein Feed"}).
-            Kein stiller Wechsel; der letzte Stand bleibt als Zeitstempel
-            sichtbar.
+            Die Quelle wurde nicht automatisch gewechselt.
           </span>
           {canOfferReplacement && (
             <Button onClick={() => chooseProvider("yfinance")}>
@@ -779,7 +781,9 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               <div>
                 <dt>Lücken (Kandidaten)</dt>
                 <dd>
-                  {status.gaps.length === 0
+                  {errorStatus
+                    ? "Prüfung nicht möglich"
+                    : status.gaps.length === 0
                     ? "keine erkannt"
                     : status.gaps
                         .map(

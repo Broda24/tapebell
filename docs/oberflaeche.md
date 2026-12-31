@@ -1,6 +1,17 @@
-# Oberfläche, Routen und Datenwelle 0.9.13
+# Oberfläche, Routen und Datenwelle 0.9.14
 
-Stand: 31.12.2026. Implementierungsstand 0.9.13.
+Stand: 31.12.2026. Implementierungsstand 0.9.14.
+
+## Änderungen in 0.9.14
+
+- Datenrouting kennzeichnet Status und Diagnose mit dem geprüften Symbol,
+  Intervall und Anbieter. Veraltete Anfragen werden abgebrochen.
+- Die Heatmap zeigt Zeitraum und Gewichtung passend zu den Daten. Ohne Daten
+  erscheinen keine irreführende Skala und keine leere Vergrößerung.
+- Dashboard-Module unterscheiden fehlende, ladende, teilweise, fehlerhafte und
+  erfolgreich leere Daten. Die Marktstimmung erklärt ihre verfügbare Grundlage.
+- Die Symbol-Direktprüfung ist unabhängig von Watchlist-Duplikaten und
+  Kapazität. Aufnahmefehler werden konkret und zugänglich gemeldet.
 
 ## Änderungen in 0.9.13
 

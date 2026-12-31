@@ -36,7 +36,7 @@ test("D00: German counters and localized option tooltips", async (t) => {
         watchlist:cells,indices:[],earnings,
         marketEarnings:{date:"2026-12-30",events:earnings,source:"Synthetic",configured:true,asOf:time,gaps:[]},
         news:[],sources:[]});
-      if (path.includes("insights/market?")) return Response.json({...base,
+      if (path.includes("insights/market?")) return Response.json({...base, period:"1D",
         indices:[],sectors:[{name:"Test",cells}],
         gaps:[{area:"universe",code:"partial",message:"Testlücke"}],
         universe:{covered:2,total:2,complete:true}});
@@ -58,7 +58,7 @@ test("D00: German counters and localized option tooltips", async (t) => {
         source:{name:"Synthetic",configured:true,ok:true,asOf:time}});
       if (path.includes("insights/calendar?")) return Response.json({...base,events:[],
         gaps:[{area:"calendar",code:"partial",message:"Testlücke Kalender"}],
-        sources:[{name:"Synthetic",role:"Kalender",configured:true,ok:true,asOf:time}]});
+        sources:[{name:"Synthetic",role:"Makrokalender",configured:true,ok:true,asOf:time}]});
       if (path.includes("finance/summary")) return Response.json({value:null,day:null,
         currency:"USD",positions:[],source:null});
       if (path.includes("insights/performance")) return Response.json({...base,points:[]});

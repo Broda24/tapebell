@@ -7,10 +7,44 @@ import {
   type BookingRow,
 } from "../apps/api/src/finance/analytics";
 import { finalizeQuotes, tradingDate } from "../apps/api/src/insights/market";
+import { computeSentiment } from "../apps/api/src/insights/analytics";
 import { normalizeContracts } from "../apps/api/src/insights/research";
+import { listCoverage, sentimentView } from "../apps/web/src/insights/dashboardView";
 import { optionLegPrice } from "../apps/web/src/insights/optionsMath";
 import { searchResultProvider } from "../apps/web/src/symbolSearch";
 import type { Quote, QuoteBatch, BarsBatch } from "../apps/api/src/insights/types";
+
+test("D00: actual sentiment calculation distinguishes neutral, watchlist and unavailable", () => {
+  const quote = (symbol: string): Quote => ({
+    symbol, price: 20, change: 0, changePercent: 0, previousClose: 20,
+    bid: null, ask: null, time: 1000, feed: null, delayed: false, currency: "USD", source: "test",
+  });
+  const input = {
+    now: 1000, indexSymbols: ["I"], volatilitySymbol: "V", watchlistSymbols: ["A"],
+    universe: { configured: false, totalKnown: false, total: 0, changes: [] },
+  };
+  const view = (quotes: Record<string, Quote>) => sentimentView(computeSentiment({ ...input, quotes }));
+  assert.equal(view({ I: quote("I") }), null);
+  assert.deepEqual(view({ I: quote("I"), V: quote("V") }), {
+    title: "Marktstimmung", value: "neutral", basis: "Indizes, Volatilität",
+  });
+  assert.deepEqual(view({ A: quote("A") }), {
+    title: "Watchlist-Stimmung", value: "neutral", basis: "Nur Watchlist-Kurse",
+  });
+});
+
+test("D00: a cached empty list never implies fresh zero during refresh or failure", () => {
+  const ready = { loading: false, error: null };
+  const ok = { configured: true, ok: true };
+  assert.equal(listCoverage(ready, ok, [], []), "covered");
+  assert.equal(listCoverage(ready, ok, [], undefined), "unknown");
+  assert.equal(listCoverage(ready, undefined, [], []), "unknown");
+  assert.equal(listCoverage({ ...ready, loading: true }, ok, [], []), "loading");
+  assert.equal(listCoverage({ ...ready, error: "timeout" }, ok, [], []), "error");
+  assert.equal(listCoverage(ready, { ...ok, ok: false }, [], []), "error");
+  assert.equal(listCoverage(ready, { configured: false, ok: false }, [], []), "unconfigured");
+  assert.equal(listCoverage(ready, ok, [{ area: "earnings", code: "omitted", message: "Limit" }], []), "partial");
+});
 
 function booking(over: Partial<BookingRow> & Pick<BookingRow, "id" | "kind" | "amount" | "currency">): BookingRow {
   return {

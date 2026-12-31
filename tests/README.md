@@ -3,7 +3,12 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.13
+## Regressionstests 0.9.9 bis 0.9.14
+
+Für 0.9.14 prüfen `dashboard-coverage` sowie `dashboard-data` und
+`insights-audit-earnings` Perioden- und Abdeckungszustände. Die aktualisierten
+Browser-Tests `market-routing` und `symbol-preview` prüfen überholte Antworten,
+Diagnosen, bestehende Ticker und volle Watchlists.
 
 Für 0.9.13 prüfen `market-search` und `option-draft` die Instrument- und
 Kontraktidentität. Die Browser-Tests `market-routing`, `symbol-preview`,
