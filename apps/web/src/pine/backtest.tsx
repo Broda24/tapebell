@@ -622,6 +622,7 @@ export function PineBacktest({ p, go, symbol: activeSymbol }: FeatureProps) {
   const [listState, setListState] = useState<"loading" | "empty" | "indicators" | "ready">("loading");
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [scriptDetail, setScriptDetail] = useState<ScriptDetail | null>(null);
+  const scriptRequest = useRef<AbortController | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [selectedVersion, setSelectedVersion] = useState(0);
   const [scriptError, setScriptError] = useState("");
@@ -700,17 +701,22 @@ export function PineBacktest({ p, go, symbol: activeSymbol }: FeatureProps) {
   }, []);
 
   const loadScript = useCallback(async (id: string) => {
+    scriptRequest.current?.abort();
+    const controller = new AbortController();
+    scriptRequest.current = controller;
+    setSelectedId(id);
+    setScriptDetail(null);
+    setSelectedVersion(0);
     setScriptError("");
     try {
-      const detail = await pineScriptsApi.get(id);
-      if (!mountedRef.current) return;
+      const detail = await pineScriptsApi.get(id, controller.signal);
+      if (controller.signal.aborted || !mountedRef.current) return;
       setScriptDetail(detail);
-      setSelectedId(id);
       const active =
         detail.versions.find((entry) => entry.active) ?? detail.versions[0];
       setSelectedVersion(active?.version ?? 0);
     } catch (err) {
-      if (mountedRef.current)
+      if (!controller.signal.aborted && mountedRef.current)
         setScriptError(
           errorMessage(err, "Skript konnte nicht geladen werden."),
         );
@@ -723,6 +729,7 @@ export function PineBacktest({ p, go, symbol: activeSymbol }: FeatureProps) {
     void refreshSaved(savedController.signal);
     return () => {
       mountedRef.current = false;
+      scriptRequest.current?.abort();
       savedController.abort();
       barsAbortRef.current?.abort();
       jobTokenRef.current++;
@@ -1245,6 +1252,7 @@ export function PineBacktest({ p, go, symbol: activeSymbol }: FeatureProps) {
                 ))}
               </select>
             </label>
+            {selectedId && !scriptDetail && !scriptError && <p role="status">Strategie wird geladen …</p>}
             {scriptDetail && (
               <label className="pine-field">
                 <span>Version</span>

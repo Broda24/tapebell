@@ -4,6 +4,7 @@ import { panelProps, tabProps } from "../tabs";
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -460,6 +461,10 @@ function moversCurrency(cells: MarketCell[]): string {
   return only;
 }
 
+function earningsKey(event: EarningsEvent): string {
+  return `${event.symbol}-${event.date ?? event.time}-${event.session}`;
+}
+
 function earningsName(event: EarningsEvent): string {
   const name = event.name?.trim();
   if (name) return name;
@@ -545,7 +550,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     earningsTab: "today" | "mine";
     heatPeriod: MarketData["period"];
     heatWeight: "equal" | "volume";
-    target?: { module: string; key: string };
+    target?: { module: string; key: string; expanded?: boolean };
   } | undefined>(() => history.state?.filters);
   const [visibility, setVisibility] = useState<Visibility>(loadVisibility);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -563,6 +568,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const [watchError, setWatchError] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
   const filters = { newsTab, earningsTab, heatPeriod, heatWeight };
+  const restoreEarnings = useRef(saved?.target?.module === "earnings");
   useEffect(() => {
     const target = saved?.target;
     const main = document.querySelector("main");
@@ -575,7 +581,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     let last: HTMLElement | null = null;
     const restore = () => {
       const module = main.querySelector<HTMLElement>(`[data-return-module="${CSS.escape(target.module)}"]`);
-      const node = module?.querySelector<HTMLElement>(`[data-return-key="${CSS.escape(target.key)}"]`) ?? module?.querySelector("h2");
+      const selector = `[data-return-key="${CSS.escape(target.key)}"]`;
+      const dialogRow = target.module === "earnings"
+        ? main.querySelector<HTMLElement>(`dialog[open] .dh-earnings-list-all ${selector}`)
+        : null;
+      const node = dialogRow ?? module?.querySelector<HTMLElement>(selector) ?? module?.querySelector("h2");
       if (!node || node === last) return;
       last = node;
       node.focus({preventScroll:true});
@@ -586,11 +596,18 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       observer.observe(main, { childList: true, subtree: true });
       restore();
     });
-    const stop = () => { observer.disconnect(); cancelAnimationFrame(frame); };
+    const disconnect = () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+    const stop = () => {
+      restoreEarnings.current = false;
+      disconnect();
+    };
     const events = ["keydown", "pointerdown", "wheel", "touchstart"];
     events.forEach(event => window.addEventListener(event, stop, true));
     return () => {
-      stop();
+      disconnect();
       events.forEach(event => window.removeEventListener(event, stop, true));
     };
   }, [saved]);
@@ -759,6 +776,15 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     },
     35_000,
   );
+  const checkedOptions = optionsResource.data?.successfulSymbols;
+  const optionsEmpty = !optionsSymbols.length
+    ? "Keine Basiswerte in Watchlist oder Depot."
+    : !checkedOptions
+      ? "Die Abdeckung der Optionsabfrage ist unbekannt."
+      : !checkedOptions.length
+        ? "Keine Optionskette konnte geprüft werden."
+        : `Keine Treffer für die geprüften Basiswerte: ${checkedOptions.join(", ")}.${
+          checkedOptions.length < optionsSymbols.length ? " Abdeckung unvollständig." : ""}`;
 
   const benchmark = dash?.benchmark ?? "SPY";
   const performanceResource = useResource<PerformanceResponse>(
@@ -880,7 +906,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   function openSymbol(
     symbol: string,
     quote?: { feed?: string | null; source?: string | null; changePercent?: number | null },
-    target?: { module: string; key: string },
+    target?: { module: string; key: string; expanded?: boolean },
   ) {
     if (!symbol) return;
     history.replaceState({ ...history.state, filters: { ...filters, target } }, "");
@@ -1125,6 +1151,14 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const myEarningsEvents = dash?.earnings ?? [];
   const activeEarningsEvents =
     earningsTab === "today" ? marketEarningsEvents : myEarningsEvents;
+  useEffect(() => {
+    if (!restoreEarnings.current || !saved?.target || !dash || dashboardResource.loading) return;
+    restoreEarnings.current = false;
+    const row = activeEarningsEvents.findIndex(event => earningsKey(event) === saved.target?.key);
+    if (visibility.earnings && row >= 0 && (saved.target.expanded || row >= 4)) {
+      setEarningsOpen(true);
+    }
+  }, [activeEarningsEvents, dash, dashboardResource.loading, saved, visibility.earnings]);
   const todaySource = marketEarnings && {
     name: marketEarnings.source,
     configured: marketEarnings.configured,
@@ -1956,7 +1990,9 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                 <span>
                   Quelle {market.sources.find((s) => s.role === "Kurse")?.name ?? market.sources[0]?.name ?? "unbekannt"} · Stand{" "}
                   {fmtDate(market.generatedAt, localeProfile)} · Abdeckung{" "}
-                  {market.universe.covered}/{market.universe.total}
+                  {market.universe.totalKnown === false
+                    ? `${market.universe.covered} Titel mit Daten, Gesamtzahl unbekannt`
+                    : `${market.universe.covered}/${market.universe.total}`}
                   {market.universe.complete ? "" : " (unvollständig)"}
                   {market.gaps.length ? ` · ${fmtCount(market.gaps.length, "Hinweis", "Hinweise")}` : ""}
                 </span>
@@ -2078,7 +2114,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                           : earningsDay(event);
                       return (
                         <li
-                          key={`${event.symbol}-${event.date ?? event.time}-${event.session}`}
+                          key={earningsKey(event)}
                         >
                           <span className="dh-earnings-date">{priceLabel}</span>
                           <span className="dh-earnings-name">
@@ -2086,8 +2122,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                               <button
                                 type="button"
                                 className="dh-event-title"
-                                data-return-key={event.symbol}
-                                onClick={() => openSymbol(event.symbol, undefined, {module: "earnings", key: event.symbol})}
+                                data-return-key={earningsKey(event)}
+                                onClick={() => openSymbol(event.symbol, undefined, {module: "earnings", key: earningsKey(event)})}
                               >
                                 {event.symbol}
                               </button>
@@ -2411,7 +2447,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                     Letzter) × Multiplikator, kein Tick-Handel ·{" "}
                     Erfolgreiche Ketten: {optionsResource.data.successfulSymbols?.join(", ") ||
                       (optionsResource.data.successfulSymbols || !optionsSymbols.length ? "keine" : "unbekannt")} ·
-                    Angezeigt: {optionsResource.data.items.length} Kontrakte ({[...new Set(optionsResource.data.items.map(item => item.symbol))].join(", ") || "keine Treffer"})
+                    Angezeigt: {optionsResource.data.items.length} Kontrakte
+                    {optionsResource.data.items.length > 0 && ` (${[...new Set(optionsResource.data.items.map(item => item.symbol))].join(", ")})`}
                     {optionsResource.data.gaps.length
                       ? ` · ${fmtCount(optionsResource.data.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}
@@ -2428,12 +2465,8 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               >
                 {(optionsResource.data?.items ?? []).length === 0 ? (
                   <GapEmpty
-                    gap={optionsResource.data?.gaps[0]}
-                    fallback={
-                      optionsResource.data?.gaps[0]?.code === "unconfigured"
-                        ? "Für Optionsdaten fehlt eine erreichbare Quelle."
-                        : "Keine Treffer für die angefragten Basiswerte."
-                    }
+                    gap={!checkedOptions?.length ? optionsResource.data?.gaps.find(gap => gap.code === "unconfigured") : undefined}
+                    fallback={optionsEmpty}
                     onSetup={() => go("D20")}
                   />
                 ) : (
@@ -2918,7 +2951,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                   const secondary = earningsSecondary(event, p);
                   return (
                     <li
-                      key={`${event.symbol}-${event.date ?? event.time}-${event.session}`}
+                      key={earningsKey(event)}
                     >
                       <span className="dh-earnings-date">
                         {earningsTab === "today" && event.time
@@ -2930,9 +2963,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                           <button
                             type="button"
                             className="dh-event-title"
+                            data-return-key={earningsKey(event)}
                             onClick={() => {
                               setEarningsOpen(false);
-                              openSymbol(event.symbol, undefined, {module: "earnings", key: event.symbol});
+                              openSymbol(event.symbol, undefined, {module: "earnings", key: earningsKey(event), expanded: true});
                             }}
                           >
                             {event.symbol}

@@ -39,6 +39,9 @@ async function dashboard(t, mode, hidden = {}) {
       const failed = mode === "failed";
       const partial = mode === "partial";
       const covered = !absent && !failed;
+      if (name === "options-activity") return Response.json({...base,items:[],
+        successfulSymbols:mode==="failedOptions"?[]:["ABC"],
+        gaps:mode==="failedOptions"?[{area:"options",code:"unavailable",message:"HTTP 503"}]:[]});
       const source = {name:"Testquelle",configured:!absent,ok:covered,asOf:covered ? time : null};
       const gaps = area => absent || failed || partial ? [{
         area,code:absent ? "unconfigured" : failed ? "timeout" : "omitted", message:"INSIGHTS_FIXTURE"
@@ -73,7 +76,7 @@ async function dashboard(t, mode, hidden = {}) {
         const populated = covered && mode !== "empty";
         const watch = mode === "watch";
         return Response.json({...base,indices:[],period:mode === "wrong" ? "1M" : period,
-          universe:{configured:!absent,total:3,covered:populated ? 3 : 0,complete:populated},
+          universe:{configured:!absent,total:3,totalKnown:mode!=="unknownSize",covered:populated ? 3 : 0,complete:populated && mode!=="unknownSize"},
           sectors:populated ? [{sector:"Test",averageChangePercent:0,cells}] : [],
           gaps:gaps("universe"),
           sentiment:{basis:watch ? "watchlist" : "market",score:0,
@@ -92,6 +95,18 @@ async function dashboard(t, mode, hidden = {}) {
   `, ["style.css","insights/insights.css","insights/dashboardHome.css"]);
   return page;
 }
+
+test("D00: unknown totals and failed option requests are not reported as full coverage or zero hits", async t => {
+  const page = await dashboard(t, "unknownSize", {options:true});
+  const heat = card(page,"Sektor-Heatmap");
+  await heat.getByText(/3 Titel mit Daten, Gesamtzahl unbekannt/).waitFor();
+  assert.doesNotMatch(await heat.innerText(), /3\/3/);
+  const options = card(page,"Optionsaktivität (geschätzt)");
+  await options.getByText(/Keine Treffer für die geprüften Basiswerte: ABC/).waitFor();
+  await page.evaluate(()=>window.show("failedOptions"));
+  await options.getByText(/Keine Optionskette konnte geprüft werden/).waitFor();
+  assert.doesNotMatch(await options.innerText(), /keine Treffer/i);
+});
 
 test("D00: period, scale, accessible description and weighting follow only matching data", async t => {
   const page = await dashboard(t, "full");

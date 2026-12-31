@@ -230,7 +230,10 @@ export function ProvidersPage({ p, go }: FeatureProps) {
   const [credentialError, setCredentialError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [selectedId, setSelectedId] = useState<ProviderCard["id"] | null>(null);
+  const [guide] = useState<{ service: string; origin: string } | undefined>(() => history.state?.guide);
+  const [selectedId, setSelectedId] = useState<ProviderCard["id"] | null>(
+    guide?.service === "alpaca" ? "alpaca" : null,
+  );
   const [aiOpen, setAiOpen] = useState(false);
   const aiRef = useRef<HTMLDivElement>(null);
 
@@ -481,19 +484,20 @@ export function ProvidersPage({ p, go }: FeatureProps) {
       (item) => !["alpaca", "yfinance", "assistant-ai"].includes(item.id),
     ) ?? [];
 
-  const [guide] = useState<{ service: string; origin: string } | undefined>(() => history.state?.guide);
   const guideRef = useRef<HTMLDetailsElement>(null);
+  const tradeGuideRef = useRef<HTMLHeadingElement>(null);
+  const tradeGuide = guide?.service === "alpaca" && selected?.id === "alpaca";
   const guideAvailable = paths.some(item => item.id === guide?.service);
   useEffect(() => {
-    const detail = guideRef.current;
-    if (!detail || !guideAvailable) return;
-    detail.open = true;
+    const detail = tradeGuide ? tradeGuideRef.current : guideRef.current;
+    if (!detail || (!tradeGuide && !guideAvailable)) return;
+    if (detail instanceof HTMLDetailsElement) detail.open = true;
     const frame = requestAnimationFrame(() => {
-      detail.querySelector("summary")?.focus({ preventScroll: true });
+      (detail.querySelector("summary") ?? detail).focus({ preventScroll: true });
       detail.scrollIntoView({ block: "center" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [guideAvailable]);
+  }, [guideAvailable, tradeGuide]);
 
   const selectedIsAlpaca = selected?.id === "alpaca";
   const selectedEnabled =
@@ -681,6 +685,13 @@ export function ProvidersPage({ p, go }: FeatureProps) {
                     <ProviderStatusBadge card={selected} />
                   </header>
 
+                  {tradeGuide && (
+                    <div className="provider-detail-controls">
+                      <h2 tabIndex={-1} ref={tradeGuideRef}>Time &amp; Sales über Alpaca</h2>
+                      <p>Prüfe hier den Alpaca-Zugang und den gewählten Feed. Die Berechtigung für Trades vergibt Alpaca.</p>
+                      <Button onClick={() => history.back()}>Zurück: {guide.origin}</Button>
+                    </div>
+                  )}
                   <div className="provider-detail-controls">
                     <label className="market-check">
                       <input

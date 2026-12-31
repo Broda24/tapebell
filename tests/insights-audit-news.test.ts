@@ -143,6 +143,19 @@ test("scope=market companion fallback uses only the configured universe", async 
   assert.ok(body.gaps.every((gap) => !gap.message.includes("Watchlist")));
 });
 
+test("Companion news distinguishes malformed items from a confirmed empty list", async () => {
+  for (const [symbol, news] of [["BAD", [{}]], ["EMPTY", []]] as const) {
+    globalThis.fetch = async () => Response.json({news});
+    const ctx = makeContext("/api/insights/news?scope=market", {
+      MARKET_COMPANION_TOKEN: "fixture", INSIGHTS_UNIVERSE: symbol,
+    });
+    const body = await (await handle(ctx)).json();
+    assert.deepEqual(body.items, []);
+    assert.equal(body.source.ok, true);
+    assert.deepEqual(body.gaps.map((gap: {code: string}) => gap.code), news.length ? ["partial"] : []);
+  }
+});
+
 test("scope=market without source or universe returns a friendly gap", async () => {
   let called = false;
   globalThis.fetch = async () => {

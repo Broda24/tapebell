@@ -891,9 +891,9 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                     <div className="fin-row">
                       <Button
                         className="fin-small-btn"
-                        onClick={() => openGuide(go, "finance-l2", "Orderbuch", {active, chartInterval})}
+                        onClick={() => openGuide(go, "alpaca", "Orderbuch", {active, chartInterval})}
                       >
-                        Level 2: Anleitung zur Serverkonfiguration
+                        Time &amp; Sales: Alpaca-Zugang und Feed prüfen
                       </Button>
                       <Button
                         className="fin-small-btn"

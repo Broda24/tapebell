@@ -33,6 +33,7 @@ test("D01/D02/D04/D05: real Vela restore, layout lifecycle, docks and keyboard t
     VelaWorkspace.prototype.on = function(name, listener) {
       const off = subscribe.call(this, name, listener);
       if (name !== "cell:created" || !document.querySelector(".market-multichart")) return off;
+      window.grid = this;
       window.gridSubscriptions++;
       return () => { window.gridSubscriptions--; off(); };
     };
@@ -111,6 +112,24 @@ test("D01/D02/D04/D05: real Vela restore, layout lifecycle, docks and keyboard t
         .locator(".market-cell-feed")
         .filter({ hasText: /C2.*verzögert/ })
         .waitFor();
+    if (width === 1280) {
+      await page.setViewportSize({width:1024,height:800});
+      await page.evaluate(() => {
+        const ws = window.grid;
+        const groups = Object.fromEntries(ws.cells().map(({id}, i) => [id, i < 2 ? "left" : "right"]));
+        for (const kind of ["timeframe","viewport","crosshair","symbol"]) ws.sync.set(kind, groups);
+      });
+      await page.locator('.market-coupling input:checked').nth(3).waitFor();
+      await chips.first().click({timeout:3000});
+      assert.deepEqual(await page.evaluate(() => {
+        const ws = window.grid;
+        return ws.cells().slice(1).map(({id}) => ws.sync.state().timeframe[id]);
+      }), ["left","right","right"]);
+      assert.equal(await chips.first().isChecked(), false);
+      await page.locator(".market-coupling-chip span").first().click({timeout:3000});
+      assert.ok(await chips.first().isChecked());
+      await page.setViewportSize({width,height:800});
+    }
     await page.getByRole("button", { name: /C1 \+ C2 koppeln/ }).click();
     assert.ok(await chips.first().isChecked());
     await page.getByRole("button", { name: /Letzte Kerze/ }).click();
@@ -118,7 +137,7 @@ test("D01/D02/D04/D05: real Vela restore, layout lifecycle, docks and keyboard t
     await page.waitForFunction(() => window.gridSubscriptions === 0);
   }
   await page.locator(".market-desk-left").waitFor();
-  for (const width of [800, 1024, 1280, 1366]) {
+  for (const width of [390, 800, 1024, 1280, 1366]) {
     await page.setViewportSize({ width, height: 800 });
     await show(2);
     const dock = await page.locator(".market-indicator-dock").boundingBox();
@@ -140,9 +159,8 @@ test("D01/D02/D04/D05: real Vela restore, layout lifecycle, docks and keyboard t
         [...el.querySelectorAll("button")].every((button) => {
           const { x, y, width, height } = button.getBoundingClientRect();
           if (!width || !height) return true;
-          return !document
-            .elementFromPoint(x + width / 2, y + height / 2)
-            ?.closest(".market-indicator-dock");
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+          return !!hit && !hit.closest(".market-indicator-dock");
         }),
       ),
     );
@@ -154,10 +172,12 @@ test("D01/D02/D04/D05: real Vela restore, layout lifecycle, docks and keyboard t
             .locator(".market-drawings .vela-ot:visible")
             .first()
             .waitFor();
+          assert.equal(await page.locator(".market-drawings-side").isVisible(), false);
           await page
             .locator(".market-drawings .vela-widget-topbar")
             .getByRole("button", { name: /Objektbaum/ })
             .click();
+          await page.locator(".market-drawings-side").waitFor();
         }
       }
       const list = page.locator(

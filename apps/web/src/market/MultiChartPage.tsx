@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CellSeed } from "@luxalgo/vela/workspace";
 import { Save, X } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
@@ -58,7 +58,7 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
   const { containerRef, ws, store, ready, initError, openSymbolSearch } = controller;
   const [layoutId, setLayoutId] = useState("4");
   const [cellInfos, setCellInfos] = useState<CellInfo[]>([]);
-  const [grouped, setGrouped] = useState<Record<string, boolean>>({});
+  const [grouped, setGrouped] = useState<Record<string, string>>({});
   const [panelOpen, setPanelOpen] = useState(false);
 
   useEffect(() => {
@@ -82,16 +82,13 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
         const live = ws.cells();
         if (!live.some(cell => cell.id === activeId)) return;
         const link = ws.sync.state().timeframe;
-        const next: Record<string, boolean> = {};
+        const next: Record<string, string> = {};
         for (const { id } of live) {
           // A single selection remains checked while the user picks a peer.
           if (link && typeof link === "object") {
             const group = link[id];
-            next[id] = group === "a" || Boolean(group &&
-              live.some(other => other.id !== id && link[other.id] === group));
-          } else {
-            next[id] = link === true;
-          }
+            if (group && group !== `solo_${id}`) next[id] = group;
+          } else if (link === true) next[id] = "a";
         }
         setGrouped(next);
         setCellInfos(live.map((cell, index) => ({
@@ -209,43 +206,37 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     };
   }, [containerRef, ws]);
 
-  const applySync = useCallback(
-    (nextGrouped: Record<string, boolean>) => {
-      if (!ws) return;
-      const ids = ws.cells().map((cell) => cell.id);
-      const anyGrouped = ids.some((id) => nextGrouped[id]);
-      for (const kind of SYNC_KINDS) {
-        if (!anyGrouped) {
-          ws.sync.set(kind, false);
-          continue;
-        }
-        const map: Record<string, string> = {};
-        for (const id of ids) {
-          map[id] = nextGrouped[id] ? "a" : `solo_${id}`;
-        }
-        ws.sync.set(
-          kind as "symbol" | "timeframe" | "viewport" | "crosshair",
-          map,
-        );
-      }
-    },
-    [ws],
-  );
+  const active = cellInfos.find(cell => cell.active);
+  const joinGroup = (active && grouped[active.id]) || Object.values(grouped)[0] || "a";
+  const multipleGroups = new Set(Object.values(grouped)).size > 1;
 
   function toggleGroup(id: string) {
-    const next = { ...grouped, [id]: !grouped[id] };
+    if (!ws) return;
+    const next = { ...grouped };
+    if (grouped[id]) delete next[id];
+    else next[id] = joinGroup;
+    // Persisted workspaces can have distinct maps for each kind of sync.
+    // A checkbox edits only its own cell, including when leaving a group.
+    const previous = ws.sync.state();
+    for (const kind of SYNC_KINDS) {
+      const link = previous[kind];
+      if (!link && !next[id]) continue;
+      const map = typeof link === "object" && link
+        ? { ...link }
+        : Object.fromEntries(ws.cells().map(cell => [cell.id, link ? "a" : `solo_${cell.id}`]));
+      map[id] = next[id] ?? `solo_${id}`;
+      ws.sync.set(kind, map);
+    }
     setGrouped(next);
-    applySync(next);
   }
 
   function coupleFirstTwo() {
-    const ids = ws?.cells().map((cell) => cell.id) ?? [];
-    const next: Record<string, boolean> = {};
-    for (const id of ids) next[id] = false;
-    if (ids[0]) next[ids[0]] = true;
-    if (ids[1]) next[ids[1]] = true;
-    setGrouped(next);
-    applySync(next);
+    if (!ws) return;
+    const ids = ws.cells().map(cell => cell.id);
+    if (ids.length < 2) return;
+    const map = Object.fromEntries(ids.map((id, i) => [id, i < 2 ? "a" : `solo_${id}`]));
+    for (const kind of SYNC_KINDS) ws.sync.set(kind, map);
+    setGrouped({ [ids[0]!]: "a", [ids[1]!]: "a" });
   }
 
   const feeds = new Map<string, { cell: CellInfo; labels: string[] }>();
@@ -256,7 +247,6 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
     entry.labels.push(cell.label);
     feeds.set(key, entry);
   }
-  const active = cellInfos.find(cell => cell.active);
   const firstTwo = cellInfos.slice(0, 2);
   const firstTwoSymbols = firstTwo.filter((cell) => Boolean(cell.symbol));
   const canCoupleFirstTwo =
@@ -296,7 +286,10 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
             aria-label="Kopplung"
             title="Die Gruppe teilt Symbol, Intervall, Ansicht und Fadenkreuz. Einzelne Zellen bleiben unabhängig; Intervallwechsel betreffen nur die Gruppe."
           >
-            <span className="market-coupling-label" id="coupling-scope">Gemeinsam: Symbol, Intervall, Ansicht und Fadenkreuz</span>
+            <span className="market-coupling-label" id="coupling-scope">
+              Gemeinsam: Symbol, Intervall, Ansicht und Fadenkreuz
+              {multipleGroups && ` · Neue Kopplung mit Gruppe ${joinGroup}`}
+            </span>
             {cellInfos.map((cell) => (
               <label
                 key={cell.id}
@@ -305,17 +298,17 @@ export function MultiChartPage({ p, symbol }: FeatureProps) {
                     ? "market-chip market-chip-active market-coupling-chip"
                     : "market-chip market-coupling-chip"
                 }
-                title={`Zelle ${cell.label} koppeln · ${cell.symbol || "leer"}`}
+                title={`Zelle ${cell.label} · ${cell.symbol || "leer"} · ${grouped[cell.id] ? `Aus Gruppe ${grouped[cell.id]} lösen` : `Mit Gruppe ${joinGroup} koppeln`}`}
               >
                 <input
                   type="checkbox"
                   aria-describedby="coupling-scope"
                   checked={Boolean(grouped[cell.id])}
-                  aria-label={`Zelle ${cell.label} koppeln (${cell.symbol || "leer"}${cell.active ? ", aktiv" : ""})`}
+                  aria-label={`Zelle ${cell.label} koppeln (${cell.symbol || "leer"}${cell.active ? ", aktiv" : ""}${grouped[cell.id] ? `, Gruppe ${grouped[cell.id]}` : ""})`}
                   onChange={() => toggleGroup(cell.id)}
                 />
                 <span>
-                  {cell.label}{cell.active ? " · aktiv" : ""} · {cell.symbol || "leer"}
+                  {cell.label}{multipleGroups && grouped[cell.id] ? ` · ${grouped[cell.id]}` : ""}{cell.active ? " · aktiv" : ""} · {cell.symbol || "leer"}
                 </span>
               </label>
             ))}

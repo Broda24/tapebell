@@ -697,6 +697,14 @@ export async function fetchNews(
       source.ok = true;
       source.asOf = Math.max(source.asOf ?? 0, outcome.fetchedAt);
       source.name = "yfinance Companion (news)";
+      if (outcome.normalized.skipped) {
+        gaps.push({
+          area: "news",
+          code: "partial",
+          message: `${outcome.normalized.skipped} Nachrichten ohne Titel wurden ausgelassen.`,
+          symbols: [outcome.symbol],
+        });
+      }
       for (const item of outcome.normalized.items) {
         if (item.symbols.length === 0) item.symbols = [outcome.symbol];
         items.push(item);
@@ -1434,6 +1442,7 @@ export async function fetchOptions(
   ctx: Context,
   symbol: string,
   expiration: string | null,
+  purpose: "analysis" | "activity" = "analysis",
 ): Promise<OptionsPayload> {
   const gaps: Gap[] = [];
   const params: Record<string, string> = { symbol, kind: "options" };
@@ -1539,7 +1548,12 @@ export async function fetchOptions(
           message: `Für ${withoutMark} Kontrakte fehlt ein belastbarer Markpreis; IV und ATM-Straddle sind dort nicht verfügbar.`,
         });
       }
-      if (!calls.length && !puts.length) {
+      // An explicitly empty snapshot is a successful activity check. Missing or
+      // rejected contracts do not prove zero activity. Analysis needs a contract.
+      const emptySnapshot = purpose === "activity" &&
+        Array.isArray(chainRaw.calls) && chainRaw.calls.length === 0 &&
+        Array.isArray(chainRaw.puts) && chainRaw.puts.length === 0;
+      if (!calls.length && !puts.length && !emptySnapshot) {
         gaps.push({
           area: "options",
           code: "partial",

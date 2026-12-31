@@ -97,7 +97,8 @@ test("D00: all chart rows support one activation; delayed prices preserve target
         await new Promise(resolve => window.finish = resolve);
         return Response.json({...base, today:{orders:[],risks:[],alerts:[],feedFailures:[]},
           portfolio:{positions:[],value:null,day:null,missing:[],notes:[]},
-          watchlist:cells, indices:[], earnings:[{symbol:"AAPL",date:"2030-01-02",session:"before"}], news:[]});
+          watchlist:cells, indices:[], earnings:["AAPL","NVDA","MSFT","XYZ","AAPL"].slice(0,window.eventCount ?? 5)
+            .map((symbol,i)=>({symbol,date:"2030-01-0"+(i+2),session:"before"})), news:[]});
       }
       if (path.includes("insights/market?")) return Response.json({...base, period:"1D", indices:[
           {...cells[0],symbol:"FUND.DE",label:"FUND.DE",assetClass:"ETF",currency:"EUR"},
@@ -184,12 +185,29 @@ test("D00: all chart rows support one activation; delayed prices preserve target
   await page.goBack();
   await page.waitForFunction(()=>document.activeElement?.dataset.returnKey==="NVDA");
   await page.evaluate(()=>window.finish());
-  await page.locator('[data-return-module="earnings"] .dh-event-title').press("Enter");
+  await page.locator('[data-return-module="earnings"] .dh-event-title').first().press("Enter");
   await page.getByRole("heading",{name:"Chart"}).waitFor();
   await page.goBack();
   await page.locator('[data-return-module="earnings"] h2:focus').waitFor();
   await page.evaluate(()=>window.finish());
-  await page.waitForFunction(()=>document.activeElement?.dataset.returnKey==="AAPL");
+  await page.waitForFunction(()=>document.activeElement?.dataset.returnKey==="AAPL-2030-01-02-before");
+  await page.getByText("+1 weitere", {exact:true}).click();
+  const fifth = page.locator('dialog [data-return-key="AAPL-2030-01-06-before"]');
+  await fifth.click();
+  await page.getByRole("heading",{name:"Chart"}).waitFor();
+  await page.goBack();
+  await page.locator('[data-return-module="earnings"] h2:focus').waitFor();
+  await page.evaluate(()=>window.finish());
+  await page.waitForFunction(()=>document.activeElement?.dataset.returnKey==="AAPL-2030-01-06-before");
+  assert.ok(await fifth.isVisible());
+  await fifth.press("Enter");
+  await page.getByRole("heading",{name:"Chart"}).waitFor();
+  await page.goBack();
+  await page.locator('[data-return-module="earnings"] h2:focus').waitFor();
+  await page.evaluate(()=>{window.eventCount=4; window.finish();});
+  await page.locator('[data-return-module="earnings"] .dh-event-title').first().waitFor();
+  assert.ok(await page.locator('[data-return-module="earnings"] h2:focus').isVisible());
+  assert.equal(await page.locator("dialog[open]").count(),0);
   await page.setViewportSize({width:800,height:800});
   assert.equal(await dividers.count(),0);
 });

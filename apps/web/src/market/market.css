@@ -2799,6 +2799,7 @@
 }
 
 .market-multichart-toolbar .market-grow {
+  flex: 1 1 440px;
   flex-wrap: wrap;
   gap: 6px 10px;
 }
@@ -2813,6 +2814,7 @@
 
 .market-coupling {
   display: flex;
+  max-width: 100%;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 6px;
@@ -2871,6 +2873,7 @@
 }
 
 .market-multichart-meta {
+  max-width: 100%;
   margin-left: auto;
   gap: 6px;
   flex-wrap: wrap;
@@ -3070,6 +3073,12 @@
   min-height: 0;
   border: 0;
   border-radius: 0;
+}
+
+.market-indicator-stage .vela-widget-topbar,
+.market-drawings-split .vela-widget-topbar {
+  height: auto;
+  flex-wrap: wrap;
 }
 
 .market-indicator-toast {
@@ -3475,6 +3484,11 @@
   min-height: 0;
   border: 0;
   border-radius: 0;
+}
+
+/* Vela's open object tree already provides the drawing list and its controls. */
+.market-drawings-split:has(.vela-ot:not([hidden])) .market-drawings-side {
+  display: none;
 }
 
 .market-drawings-side {

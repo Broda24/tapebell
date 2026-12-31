@@ -731,7 +731,7 @@ export async function handle(ctx: Context): Promise<Response> {
         });
       }
       const results = await Promise.all(
-        symbols.map((symbol) => fetchOptions(ctx, symbol, null)),
+        symbols.map((symbol) => fetchOptions(ctx, symbol, null, "activity")),
       );
       const items: Array<Record<string, unknown>> = [];
       let ok = false;

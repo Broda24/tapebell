@@ -23,6 +23,14 @@ async function fixture(t, name, file) {
       if (path.includes("bars")) return Response.json({symbol:"AAPL",currency:"USD",feed:"test",
         bars:Array.from({length:500},(_,i)=>({time:Date.UTC(2024,0,i+1),open:100,high:105,low:98,close:102,volume:300}))});
       if (path.includes("scripts") && window.mode === "failure") return Response.json({},{status:503});
+      if (path.includes("scripts") && window.mode === "race") {
+        const scripts = ["A","B","C"].map((id,i)=>({id,name:"Script "+id,kind:"strategy",activeVersion:i+1}));
+        const script = scripts.find(s=>path.endsWith("/"+s.id));
+        if (!script) return Response.json({scripts});
+        if (script.id === "B") await new Promise(resolve=>window.finishB=resolve);
+        return Response.json({script,versions:[{version:script.activeVersion,active:true,
+          id:"v"+script.id,source:"strategy('"+script.id+"')",hash:"0123456789"}]});
+      }
       const script = {id:"test",name:"Test",kind:window.mode};
       return Response.json({scripts:["indicator","strategy"].includes(window.mode)?[script]:[],
         script, versions:[{source:"strategy('Test')",active:true,id:"v1",hash:"0123456789",version:1}],
@@ -78,6 +86,35 @@ test("D19: debugger compares only loaded sources and gates breakpoints", async (
   await page.evaluate(() => window.show("failure"));
   await page.getByText(/leerer Editor/).waitFor();
 });
+
+for (const [component, file, label] of [
+  ["PineDebugger","debugger","Gespeichertes Skript"],
+  ["PineBacktest","backtest","Strategieskript"],
+]) {
+  test(`${file}: a delayed response for B cannot replace C`, async (t) => {
+    const page = await fixture(t, component, file);
+    await page.evaluate(() => window.show("race"));
+    const select = page.getByRole("combobox", {name:label});
+    const state = file === "debugger"
+      ? page.locator(".cm-content").first() : page.getByLabel("Skriptversion");
+    if (file === "debugger") await page.getByText(/entspricht der geladenen/).waitFor();
+    else await state.waitFor();
+    await select.selectOption("B");
+    await page.waitForFunction(() => !!window.finishB);
+    if (file === "debugger") assert.ok(await page.getByLabel("Bar-Index für Haltepunkt").isDisabled());
+    else assert.equal(await state.count(),0);
+    await select.selectOption("C");
+    if (file === "debugger") await page.locator(".pine-editor-head strong").filter({hasText:"Script C"}).waitFor();
+    else await state.waitFor();
+    await page.evaluate(() => {
+      window.finishB();
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await select.inputValue(),"C");
+    if (file === "debugger") assert.match(await state.innerText(), /strategy\('C'\)/);
+    else assert.equal(await state.inputValue(),"3");
+  });
+}
 
 test("D06: HTTPS comes before permission, no automatic requests", async (t) => {
   const page = await fixture(t, "PineAlerts", "alerts");

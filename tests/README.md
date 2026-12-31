@@ -3,7 +3,14 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.15
+## Regressionstests 0.9.9 bis 0.9.16
+
+Für 0.9.16 prüfen `chart-grid` die getrennten Kopplungsgruppen und den Wechsel
+zum Vela-Objektbaum, `guide-screener` die Zuordnung von Time & Sales und
+`pine-states` die Reihenfolge asynchroner Skriptantworten. `dashboard` prüft
+die Rückkehr in die erweiterte Earnings-Liste. `dashboard-coverage`,
+`insights-audit-news` und `options-coverage` unterscheiden unbekannte,
+fehlerhafte und erfolgreich leere Ergebnisse.
 
 Für 0.9.15 prüft `insights-market-periods` die Kursbasis der Tages-, Wochen-
 und Monatsrenditen. `dashboard-coverage`, `dashboard-data` und

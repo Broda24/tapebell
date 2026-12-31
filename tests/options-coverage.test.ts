@@ -32,4 +32,15 @@ test("D00: successful option chains include zero-volume results but exclude fail
   const data = await response.json();
   assert.deepEqual(data.successfulSymbols, ["AAA", "CCC"]);
   assert.deepEqual(data.items.map((row: {symbol:string}) => row.symbol), ["CCC"]);
+  globalThis.fetch = async input => {
+    const symbol = new URL(String(input)).searchParams.get("symbol");
+    if (symbol === "BBB") return Response.json({}, {status:503});
+    return Response.json({symbol, chain:{
+      expiration:"2030-01-18",calls:symbol === "AAA" ? [] : [{}],puts:[],
+    }});
+  };
+  const mixed = await (await handle(ctx)).json();
+  assert.deepEqual(mixed.successfulSymbols, ["AAA"]);
+  assert.deepEqual(mixed.items, []);
+  assert.equal(mixed.sources[0].ok, true);
 });

@@ -68,6 +68,8 @@ function showValue(value: unknown, locale: string): string {
 export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
+  const [pendingId, setPendingId] = useState("");
+  const scriptRequest = useRef<AbortController | null>(null);
   const [source, setSource] = useState("");
   const [loadedSource, setLoadedSource] = useState("");
   const [scriptName, setScriptName] = useState("");
@@ -112,6 +114,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   useEffect(() => {
     mountedRef.current = true;
     const controller = new AbortController();
+    scriptRequest.current = controller;
     void (async () => {
       try {
         const response = await pineScriptsApi.list(controller.signal);
@@ -127,7 +130,8 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
           response.scripts.find((entry) => entry.id === preferred) ??
           response.scripts.find((entry) => !entry.archived) ??
           response.scripts[0];
-        if (found) {
+        if (found && !controller.signal.aborted) {
+          setPendingId(found.id);
           const detail = await pineScriptsApi.get(found.id, controller.signal);
           if (controller.signal.aborted || !mountedRef.current) return;
           const active =
@@ -142,10 +146,13 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
           setScriptError(
             errorMessage(error, "Skripte konnten nicht geladen werden."),
           );
+      } finally {
+        if (!controller.signal.aborted) setPendingId("");
       }
     })();
     return () => {
       mountedRef.current = false;
+      scriptRequest.current?.abort();
       controller.abort();
       barsAbortRef.current?.abort();
       jobTokenRef.current++;
@@ -212,9 +219,14 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   }, [symbol, interval, validSymbol]);
 
   async function selectScript(id: string) {
+    scriptRequest.current?.abort();
+    const controller = new AbortController();
+    scriptRequest.current = controller;
+    setPendingId(id);
     setScriptError("");
     try {
-      const detail = await pineScriptsApi.get(id);
+      const detail = await pineScriptsApi.get(id, controller.signal);
+      if (controller.signal.aborted) return;
       const active =
         detail.versions.find((entry) => entry.active) ?? detail.versions[0];
       setSelectedId(id);
@@ -235,14 +247,17 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
         // optional
       }
     } catch (error) {
+      if (controller.signal.aborted) return;
       setScriptError(
         errorMessage(error, "Skript konnte nicht geladen werden."),
       );
+    } finally {
+      if (!controller.signal.aborted) setPendingId("");
     }
   }
 
   function addBreakpoint() {
-    if (!source.trim() || busy) return;
+    if (!source.trim() || busy || pendingId) return;
     if (!bars) {
       setJobMessage("Zuerst Marktdaten laden.");
       return;
@@ -396,7 +411,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
   const currentBarInfo = currentBar !== null && bars ? bars[currentBar] : null;
   const busy = job !== "idle";
   const canStart = Boolean(
-    bars && bars.length && seriesMeta && source.trim() && validSymbol && !busy,
+    bars && bars.length && seriesMeta && source.trim() && validSymbol && !busy && !pendingId,
   );
   const firstBreakpoint = sortedBreakpoints[0] ?? null;
 
@@ -438,11 +453,12 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
             <label className="pine-field">
               <span>Gespeichertes Skript</span>
               <select
-                value={selectedId}
+                value={pendingId || selectedId}
+                aria-busy={Boolean(pendingId)}
                 onChange={(event) => void selectScript(event.target.value)}
                 disabled={busy}
               >
-                {!scripts.length && <option value="">Keine Skripte</option>}
+                {!selectedId && !pendingId && <option disabled value="">{scripts.length ? "Skript wählen" : "Keine Skripte"}</option>}
                 {scripts.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name} · V{entry.activeVersion}
@@ -511,7 +527,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                   min={0}
                   max={lastBarIndex ?? 0}
                   value={breakpointInput}
-                  disabled={!source.trim() || !bars || busy}
+                  disabled={!source.trim() || !bars || busy || Boolean(pendingId)}
                   onChange={(event) => setBreakpointInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
@@ -527,7 +543,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                   aria-label="Bar-Index für Haltepunkt"
                 />
               </label>
-              <Button onClick={addBreakpoint} disabled={!source.trim() || !bars || busy}>
+              <Button onClick={addBreakpoint} disabled={!source.trim() || !bars || busy || Boolean(pendingId)}>
                 <Plus />
                 Setzen
               </Button>
@@ -611,6 +627,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
             <div className="pine-field-row">
               <div className="pine-grow">
                 <strong>{scriptName || "Kein Skript geladen"}</strong>
+                {pendingId && <span role="status">Skript wird geladen …</span>}
                 <span className="pine-muted pine-small">
                   {" "}
                   {!source.trim() ? "· leerer Editor" : !loadedSource
@@ -623,7 +640,7 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
                 <Button
                   onClick={() => void applyChartPreview()}
                   disabled={
-                    !validSymbol || !source.trim() || chartApplying || busy
+                    !validSymbol || !source.trim() || chartApplying || busy || Boolean(pendingId)
                   }
                 >
                   <Play />
@@ -634,7 +651,13 @@ export function PineDebugger({ p, symbol: activeSymbol, go }: FeatureProps) {
           </div>
           <PineEditor
             value={source}
-            onChange={setSource}
+            onChange={(value) => {
+              if (pendingId) {
+                scriptRequest.current?.abort();
+                setPendingId("");
+              }
+              setSource(value);
+            }}
             onReady={(api) => {
               editorRef.current = api;
             }}

@@ -1,6 +1,23 @@
-# Oberfläche, Routen und Datenwelle 0.9.15
+# Oberfläche, Routen und Datenwelle 0.9.16
 
-Stand: 31.12.2026. Implementierungsstand 0.9.15.
+Stand: 01.01.2027. Implementierungsstand 0.9.16.
+
+## Änderungen in 0.9.16
+
+- Im Multi-Chart bleiben die anderen Gruppen beim Lösen einer Zelle erhalten.
+  Die Angaben zum Feed weichen den Kopplungsschaltern bei wenig Platz aus.
+- Die Chart-Werkzeugleiste bricht bei Bedarf um. Solange der Vela-Objektbaum
+  geöffnet ist, übernimmt er die Zeichnungsliste. Beim Schließen erscheint
+  der zuvor aktive Seitenbereich wieder.
+- Die Heatmap kennzeichnet eine unbekannte Gesamtzahl. Verwirft der Companion
+  Nachrichten ohne Titel, meldet das Dashboard unvollständige Abdeckung.
+- Bei fehlenden Trades führt das Orderbuch zur Alpaca-Konfiguration.
+  Für fehlende Markttiefe bleibt die Level-2-Anleitung zuständig.
+- Debugger und Backtests verwerfen verspätete Antworten nach einem Skriptwechsel.
+- Browser-Zurück stellt auch die erweiterte Earnings-Liste und den gewählten
+  Termin wieder her. Fehlt der Termin inzwischen, erhält die Überschrift den Fokus.
+- Eine erfolgreich geprüfte leere Optionskette zählt zum geprüften Umfang.
+  Fehlen alle Antworten, weist das Dashboard auf die fehlgeschlagene Prüfung hin.
 
 ## Änderungen in 0.9.15
 

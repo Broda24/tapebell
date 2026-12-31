@@ -5,6 +5,7 @@ type Service =
   | "insights-news"
   | "insights-yields"
   | "insights-calendar"
+  | "alpaca"
   | "finance-l2";
 
 // Hash navigation creates a fresh history entry synchronously, before hashchange.
