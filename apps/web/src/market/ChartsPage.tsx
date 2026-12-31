@@ -36,7 +36,6 @@ import {
   getHistory,
   getMeta,
   MarketError,
-  saveInstrument,
   toApiInterval,
 } from "./client";
 import type { HistoryStatusResponse } from "./types";
@@ -74,7 +73,6 @@ import {
   subscribeSeriesWarnings,
   velaSymbol,
 } from "./provider";
-import { searchResultProvider } from "../symbolSearch";
 import { ScreenshotStudio } from "./ScreenshotStudio";
 import { SessionStats } from "./SessionStats";
 import type { InstrumentMeta, SearchResult } from "./types";
@@ -573,26 +571,10 @@ export function ChartsPage({
         .catch(() => undefined);
   }
 
-  async function pickResult(result: SearchResult) {
+  function pickResult(result: SearchResult) {
     setSearchOpen(false);
-    const intent = searchIntent;
     setSearchIntent("open");
-    if (intent === "add") {
-      await addSearchResultToWatchlist(p, result, commit, showNotice);
-    }
     openSymbol(result.symbol);
-    if (intent !== "add") {
-      void saveInstrument({
-        symbol: result.symbol,
-        name: result.name,
-        exchange: result.exchange,
-        currency: result.currency,
-        assetClass: result.assetClass,
-        provider: searchResultProvider(result),
-        providerSymbol: result.symbol,
-        source: "search",
-      }).catch(() => undefined);
-    }
   }
 
   function openSearch(intent: SearchIntent = "open") {
@@ -1048,10 +1030,20 @@ export function ChartsPage({
             setSearchIntent("open");
           }}
         >
+          <p className="market-muted market-small">
+            Auswahl öffnet den Ticker im Chart. Das Datenrouting bestimmt die
+            Kursquelle. Die Instrumentzuordnung bleibt unverändert. Du kannst sie
+            auf der Seite „Symbolsuche“ auf dem Server speichern.
+            {searchIntent === "add" && " Nur „Zur Watchlist“ fügt den Ticker lokal hinzu."}
+          </p>
           <SymbolSearchPanel
             p={p}
             selectedSymbol={selected}
-            onPick={(result) => void pickResult(result)}
+            onPick={pickResult}
+            onAdd={searchIntent === "add" ? (result) => {
+              pickResult(result);
+              void addSearchResultToWatchlist(p, result, commit, showNotice);
+            } : undefined}
           />
         </Modal>
       )}

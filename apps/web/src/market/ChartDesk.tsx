@@ -10,10 +10,9 @@ import {
 import type { Profile, Screen } from "@tapebell/contracts";
 import { Button, Tool } from "@tapebell/ui";
 import { api, type SimulationContext } from "../feature";
-import { getMeta, getQuote, marketRequest, saveInstrument } from "./client";
+import { getMeta, getQuote, marketRequest } from "./client";
 import { assetLabel } from "./components";
 import { chartFeedLabel } from "./handoff";
-import { searchResultProvider } from "../symbolSearch";
 import type {
   InstrumentMeta,
   Quote,
@@ -621,21 +620,12 @@ export async function addSearchResultToWatchlist(
       showNotice(built.error);
       return false;
     }
-    const ok = await commit(built.profile);
+    const ok = await commit(built.profile).catch(() => false);
     if (!ok) {
       showNotice("Lokales Speichern der Watchlist fehlgeschlagen.");
       return false;
     }
-    await saveInstrument({
-      symbol: clean,
-      name: result.name,
-      exchange: result.exchange,
-      currency: result.currency,
-      assetClass: result.assetClass,
-      provider: searchResultProvider(result),
-      providerSymbol: clean,
-      source: "search",
-    }).catch(() => undefined);
+    showNotice(`${clean} zur lokalen Watchlist hinzugefügt.`);
   }
   return true;
 }

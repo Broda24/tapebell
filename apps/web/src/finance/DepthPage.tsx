@@ -239,7 +239,10 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
             "market/depth?" + new URLSearchParams({ symbol: active }),
             undefined,
             signal,
-          )
+          ).then((result) => {
+            if (result.symbol !== active) throw new Error("Orderbuch passt nicht zum Symbol.");
+            return result;
+          })
         : Promise.resolve(null),
     [active, valid],
   );
@@ -337,7 +340,8 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
     };
   }, [active, chartInterval, p.locale, p.zone, series]);
 
-  const data = dataState.data ?? null;
+  const data = !dataState.loading && !dataState.error && dataState.data?.symbol === active
+    ? dataState.data : null;
   const quote = data?.quote ?? null;
   const depth = data?.depth ?? null;
   const trades = data?.trades ?? null;
@@ -515,7 +519,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                 </div>
               }
             >
-              {hasQuoteData ? (
+              {!data ? null : hasQuoteData ? (
                 <div className="fin-quote-strip fin-topbook-grid">
                   <div>
                     <span>Geld</span>
@@ -690,9 +694,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                 ) : undefined
               }
             >
-              {!data ? (
-                <p className="fin-note">Wird mit dem Orderbuch geladen.</p>
-              ) : !depth ? (
+              {!data ? null : !depth ? (
                 <div className="fin-missing fin-missing-compact">
                   <CircleAlert />
                   <div>
@@ -810,9 +812,7 @@ export function DepthPage({ p, go, symbol: incomingSymbol }: FeatureProps) {
                 ) : undefined
               }
             >
-              {!data ? (
-                <p className="fin-note">Wird mit dem Orderbuch geladen.</p>
-              ) : !trades ? (
+              {!data ? null : !trades ? (
                 <div className="fin-missing fin-missing-compact">
                   <CircleAlert />
                   <div>

@@ -114,6 +114,10 @@ function HostSearchDialog({
           </label>
         </div>
       )}
+      {mode === "symbol" && <p className="market-muted market-small">
+        Der Chart lädt den Ticker über das Datenrouting. Die Auswahl speichert
+        keine Instrumentzuordnung und ändert die Watchlist nicht.
+      </p>}
       <SymbolSearchPanel
         p={p}
         initialQuery={initialQuery}

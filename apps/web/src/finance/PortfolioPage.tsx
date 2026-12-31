@@ -1563,7 +1563,8 @@ export function PortfolioPage({ p, go }: FeatureProps) {
   const portfolios = listState.data?.portfolios ?? [];
   const [selected, setSelected] = useState("");
   const [pending, setPending] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [formOpen, setCreating] = useState<boolean>();
+  const creating = formOpen ?? (Boolean(listState.data) && !listState.error && !portfolios.length);
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState<string>(
     currencies.includes(p.currency) ? p.currency : "EUR",
@@ -1634,7 +1635,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
           Depots neu laden
         </Button>
         {(hasPortfolios || creating) && (
-          <Button onClick={() => setCreating((value) => !value)}>
+          <Button onClick={() => setCreating(!creating)}>
             {!creating && <Plus />}
             {creating ? "Formular schließen" : "Depot anlegen"}
           </Button>
@@ -1663,6 +1664,7 @@ export function PortfolioPage({ p, go }: FeatureProps) {
       {creating && (
         <form className="fin-form fin-creator" onSubmit={createPortfolio}>
           <h2>Neues manuelles Depot</h2>
+          {!hasPortfolios && <p>Noch kein Depot. Nach der Anlage kannst du Buchungen eintragen oder eine CSV-Datei importieren.</p>}
           <div className="fin-grid">
             <Field label="Name">
               <input

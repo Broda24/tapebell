@@ -520,7 +520,8 @@ def fetch_search(query: str, limit: int, currency_lookup: int) -> dict[str, Any]
     except Exception as exc:
         raise HttpFailure(502, "upstream") from exc
     candidates: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    venue_counts: dict[str, int] = {}
     for raw in raw_quotes if isinstance(raw_quotes, list) else []:
         if not isinstance(raw, dict):
             continue
@@ -528,9 +529,17 @@ def fetch_search(query: str, limit: int, currency_lookup: int) -> dict[str, Any]
         if not symbol:
             continue
         symbol = symbol.upper()
-        if symbol.startswith("^") or not SYMBOL_RE.match(symbol) or symbol in seen:
+        exchange_code = _text(raw.get("exchange"), 40)
+        exchange = _text(raw.get("exchDisp"), 80) or exchange_code
+        key = (symbol, (exchange_code or exchange or "").upper())
+        if symbol.startswith("^") or not SYMBOL_RE.match(symbol) or key in seen:
             continue
-        seen.add(symbol)
+        seen.add(key)
+        # A second listing beyond the result limit still makes the ticker
+        # ambiguous for the currency lookup.
+        venue_counts[symbol] = venue_counts.get(symbol, 0) + 1
+        if len(candidates) >= limit:
+            continue
         quote_type = _text(raw.get("quoteType"), 40) or _text(raw.get("typeDisp"), 40)
         candidates.append(
             {
@@ -539,17 +548,23 @@ def fetch_search(query: str, limit: int, currency_lookup: int) -> dict[str, Any]
                 or _text(raw.get("shortname"), 200)
                 or _text(raw.get("longName"), 200)
                 or _text(raw.get("shortName"), 200),
-                "exchange": _text(raw.get("exchDisp"), 80) or _text(raw.get("exchange"), 80),
-                "exchangeCode": _text(raw.get("exchange"), 40),
+                "exchange": exchange,
+                "exchangeCode": exchange_code,
                 "currency": _text(raw.get("currency"), 12),
                 "assetClass": quote_type,
                 "quoteType": quote_type,
             }
         )
-        if len(candidates) >= limit:
-            break
     if candidates and currency_lookup > 0:
-        targets = candidates[:currency_lookup]
+        # A ticker-only lookup cannot identify the currency of a second venue.
+        targets = [
+            item for item in candidates
+            if item["currency"] is None
+            and venue_counts[item["symbol"]] == 1
+        ][:currency_lookup]
+    else:
+        targets = []
+    if targets:
         try:
             with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
                 currencies = list(pool.map(lambda item: _lookup_currency(item["symbol"]), targets))

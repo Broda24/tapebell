@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Context } from "../apps/api/src/context";
+import { route } from "../apps/api/src/market/handlers";
 import {
   rankCatalogEntries,
   scoreCatalogEntry,
@@ -79,4 +81,44 @@ test("ETF metadata is preserved and visible in the result", () => {
   assert.equal(result?.quoteType, "ETF");
   assert.equal(result?.source, "local");
   assert.equal(result?.currency, "USD");
+});
+
+test("D03: preview reads keep distinct external and local venues without updating the catalog", async (t) => {
+  const statements: string[] = [];
+  const db = {
+    prepare(sql: string) {
+      statements.push(sql);
+      return {
+        bind() { return this; },
+        first: async () => null,
+        all: async () => ({
+          results: ["XLON", "XBER"].map(exchange_code => ({
+            symbol: "ABC", exchange: exchange_code, exchange_code, name: "ABC",
+          })),
+        }),
+      };
+    },
+  } as unknown as Context["db"];
+  t.mock.method(globalThis, "fetch", async (path: string) =>
+    Response.json(path.includes("/search?") ? {
+      results: ["XLON", "xlon", "XNYS"].map(exchangeCode => ({
+        symbol: "ABC", exchange: "Market", exchangeCode,
+      })),
+    } : { symbol: "ABC", exchange: "Market", currency: "GBP" }),
+  );
+  async function get(path: string) {
+    const url = new URL(`https://test.invalid/api/market/${path}&preview=1`);
+    const response = await route({
+      url, request: new Request(url), db, owner: "fixture",
+      env: { MARKET_COMPANION_TOKEN: "fixture" },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const { results } = await get("search?q=ABC");
+  assert.deepEqual(results.map((hit: { exchangeCode: string }) => hit.exchangeCode),
+    ["XLON", "XNYS", "XBER"]);
+  const meta = await get("meta?symbol=ABC");
+  assert.equal(meta.currency, "GBP");
+  assert.ok(statements.every(sql => /^\s*SELECT\b/i.test(sql)));
 });

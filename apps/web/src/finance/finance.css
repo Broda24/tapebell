@@ -117,6 +117,13 @@
   grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
   gap: 12px 14px;
 }
+.fin-creator .fin-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  align-items: start;
+}
+.fin-creator h3 { font-size: 13px; }
+.fin-creator .field small { line-height: 1.45; color: var(--muted); }
+.fin-creator .field [role="alert"] { color: var(--danger, #ffc0c7); }
 
 .fin-field-block {
   display: flex;
@@ -1481,6 +1488,11 @@
 }
 
 @media (max-width: 720px) {
+  .fin-toolbar .field, .fin .field { min-width: 0; max-width: 100%; }
+  .fin .field :is(input, select) { min-width: 0; max-width: 100%; }
+  .fin-row, .fin-inline-form, .fin .panel > header { flex-wrap: wrap; }
+  .fin { overflow-wrap: anywhere; }
+  .fin .fin-grid { grid-template-columns: minmax(0, 1fr); }
   .fin-topbook-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

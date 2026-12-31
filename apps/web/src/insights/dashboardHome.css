@@ -191,6 +191,13 @@
   padding: 0 22px;
 }
 
+.dh-depot-status {
+  grid-column: span 2;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.5;
+}
+.dh-depot-status span { color: var(--dh-soft); }
 .dh-metric + .dh-metric::before {
   content: "";
   position: absolute;
@@ -1408,4 +1415,25 @@
 }
 .dh-depot-table {
   margin-top: 10px;
+}
+@media (max-width: 1024px) {
+  .dh-top, .dh-top-actions, .dh-card-head {
+    height: auto;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .dh-metrics { grid-auto-rows: minmax(7.5rem, auto); }
+}
+@media (max-width: 880px) {
+  .dh-main-grid, .dh-two-grid, .dh-side-stack {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dh-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .dh-metrics { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 20px; }
+  .dh-depot-status { grid-column: auto; }
+  .dh-card-title h2, .dh-metric-value { white-space: normal; overflow-wrap: anywhere; }
+  .dh-top-actions { gap: 5px; }
+  .insights-root .dh-adjust-btn, .dh-depot-pill { padding-inline: 8px; }
 }

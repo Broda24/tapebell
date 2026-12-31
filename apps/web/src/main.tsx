@@ -17,6 +17,7 @@ import {
   Eye,
   EyeOff,
   Maximize,
+  Menu,
   Minimize,
   PanelsTopLeft,
   Search,
@@ -37,7 +38,7 @@ import type { FeatureProps } from "./feature";
 import { ProfilePage } from "./Profile";
 import { DraftContext, type SessionDrafts } from "./drafts";
 import { canonicalLocationHash, resolveLocation, routeFor } from "./routes";
-import { useSymbolSearch } from "./symbolSearch";
+import { exchangeLabel, uniqueSymbolHit, useSymbolSearch } from "./symbolSearch";
 import * as store from "./storage";
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource-variable/jetbrains-mono/wght.css";
@@ -113,7 +114,7 @@ const primary: {
     id: "charts",
     label: "Charts",
     to: "D01",
-    match: ["D01", "D02", "D03", "D04", "D05"],
+    match: ["D01", "D02", "D03", "D04", "D05", "D06", "D07"],
   },
   {
     id: "screener",
@@ -132,7 +133,7 @@ const primary: {
     id: "studio",
     label: "Studio",
     to: "D18",
-    match: ["D06", "D07", "D18", "D19", "D28"],
+    match: ["D18", "D19", "D28"],
   },
   {
     id: "system",
@@ -142,6 +143,7 @@ const primary: {
   },
 ];
 const copilotPages: Screen[] = ["D15", "D16", "D17"];
+const areas = [...primary, { id: "copilot", label: "Copilot", match: copilotPages }];
 function areaFor(page: Screen) {
   if (copilotPages.includes(page)) return "copilot";
   return primary.find((item) => item.match.includes(page))?.id;
@@ -184,6 +186,38 @@ function usePopover() {
   }, [open]);
   return { open, setOpen, wrap, trigger };
 }
+function PageMenu({ page }: { page: Screen }) {
+  const { open, setOpen, wrap, trigger } = usePopover();
+  const current = areas.find((area) => area.match.includes(page));
+  useEffect(() => setOpen(false), [page]);
+  return (
+    <div className="top-menu" ref={wrap}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      <button type="button" className="asset-switch page-switch" ref={trigger}
+        aria-label={`Seiten: ${current?.label} · ${screens[page]}`}
+        aria-expanded={open} aria-controls="page-menu" onClick={() => setOpen(!open)}>
+        <Menu aria-hidden="true" /><span>Seiten</span>
+        <ChevronDown className="chevron" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="menu-pop" id="page-menu" role="navigation" aria-label="Alle Seiten">
+          {[current, ...areas.filter(area => area !== current)].map(area => area && (
+            <div key={area.id} role="group" aria-label={area.label}>
+              <p className="menu-label">{area.label}</p>
+              {area.match.filter(s => s !== "D08" && s !== "D23").map(s => (
+                <a key={s} href={routeFor(s)} className="menu-item"
+                  aria-current={page === s ? "page" : undefined}
+                  onClick={() => { setOpen(false); trigger.current?.focus(); }}>
+                  {screens[s]}
+                </a>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 function Clock({ p }: { p: Profile }) {
   const [now, set] = useState(new Date());
   useEffect(() => {
@@ -219,27 +253,23 @@ function Palette({
   const [active, setActive] = useState(0);
   const results = useRef<HTMLDivElement>(null);
   const needle = query.trim().replace(/^\$/, "");
-  const folded = needle.toLowerCase();
+  const folded = needle.toLowerCase().replace(/[\s-]+/g, "");
+  const alias = needle.toUpperCase() === "D08" ? "D00" : needle.toUpperCase();
   const search = useSymbolSearch(needle, 12);
   const matches = screenIds.filter((s) => {
     if (s === "D08") return false;
     if (s === "D23" && profileReady) return false;
+    if (s === alias) return true;
     const label =
       s === "D20"
-        ? "Datenquellen"
+        ? "Datenquellen Datenanbieter"
         : s === "D22"
           ? "Einstellungen Profil"
           : s === "D23"
             ? "Einrichtung"
             : screens[s];
-    if (!folded) return true;
-    return (
-      label
-        .toLowerCase()
-        .split(/\s+/)
-        .some((word) => word.startsWith(folded)) ||
-      label.toLowerCase() === folded
-    );
+    const words = label.toLowerCase().split(/[\s-]+/);
+    return words.some((_, i) => words.slice(i).join("").startsWith(folded));
   });
   const screenActions = matches.map((s) => ({
     key: s,
@@ -261,6 +291,7 @@ function Palette({
     hint:
       page === s ? <small>Aktuell</small> : <ArrowRight aria-hidden="true" />,
   }));
+  const chartHit = uniqueSymbolHit(search.results, currentSymbol);
   const symbolActions = needle
     ? search.results.map((result) => ({
         key: `sym-${result.exchangeCode ?? result.exchange ?? ""}:${result.symbol}`,
@@ -275,9 +306,7 @@ function Palette({
               {result.name ?? "Name unbekannt"}
             </span>
             <small>
-              {result.exchange ??
-                result.exchangeCode ??
-                "Handelsplatz unbekannt"}{" "}
+              {exchangeLabel(result)}{" "}
               · {result.currency ?? "Währung unbekannt"} ·{" "}
               {assetKindLabel(result.quoteType ?? result.assetClass)}
               {result.source === "local" ? " · lokal" : ""}
@@ -285,7 +314,7 @@ function Palette({
           </span>
         ),
         hint:
-          result.symbol === currentSymbol ? (
+          result === chartHit ? (
             <small>Aktiv</small>
           ) : (
             <ArrowRight aria-hidden="true" />
@@ -359,6 +388,9 @@ function Palette({
       {needle && (
         <div className="results-status" aria-live="polite">
           {search.loading && <span role="status">Symbolsuche läuft …</span>}
+          {!search.loading && symbolActions.length > 0 && (
+            <span>Der Chart nutzt das Datenrouting. Die Auswahl speichert keine Instrumentzuordnung.</span>
+          )}
           {!search.loading && search.error && (
             <span role="alert" className="market-search-error">
               {search.error}{" "}
@@ -747,7 +779,7 @@ function App({ initial }: { initial: Snapshot }) {
   return (
     <div className={p.compact ? "shell compact" : "shell"}>
       <header className="top">
-        <Button className="brand" disabled={!p.ready} onClick={() => go("D00")}>
+        <Button className="brand" aria-label="TAPEBELL" disabled={!p.ready} onClick={() => go("D00")}>
           <Signet size={28} />
           <span>TAPEBELL</span>
         </Button>
@@ -847,6 +879,7 @@ function App({ initial }: { initial: Snapshot }) {
               )}
             </div>
             <span className="top-divider" aria-hidden="true" />
+            <PageMenu page={page} />
             <nav aria-label="Hauptnavigation">
               {primary.map((item) => (
                 <a
@@ -877,6 +910,7 @@ function App({ initial }: { initial: Snapshot }) {
               </Button>
               <Button
                 className="copilot-btn"
+                aria-label="Copilot"
                 aria-current={activeArea === "copilot" ? "page" : undefined}
                 title="KI-Copilot"
                 onClick={() => go("D15")}

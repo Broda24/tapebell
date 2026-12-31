@@ -1051,6 +1051,8 @@ export async function summaryData(ctx: Context): Promise<unknown> {
     // No bookings means no current valuation. Never surface an old stored
     // valuation after all bookings were removed.
     return {
+      portfolioCount: portfolios.length,
+      hasBookings: false,
       value: null,
       day: null,
       currency: baseCurrency,
@@ -1061,7 +1063,7 @@ export async function summaryData(ctx: Context): Promise<unknown> {
       source: "finance.bookings",
       stale: false,
       missing: [],
-      notes: ["Keine Buchungen im Depot; keine aktuelle Bewertung vorhanden."],
+      notes: portfolios.length ? ["Keine Buchungen im Depot; keine aktuelle Bewertung vorhanden."] : [],
       dayIncludesCashflows: false,
     };
   }
@@ -1137,6 +1139,8 @@ export async function summaryData(ctx: Context): Promise<unknown> {
     }
   }
   return {
+    portfolioCount: portfolios.length,
+    hasBookings: true,
     value,
     day,
     currency: baseCurrency,

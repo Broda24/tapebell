@@ -47,6 +47,44 @@ const workspaceFixture = {name:"workspace-fixture",setup(build) {
   build.onLoad({filter:/.*/,namespace:"fixture"}, args => ({contents:stubs[args.path]}));
 }};
 
+test("D01: chart preview and dismiss never save assignments; only the separate button adds a ticker", async (t) => {
+  const page = await offlinePage(t);
+  page.setDefaultTimeout(4500);
+  await mount(page, `
+    import {createRoot} from "react-dom/client";
+    import {defaults} from "@tapebell/contracts";
+    import {ChartsPage} from "./apps/web/src/market/ChartsPage";
+    window.posts = [];
+    window.adds = [];
+    window.fetch = async (path, init) => {
+      if (init?.method === "POST") window.posts.push(path);
+      if (path.includes("market/search?")) return Response.json({results:
+        ["Nasdaq","London"].map(exchange=>({symbol:"ABC",exchange,source:"yfinance"}))
+      });
+      return Response.json({}, {status:503});
+    };
+    createRoot(document.querySelector("main")).render(<ChartsPage
+      p={{...defaults,watchlist:["AAPL","NVDA"]}} symbol=""
+      commit={async next => {window.adds.push(next.watchlist); return true;}}/>);
+  `, ["style.css","market/market.css"], [workspaceFixture]);
+  const open = async name => {
+    await page.getByRole("button",{name,exact:true}).first().click();
+    await page.getByLabel("Symbol suchen").fill("abc");
+    await page.getByRole("option",{name:/London/}).waitFor();
+    await page.getByText(/Instrumentzuordnung bleibt/).waitFor();
+  };
+  await open("Symbolsuche");
+  await page.getByRole("option",{name:/London/}).click();
+  await open("Symbol hinzufügen");
+  await page.keyboard.press("Escape");
+  await open("Symbol hinzufügen");
+  await page.getByLabel("Symbol suchen").press("Enter");
+  assert.deepEqual(await page.evaluate(() => [window.adds,window.posts]), [[],[]]);
+  await open("Symbol hinzufügen");
+  await page.locator(".market-result").filter({hasText:"Nasdaq"}).getByRole("button",{name:/Zur Watchlist/}).click();
+  assert.deepEqual(await page.evaluate(() => [window.adds,window.posts]), [[["AAPL","NVDA","ABC"]],[]]);
+});
+
 test("D01: late cached bars override the planned route for the initial handoff", async (t) => {
   const page = await offlinePage(t);
   page.setDefaultTimeout(5000);

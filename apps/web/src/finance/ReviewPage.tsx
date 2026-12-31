@@ -275,6 +275,7 @@ export function ReviewPage({
 
   function invalidate() {
     draftRevision.current++;
+    setReviewing(false);
     setReview(null);
     setFormError("");
     setResult(null);
@@ -326,7 +327,6 @@ export function ReviewPage({
     setFormError("");
     setResult(null);
     setReview(null);
-    setReviewing(true);
     try {
       const payload: Record<string, unknown> = { accountId: account.id };
       if (handoff) {
@@ -342,6 +342,7 @@ export function ReviewPage({
       }
       // Kein body.quote: die API bezieht den verbindlichen Kurs serverseitig
       // und speichert ein kurzlebiges Review (Konto, Parameter, Preisschutz).
+      setReviewing(true);
       const response = await fin<{ review: Review }>("paper/review", payload);
       if (revision === draftRevision.current)
         setReview({ ...response.review, accountId: account.id });
@@ -361,7 +362,7 @@ export function ReviewPage({
         setHandoff(null);
       }
     } finally {
-      setReviewing(false);
+      if (revision === draftRevision.current) setReviewing(false);
     }
   }
 
@@ -458,6 +459,7 @@ export function ReviewPage({
 
       {creating && (
         <AccountCreator
+          symbol={symbol}
           defaultCapital={p.capital}
           defaultCurrency={p.currency}
           onCreated={(snapshot) => {
@@ -880,7 +882,10 @@ export function ReviewPage({
                         : "nicht ausreichend"}
                   </FinBadge>
                 ) : (
-                  <FinBadge tone="muted">wird geprüft</FinBadge>
+                  <FinBadge tone="muted">
+                    {!account ? "Konto erforderlich" : reviewing ? "Wird geprüft"
+                      : review ? "Keine Angabe" : "Noch nicht geprüft"}
+                  </FinBadge>
                 )}
               </div>
               <p>

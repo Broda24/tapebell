@@ -3,11 +3,11 @@ import { AlertTriangle, CheckCircle2, Database, RefreshCw } from "lucide-react";
 import { Button } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
-  describeMarketError,
   getFeedEvents,
   getFeedStatus,
+  MarketError,
   postFeedEvent,
-  reasonLabel,
+  REASON_LABELS,
 } from "./client";
 import type { FeedEvent, FeedStatus, SessionWindow } from "./types";
 import "./routing.css";
@@ -120,8 +120,9 @@ function providerStateLabel(
   configured: boolean,
   enabled: boolean,
   active: boolean,
+  failed: boolean,
 ): string {
-  if (active) return "Aktiv";
+  if (active) return failed ? "Abruf fehlgeschlagen" : "Aktiv";
   if (!configured) return "Nicht konfiguriert";
   if (!enabled) return "Deaktiviert";
   return "Bereit";
@@ -137,49 +138,70 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
     "auto",
   );
   const [status, setStatus] = useState<FeedStatus | null>(null);
-  const [events, setEvents] = useState<FeedEvent[]>([]);
+  const [events, setEvents] = useState<FeedEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; code?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const previousRef = useRef<FeedStatus | null>(null);
+  const previousRef = useRef<{ key: string; status: FeedStatus } | null>(null);
+  const pending = useRef<AbortController | null>(null);
 
-  const refreshEvents = useCallback(async (forSymbol?: string) => {
-    try {
-      const response = await getFeedEvents(forSymbol || undefined, 40);
-      setEvents(response.events);
-    } catch {
-      // Event log is diagnostic; status stays usable without it.
-    }
+  const reset = useCallback(() => {
+    pending.current?.abort();
+    setStatus(null);
+    setEvents(null);
+    setError(null);
+    setLoading(false);
+    setNotice(null);
   }, []);
 
   const loadStatus = useCallback(
-    async (forSymbol: string, forInterval: string, forOverride: string) => {
+    async (forSymbol: string, forInterval: string, forOverride: string, reconnect = false) => {
+      reset();
       const clean = forSymbol.trim().toUpperCase();
       if (!clean) {
-        setError("Bitte ein Symbol eingeben.");
+        setError({ message: "Bitte ein Symbol eingeben." });
         return;
       }
+      const controller = new AbortController();
+      pending.current = controller;
+      const { signal } = controller;
+      const key = JSON.stringify([clean, forInterval, forOverride]);
       setLoading(true);
-      setError(null);
+      if (reconnect) setNotice("Erneuter Abruf ausgelöst: Kursdaten werden sortiert und Lücken ergänzt.");
       try {
         const result = await getFeedStatus(
           clean,
           forInterval,
           forOverride === "auto" ? undefined : forOverride,
+          signal,
         );
-        const previous = previousRef.current;
+        if (signal.aborted) return;
+        if (result?.symbol !== clean || result.interval !== forInterval ||
+            !result.providers?.alpaca || !result.providers.yfinance ||
+            !Array.isArray(result.gaps) ||
+            (result.status !== "ok" && result.status !== "error") ||
+            (result.status === "ok" && result.provider !== "alpaca" && result.provider !== "yfinance") ||
+            (forOverride !== "auto" && result.provider !== forOverride &&
+              !(result.status === "error" && result.provider === null))) {
+          setError({ message: "Die Antwort passt nicht zur Abfrage. Bitte erneut prüfen." });
+          return;
+        }
+        const previous = previousRef.current?.key === key ? previousRef.current.status : null;
         setStatus(result);
-        previousRef.current = result;
+        if (Array.isArray(result.events))
+          setEvents(result.events.filter((event) => event.symbol === clean));
+        previousRef.current = { key, status: result };
+        let logged;
         if (result.status === "error" && previous?.status === "ok") {
-          void postFeedEvent({
+          logged = postFeedEvent({
             symbol: clean,
             kind: "disconnect",
             provider: result.provider ?? "route",
             feed: result.feed ?? "unknown",
-            detail: reasonLabel(result.reason) || "Feed nicht erreichbar",
+            detail: REASON_LABELS[result.reason ?? ""] ?? "Feed nicht erreichbar",
           }).catch(() => undefined);
         } else if (result.status === "ok" && previous?.status === "error") {
-          void postFeedEvent({
+          logged = postFeedEvent({
             symbol: clean,
             kind: "reconnect",
             provider: result.provider ?? "route",
@@ -191,7 +213,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
           result.replacement &&
           previous?.replacement !== true
         ) {
-          void postFeedEvent({
+          logged = postFeedEvent({
             symbol: clean,
             kind: "replacement",
             provider: result.provider ?? "route",
@@ -199,29 +221,48 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             detail: "Ersatzhistorie explizit gewählt; Feed sichtbar markiert.",
           }).catch(() => undefined);
         }
-        window.setTimeout(() => void refreshEvents(clean), 350);
+        void Promise.resolve(logged).then(async () => {
+          if (signal.aborted) return;
+          const response = await getFeedEvents(clean, 40);
+          if (!signal.aborted && Array.isArray(response.events)) {
+            setEvents(response.events.filter((event) => event.symbol === clean));
+          }
+        }).catch(() => undefined);
       } catch (err) {
-        setError(describeMarketError(err));
+        if (signal.aborted) return;
+        const code = err instanceof MarketError ? err.reason || err.code : "";
+        setError({
+          message: REASON_LABELS[code] ?? "Status konnte nicht abgerufen werden. Verbindung und Eingabe prüfen.",
+          code,
+        });
       } finally {
-        setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+          setNotice(null);
+        }
       }
     },
-    [refreshEvents],
+    [reset],
   );
 
   useEffect(() => {
-    const clean = symbolInput.trim().toUpperCase();
-    if (!clean) return;
-    void loadStatus(clean, interval, override);
-  }, [symbol, interval, override]);
-
-  useEffect(() => {
-    const clean = symbol.trim().toUpperCase();
-    if (clean) setSymbolInput(clean);
-    void refreshEvents(clean || undefined);
-  }, [refreshEvents, symbol]);
+    const clean = symbol.trim().toUpperCase() || p.watchlist[0] || "";
+    setSymbolInput(clean);
+    if (clean) void loadStatus(clean, interval, override);
+    else reset();
+    return () => pending.current?.abort();
+  }, [symbol]);
 
   const cleanSymbol = symbolInput.trim().toUpperCase();
+  function chooseProvider(next: typeof override) {
+    setOverride(next);
+    void loadStatus(cleanSymbol, interval, next);
+  }
+  const queryLabel = [
+    cleanSymbol || "Kein Symbol",
+    INTERVALS.find((item) => item.id === interval)?.label,
+    override === "auto" ? "Automatisch" : override === "alpaca" ? "Alpaca" : "yfinance",
+  ].join(" · ");
   const errorStatus = status && status.status === "error";
   const canOfferReplacement =
     status !== null &&
@@ -300,8 +341,10 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
           <div>
             <h2>Verbindung herstellen</h2>
             <p>
-              Symbol, Intervall und Datenquelle wählen und den Feed-Status
-              ausdrücklich prüfen.
+              Symbol mit Enter oder „Status prüfen“ bestätigen. Änderungen an
+              Intervall und Datenquelle starten die Prüfung sofort.
+              Verbindungswechsel und Ersatzhistorien werden im Feed-Protokoll
+              auf dem Server erfasst.
             </p>
           </div>
         </header>
@@ -314,9 +357,10 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               value={symbolInput}
               maxLength={31}
               placeholder="z. B. AAPL"
-              onChange={(event) =>
-                setSymbolInput(event.target.value.toUpperCase())
-              }
+              onChange={(event) => {
+                reset();
+                setSymbolInput(event.target.value.toUpperCase());
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter")
                   void loadStatus(symbolInput, interval, override);
@@ -333,7 +377,10 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             <select
               aria-label="Intervall"
               value={interval}
-              onChange={(event) => setInterval(event.target.value)}
+              onChange={(event) => {
+                setInterval(event.target.value);
+                void loadStatus(cleanSymbol, event.target.value, override);
+              }}
             >
               {INTERVALS.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -348,7 +395,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               aria-label="Datenquellen-Wahl"
               value={override}
               onChange={(event) =>
-                setOverride(
+                chooseProvider(
                   event.target.value as "auto" | "alpaca" | "yfinance",
                 )
               }
@@ -373,16 +420,16 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
           <Button
             disabled={loading || !cleanSymbol}
             title="Löst einen erneuten Abruf aus; vorhandene Kursdaten werden sortiert und Lücken nachgeladen."
-            onClick={() => {
-              setNotice(
-                "Erneuter Abruf ausgelöst: Kursdaten werden sortiert und Lücken ergänzt.",
-              );
-              void loadStatus(symbolInput, interval, override);
-            }}
+            onClick={() => void loadStatus(symbolInput, interval, override, true)}
           >
             Neu verbinden / Lücken ergänzen
           </Button>
         </div>
+        <p className="market-small" role="status">
+          {loading ? "Prüfung läuft" : error || errorStatus ? "Prüfung fehlgeschlagen" :
+            status ? "Geprüft" : "Noch nicht geprüft"}: {queryLabel}
+          {status?.provider && override === "auto" && ` → ${status.provider}`}
+        </p>
         {notice && (
           <p className="market-muted market-small" role="status">
             {notice}
@@ -390,7 +437,8 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
         )}
         {error && (
           <p className="market-error" role="alert">
-            {error}
+            {error.message}
+            {error.code && <small className="routing-tech">Diagnosecode: {error.code}</small>}
           </p>
         )}
       </section>
@@ -400,13 +448,13 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
           <AlertTriangle />
           <span>
             Datenabruf fehlgeschlagen:{" "}
-            {reasonLabel(status.reason) || status.reason} · Route{" "}
+            {REASON_LABELS[status.reason ?? ""] ?? "Keine Kursdaten verfügbar"} · Route{" "}
             {status.provider ?? "unbekannt"} ({status.feed ?? "kein Feed"}).
             Kein stiller Wechsel; der letzte Stand bleibt als Zeitstempel
             sichtbar.
           </span>
           {canOfferReplacement && (
-            <Button onClick={() => setOverride("yfinance")}>
+            <Button onClick={() => chooseProvider("yfinance")}>
               yfinance als Ersatzhistorie verwenden
             </Button>
           )}
@@ -460,7 +508,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                 </li>
                 <li
                   className={`routing-list-row${
-                    status.provider === "alpaca" ? " is-active" : ""
+                    status.provider === "alpaca" && !errorStatus ? " is-active" : ""
                   }`}
                 >
                   <div>
@@ -482,7 +530,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                   <span
                     className={
                       status.provider === "alpaca"
-                        ? "market-pill market-pill-ok"
+                        ? errorStatus ? "market-pill market-pill-error" : "market-pill market-pill-ok"
                         : "market-pill"
                     }
                   >
@@ -490,12 +538,13 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                       status.providers.alpaca.configured,
                       status.providers.alpaca.enabled,
                       status.provider === "alpaca",
+                      status.status === "error",
                     )}
                   </span>
                 </li>
                 <li
                   className={`routing-list-row${
-                    status.provider === "yfinance" ? " is-active" : ""
+                    status.provider === "yfinance" && !errorStatus ? " is-active" : ""
                   }`}
                 >
                   <div>
@@ -514,7 +563,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                   <span
                     className={
                       status.provider === "yfinance"
-                        ? "market-pill market-pill-ok"
+                        ? errorStatus ? "market-pill market-pill-error" : "market-pill market-pill-ok"
                         : "market-pill"
                     }
                   >
@@ -522,6 +571,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                       status.providers.yfinance.configured,
                       status.providers.yfinance.enabled,
                       status.provider === "yfinance",
+                      status.status === "error",
                     )}
                   </span>
                 </li>
@@ -544,7 +594,7 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                         : "market-pill"
                     }
                   >
-                    {status.replacement ? "Aktiv" : "Nicht aktiv"}
+                    {status.replacement ? errorStatus ? "Gewählt" : "Aktiv" : "Nicht aktiv"}
                   </span>
                 </li>
               </ul>
@@ -594,13 +644,13 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
                 <div>
                   <dt>Begründung</dt>
                   <dd>
-                    {reasonLabelText ?? status.routeReason}
-                    {reasonLabelText && (
+                    {reasonLabelText ?? "Die Quelle hat die Wahl der Route nicht erläutert."}
+                    {status.routeReason && (
                       <small
                         className="routing-tech"
                         title="Technischer Routencode"
                       >
-                        {status.routeReason}
+                        Routencode: {status.routeReason}
                       </small>
                     )}
                   </dd>
@@ -678,7 +728,10 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
               {status.reason && (
                 <div>
                   <dt>Grund</dt>
-                  <dd>{reasonLabel(status.reason) || status.reason}</dd>
+                  <dd>
+                    {REASON_LABELS[status.reason] ?? "Die Quelle meldet keine weiteren Details."}
+                    <small className="routing-tech">Diagnosecode: {status.reason}</small>
+                  </dd>
                 </div>
               )}
               <div>
@@ -762,14 +815,15 @@ export function RoutingPage({ p, symbol, go }: FeatureProps) {
             </p>
           </div>
         </header>
-        {events.length === 0 && (
+        {!events && <p className="market-muted">Kein Protokoll für diese Abfrage geladen.</p>}
+        {events?.length === 0 && (
           <p className="market-muted">
             Noch keine Ereignisse protokolliert. Unterbrechungen,
             Wiederverbindungen, Offline-Stände und Ersatzhistorie werden beim
             Auftreten erfasst.
           </p>
         )}
-        {events.length > 0 && (
+        {events && events.length > 0 && (
           <div className="routing-table-wrap">
             <table className="market-table">
               <thead>

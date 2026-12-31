@@ -2,6 +2,59 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { offlinePage, mount } = require("./offline.cjs");
 
+test("Dashboard: voluntary portfolio entry, missing valuations, failure, privacy and reflow", async t => {
+  const page=await offlinePage(t);
+  page.setDefaultTimeout(4000);
+  page.on("pageerror", e=>t.diagnostic(e.message));
+  await mount(page,`
+    import {createRoot} from "react-dom/client";
+    import {defaults} from "@tapebell/contracts";
+    import {DashboardHome} from "./apps/web/src/insights/DashboardHome";
+    document.body.id="root";
+    document.body.style.margin="0";
+    const root=createRoot(document.querySelector("main"));
+    const symbols=["AAPL","NVDA","SAP.DE"];
+    const empty={positions:[],currency:"EUR",value:null,day:null,notes:[],missing:[],source:"finance.bookings"};
+    let revision=0;
+    window.show=(summary,privacy=false)=>{
+      window.fetch=async path=>{
+        if(path.includes("finance/summary") && summary) return Response.json({...empty,...summary});
+        if(path.includes("insights/dashboard")) return Response.json({sources:[],gaps:[],generatedAt:Date.now(),
+          today:{orders:[],risks:[],alerts:[],feedFailures:[]},portfolio:empty,indices:[],earnings:[],news:[],
+          watchlist:symbols.map(symbol=>({symbol,price:123,currency:"USD",source:"Test",time:Date.now()}))});
+        return Response.json({},{status:503});
+      };
+      root.render(<DashboardHome key={++revision} p={{...defaults,watchlist:symbols,privacy}} go={s=>window.target=s}/>);
+    };
+    window.show({portfolioCount:0,hasBookings:false});
+  `,["style.css","insights/insights.css","insights/dashboardHome.css"]);
+  const create=page.getByRole("button",{name:"Depot anlegen"});
+  await create.waitFor();
+  await page.locator(".dh-watch-table .dh-symbol-link").first().waitFor();
+  for (const width of [1024,800,390,320]) {
+    await page.setViewportSize({width,height:844});
+    const size = await page.locator("main").evaluate(el=>[el.scrollWidth,el.clientWidth]);
+    assert.ok(size[0]<=size[1]+1,`${width}: ${size}`);
+    assert.ok(await create.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+    if (width <= 800) assert.ok(await page.locator(".dh-two-grid,.dh-main-grid").evaluateAll(grids=>
+      grids.every(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length===1)));
+  }
+  await create.click();
+  assert.equal(await page.evaluate(()=>window.target),"D13");
+  await page.evaluate(()=>window.show({portfolioCount:1,hasBookings:false}));
+  await page.getByText("Depot ohne Buchungen").waitFor();
+  await page.evaluate(()=>window.show({portfolioCount:1,hasBookings:true}));
+  await page.getByText("Bewertung fehlt",{exact:true}).waitFor();
+  await page.locator(".dh-depot-pill").click();
+  assert.doesNotMatch(await page.locator("dialog").innerText(),/finance\.bookings/);
+  await page.evaluate(()=>window.show({portfolioCount:1,hasBookings:true,value:98765},true));
+  await page.locator(".dh-metric-wide").first().waitFor();
+  assert.doesNotMatch(await page.locator(".dh-metrics").innerText(),/98.?765/);
+  await page.evaluate(()=>window.show(null));
+  await page.getByText("Depotdienst nicht erreichbar").waitFor();
+  assert.equal(await create.count(),0);
+});
+
 test("D00: all chart rows support one activation; delayed prices preserve targets", async (t) => {
   const page = await offlinePage(t);
   page.setDefaultTimeout(4000);

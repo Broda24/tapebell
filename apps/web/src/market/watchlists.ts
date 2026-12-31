@@ -1,6 +1,7 @@
 import {
   profile as profileSchema,
   symbols as symbolsSchema,
+  tickerSymbol,
   watchlistName,
   type Profile,
 } from "@tapebell/contracts";
@@ -178,12 +179,16 @@ export function withActiveSymbols(p: Profile, symbols: string[]): BuildResult {
 
 export function addSymbolToActive(p: Profile, symbol: string): BuildResult {
   const clean = symbol.trim().toUpperCase();
+  if (!tickerSymbol.safeParse(clean).success)
+    return { ok: false, error: "Ungültiges Tickerformat." };
   if (p.watchlist.includes(clean)) {
     return {
       ok: false,
       error: `${clean} ist bereits in der aktiven Watchlist.`,
     };
   }
+  if (p.watchlist.length >= 100)
+    return { ok: false, error: "Die aktive Watchlist ist voll (100 Symbole)." };
   return withActiveSymbols(p, [...p.watchlist, clean]);
 }
 

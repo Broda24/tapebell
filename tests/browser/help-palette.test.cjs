@@ -23,9 +23,13 @@ test("Help names the real watchlist toggle and palette shows the active shortcut
     await mount(page, `
       import { load, save } from "./apps/web/src/storage";
       document.body.innerHTML = '<div id="root"></div>';
-      window.fetch = async () => new Response("{}", {status:503});
+      window.fetch = async path => String(path).includes("/api/market/search?")
+        ? Response.json({results:["XLON", "XNYS"].map(exchangeCode => ({
+            symbol:"ABC", name:"ABC", exchange:"Market", exchangeCode, source:"yfinance"
+          }))})
+        : new Response("{}", {status:503});
       load().then(async previous => {
-        await save({...previous,profile:{...previous.profile,ready:true,shortcut:"${shortcut}"}},previous);
+        await save({...previous,profile:{...previous.profile,ready:true,watchlist:["ABC"],shortcut:"${shortcut}"}},previous);
         await import("./apps/web/src/main.tsx");
       });
     `, ["style.css"], [shellOnly]);
@@ -47,6 +51,12 @@ test("Help names the real watchlist toggle and palette shows the active shortcut
         const box = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
       }));
+      if (shortcut === "k" && width === 1024) {
+        await dialog.getByRole("combobox").fill("ABC");
+        await dialog.getByRole("option", {name:/XLON/}).waitFor();
+        await dialog.getByRole("option", {name:/XNYS/}).waitFor();
+        assert.equal(await dialog.getByText("Aktiv", {exact:true}).count(), 0);
+      }
       await page.keyboard.press("Escape");
       await dialog.waitFor({state:"detached"});
     }

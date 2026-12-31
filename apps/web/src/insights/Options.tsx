@@ -1,14 +1,12 @@
 import {
   Fragment,
-  useEffect,
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import { Calculator, Search, Trash2 } from "lucide-react";
 import { Button, Tool } from "@tapebell/ui";
-import { api, type FeatureProps } from "../feature";
+import type { FeatureProps } from "../feature";
 import { EChart, CHART_COLORS } from "./charts";
 import {
   fmtAge,
@@ -32,38 +30,17 @@ import {
   InsightsTabs,
   Loading,
   PanelHeader,
-  useResource,
 } from "./shared";
-import type { OptionContract, OptionsResponse, Quote } from "./types";
+import type { OptionContract, Quote } from "./types";
 import { optionLegPrice, optionSpreadState } from "./optionsMath";
-
-const SYMBOL_RE =
-  /^(?:[A-Z0-9][A-Z0-9.:^/-]{0,30}|\^[A-Z0-9][A-Z0-9.:^/-]{0,29})$/;
-
-type Leg = {
-  id: string;
-  contract: OptionContract;
-  action: "buy" | "sell";
-  quantity: number;
-};
-
-type PricedLeg = Leg & { price: number; priceSource: "Ask" | "Bid" | "Mark" };
+import { newLeg, priceLegs, type Leg, type PricedLeg } from "./optionDraft";
+import { useOptionsChain } from "./useOptionsChain";
 
 function priceLeg(
   contract: OptionContract,
   action: Leg["action"],
 ): { price: number; source: "Ask" | "Bid" | "Mark" } | null {
   return optionLegPrice(contract, action);
-}
-
-function priceLegs(legs: Leg[]): PricedLeg[] | null {
-  const priced: PricedLeg[] = [];
-  for (const leg of legs) {
-    const price = priceLeg(leg.contract, leg.action);
-    if (!price) return null;
-    priced.push({ ...leg, price: price.price, priceSource: price.source });
-  }
-  return priced;
 }
 
 function contractMarkUsable(
@@ -408,20 +385,20 @@ function ChainMatrix({
             className="insights-small-btn insights-trade-btn"
             disabled={priceLeg(contract, "buy") === null}
             onClick={() => onAdd(contract, "buy")}
-            title="Kauf zu Briefkurs, ersatzweise Mark"
-            aria-label={`${sideLabel} ${contract.strike} kaufen`}
+            title="Modellrechnung zum Briefkurs, ersatzweise Mark"
+            aria-label={`Long hinzufügen: ${sideLabel} ${contract.strike}`}
           >
-            Kaufen
+            Long hinzufügen
           </Button>
           <Button
             type="button"
             className="insights-small-btn insights-trade-btn"
             disabled={priceLeg(contract, "sell") === null}
             onClick={() => onAdd(contract, "sell")}
-            title="Verkauf zu Geldkurs (nur positiver Geldkurs, kein Mark-Ersatz)"
-            aria-label={`${sideLabel} ${contract.strike} verkaufen`}
+            title="Modellrechnung nur mit positivem Geldkurs"
+            aria-label={`Short hinzufügen: ${sideLabel} ${contract.strike}`}
           >
-            Verkaufen
+            Short hinzufügen
           </Button>
         </div>
       </td>
@@ -481,7 +458,7 @@ function ChainMatrix({
                 <th scope="col">Mark</th>
                 <th scope="col">Geld / Brief</th>
                 <th scope="col">IV</th>
-                <th scope="col">Aktion</th>
+                <th scope="col">Modellstrategie</th>
               </tr>
             </thead>
             <tbody>
@@ -626,48 +603,20 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
     currency: p.currency,
     privacy: p.privacy,
   };
-  const initialSymbol =
-    symbol && SYMBOL_RE.test(symbol.toUpperCase())
-      ? symbol.toUpperCase()
-      : (p.watchlist[0] ?? "");
-  const [input, setInput] = useState(initialSymbol);
-  const [active, setActive] = useState(initialSymbol);
-  const [expiration, setExpiration] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const lastProp = useRef(symbol);
-  useEffect(() => {
-    if (symbol && symbol !== lastProp.current) {
-      lastProp.current = symbol;
-      const next = symbol.toUpperCase();
-      if (SYMBOL_RE.test(next)) {
-        setInput(next);
-        setActive(next);
-        setExpiration(null);
-      }
-    }
-  }, [symbol]);
-
-  const resource = useResource<OptionsResponse | null>(
-    `insights:options:${active || "none"}:${expiration ?? "default"}`,
-    (signal) => {
-      if (!active) return Promise.resolve(null);
-      const query = new URLSearchParams({ symbol: active });
-      if (expiration) query.set("expiration", expiration);
-      return api<OptionsResponse>(
-        `insights/options?${query.toString()}`,
-        undefined,
-        signal,
-      );
-    },
-    30_000,
-  );
-  const data = resource.data;
+  const picker = useOptionsChain(symbol, p.watchlist[0] ?? "");
+  const { active, input, data, draft, edit } = picker;
   const chain = data?.chain ?? null;
   const chainExpiration = chain?.expiration ?? null;
-
-  const [legs, setLegs] = useState<Leg[]>([]);
-  const [scenarioError, setScenarioError] = useState<string | null>(null);
-  const [targetInput, setTargetInput] = useState("");
+  const { legs, target: targetInput } = draft;
+  const strategy = useRef<HTMLElement>(null);
+  const [lastAction, setLastAction] = useState<{
+    chain: typeof chain;
+    text: string;
+    undo?: Leg[];
+    error?: boolean;
+  } | null>(null);
+  const feedback = lastAction?.chain === chain ? lastAction : null;
+  const setTargetInput = (target: string) => edit({ legs, target });
   const underlyingPrice = data?.underlying?.price ?? null;
   const chainCurrency =
     chain?.calls[0]?.currency ??
@@ -675,40 +624,39 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
     data?.underlying?.currency ??
     null;
 
-  // Legs belong to one expiration; switching the chain clears stale legs.
-  useEffect(() => {
-    setLegs([]);
-    setScenarioError(null);
-    setTargetInput("");
-  }, [chainExpiration, active]);
-
   const expirations = useMemo(() => {
     const map = new Map<string, number | null>();
-    for (const item of data?.expirations ?? [])
+    for (const item of picker.expirations)
       map.set(item.date, item.daysToExpiry);
-    if (chainExpiration && !map.has(chainExpiration))
+    if (picker.sameSymbol && chainExpiration && !map.has(chainExpiration))
       map.set(chainExpiration, null);
     return [...map.entries()]
       .map(([date, daysToExpiry]) => ({ date, daysToExpiry }))
       .sort((a, b) => a.date.localeCompare(b.date));
-  }, [data, chainExpiration]);
-  const selectedExpiration =
-    expiration ?? chainExpiration ?? expirations[0]?.date ?? "";
+  }, [picker.expirations, picker.sameSymbol, chainExpiration]);
 
   const calls = chain?.calls ?? [];
   const puts = chain?.puts ?? [];
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const next = input.trim().toUpperCase();
-    if (!SYMBOL_RE.test(next)) {
-      setFormError("Bitte ein gültiges Symbol eingeben (z. B. AAPL).");
-      return;
-    }
-    setFormError(null);
-    setExpiration(null);
-    if (next === active) resource.reload();
-    else setActive(next);
+  function setScenarioError(text: string) {
+    setLastAction({ chain, text, error: true, undo: feedback?.undo });
+  }
+
+  function changeLegs(next: Leg[], text: string) {
+    setLastAction({ chain, text, undo: legs });
+    edit({ ...draft, legs: next });
+  }
+
+  function undo() {
+    if (!feedback?.undo) return;
+    edit({ ...draft, legs: feedback.undo });
+    setLastAction({ chain, text: "Letzte Änderung zurückgenommen." });
+  }
+
+  function legLabel(leg: Leg) {
+    return `${leg.quantity} × ${leg.action === "buy" ? "Long" : "Short"} ${
+      leg.contract.type === "call" ? "Call" : "Put"
+    } ${fmtNumber(leg.contract.strike, profile.locale, 2)}`;
   }
 
   function addLeg(contract: OptionContract, action: Leg["action"]) {
@@ -719,32 +667,15 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
       );
       return;
     }
-    setScenarioError(null);
-    setLegs((previous) => {
-      const existing = previous.find(
-        (leg) =>
-          leg.action === action &&
-          leg.contract.type === contract.type &&
-          leg.contract.strike === contract.strike &&
-          leg.contract.expiration === contract.expiration,
-      );
-      if (existing) {
-        return previous.map((leg) =>
-          leg.id === existing.id
-            ? { ...leg, quantity: Math.min(10000, leg.quantity + 1) }
-            : leg,
-        );
-      }
-      return [
-        ...previous,
-        {
-          id: `${contract.type}-${contract.strike}-${action}-${contract.expiration}`,
-          contract,
-          action,
-          quantity: 1,
-        },
-      ];
-    });
+    const added = newLeg(contract, action);
+    const existing = legs.find((leg) => leg.id === added.id);
+    if (existing?.quantity === 10000) {
+      setScenarioError("Maximal 10.000 Kontrakte pro Leg.");
+      return;
+    }
+    if (existing) added.quantity += existing.quantity;
+    changeLegs(existing ? legs.map((leg) => leg.id === added.id ? added : leg)
+      : [...legs, added], `Jetzt ${legLabel(added)}.`);
   }
 
   function addQuick(kind: "long-call" | "long-put" | "straddle") {
@@ -781,23 +712,19 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
       );
       return;
     }
-    setScenarioError(null);
-    setLegs([]);
-    if (kind === "long-call" && call) addLeg(call, "buy");
-    if (kind === "long-put" && put) addLeg(put, "buy");
-    if (kind === "straddle" && call && put) {
-      addLeg(call, "buy");
-      addLeg(put, "buy");
-    }
+    const next: Leg[] = [];
+    if (kind !== "long-put" && call) next.push(newLeg(call, "buy"));
+    if (kind !== "long-call" && put) next.push(newLeg(put, "buy"));
+    changeLegs(next, `ATM: ${next.map(legLabel).join(" + ")}.`);
   }
 
   function removeLeg(id: string) {
-    setLegs((previous) => previous.filter((leg) => leg.id !== id));
+    changeLegs(legs.filter((leg) => leg.id !== id), "Leg entfernt.");
   }
 
   function updateQuantity(id: string, quantity: number) {
-    setLegs((previous) =>
-      previous.map((leg) =>
+    changeLegs(
+      legs.map((leg) =>
         leg.id === id
           ? {
               ...leg,
@@ -806,11 +733,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                 : 1,
             }
           : leg,
-      ),
+      ), "Menge geändert.",
     );
   }
 
-  const pricedLegs = useMemo(() => priceLegs(legs), [legs]);
+  const pricedLegs = useMemo(() => priceLegs(legs, chain), [legs, chain]);
   const scenario = useMemo(
     () => (pricedLegs ? computeScenario(pricedLegs, underlyingPrice) : null),
     [pricedLegs, underlyingPrice],
@@ -1067,11 +994,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
     }
     const next = underlyingPrice * (1 + percent / 100);
     setTargetInput(next.toFixed(2));
-    setScenarioError(null);
+    if (feedback?.error) setLastAction(null);
   }
 
   const selectedExpirationDays =
-    expirations.find((item) => item.date === selectedExpiration)
+    data?.expirations.find((item) => item.date === chainExpiration)
       ?.daysToExpiry ?? null;
   const chainIssue = data && !data.chain ? data.gaps[0] : undefined;
   const displayGaps = useMemo(() => {
@@ -1107,19 +1034,19 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
         className="insights-card insights-fundamentals-picker"
         aria-label="Symbol und Verfall wählen"
       >
-        <form className="insights-symbol-form" onSubmit={submit}>
+        <form className="insights-symbol-form" onSubmit={(event) => {
+          event.preventDefault();
+          picker.submit();
+        }}>
           {p.watchlist.length > 0 && (
             <label className="insights-inline-field">
               <span>Watchlist</span>
               <select
-                value={p.watchlist.includes(active) ? active : ""}
+                value={p.watchlist.includes(input) ? input : ""}
                 onChange={(event) => {
                   const next = event.target.value;
                   if (!next) return;
-                  setInput(next);
-                  setActive(next);
-                  setExpiration(null);
-                  setFormError(null);
+                  picker.chooseSymbol(next);
                 }}
                 aria-label="Symbol aus Watchlist wählen"
               >
@@ -1137,7 +1064,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
             <input
               type="text"
               value={input}
-              onChange={(event) => setInput(event.target.value.toUpperCase())}
+              onChange={(event) => picker.chooseSymbol(event.target.value.toUpperCase())}
               placeholder="z. B. AAPL"
               maxLength={31}
               aria-label="Symbol für Optionsanalyse"
@@ -1146,16 +1073,13 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
           <label className="insights-inline-field">
             <span>Verfall</span>
             <select
-              value={selectedExpiration}
-              disabled={!active || expirations.length === 0}
-              onChange={(event) => {
-                setExpiration(event.target.value || null);
-                setScenarioError(null);
-              }}
+              value={picker.expiration ?? ""}
+              disabled={expirations.length === 0}
+              onChange={(event) => picker.chooseExpiration(event.target.value)}
               aria-label="Verfallsdatum wählen"
             >
               {expirations.length === 0 && (
-                <option value="">— kein Verfall geladen —</option>
+                <option value="">— zuerst Symbol laden —</option>
               )}
               {expirations.map((item) => (
                 <option key={item.date} value={item.date}>
@@ -1167,16 +1091,26 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
               ))}
             </select>
           </label>
-          <Button type="submit" className="primary">
+          <Button type="submit" className="primary" disabled={picker.loading}>
             <Search aria-hidden="true" /> Laden
           </Button>
+          {(picker.loading || picker.changed || picker.error) && (
+            <Button type="button" onClick={picker.cancel}>Abbrechen</Button>
+          )}
         </form>
-        {formError && (
-          <p className="insights-inline-gap" role="alert">
-            {formError}
-          </p>
+        <p className="insights-fineprint">
+          „Laden“ übernimmt die Auswahl. Strategie und Zielkurs bleiben je Symbol
+          und Verfall in diesem Tab erhalten. Kurse werden beim Laden aktualisiert.
+          {chain && <strong> Angezeigt: {active} · {fmtDateOnly(chain.expiration, profile.locale)}</strong>}
+        </p>
+        {picker.storageFailed && (
+          <p role="alert">Tabspeicher nicht verfügbar. Änderungen bleiben nur bis zum Verlassen der Seite erhalten.</p>
         )}
-        {!active && (
+        {picker.loading && <Loading label={`Optionsdaten für ${input} werden geladen …`} />}
+        {picker.error && (
+          <ErrorNote message={picker.error} onRetry={picker.submit} stale={Boolean(data)} />
+        )}
+        {!active && !picker.loading && !picker.error && (
           <p className="insights-fineprint">
             Wähle ein Symbol aus der Watchlist oder gib eines ein.
           </p>
@@ -1185,17 +1119,6 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
 
       {active && (
         <>
-          {resource.loading && !data && (
-            <Loading label={`Optionsdaten für ${active} werden geladen …`} />
-          )}
-          {resource.error && (
-            <ErrorNote
-              message={resource.error}
-              onRetry={resource.reload}
-              stale={Boolean(data)}
-            />
-          )}
-
           {data && (
             <>
               <div className="insights-options-top">
@@ -1239,8 +1162,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                   "Für den gewählten Verfall wurde keine Kette geliefert.",
                               )}{" "}
                           Verfügbare Verfälle:{" "}
-                          {expirations.length
-                            ? expirations
+                          {data.expirations.length
+                            ? data.expirations
                                 .map((e) =>
                                   fmtDateOnly(e.date, profile.locale),
                                 )
@@ -1369,12 +1292,24 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                       aria-label="Optionskette"
                     >
                       <PanelHeader
-                        title="Optionskette"
+                        title={`Optionskette ${active}`}
                         subtitle={`${calls.length} Calls · ${puts.length} Puts · Verfall ${fmtDateOnly(chain.expiration, profile.locale)} · Strike anklicken für Griechen`}
                       />
                       <div className="insights-card-body">
+                        <div className="insights-model-status">
+                          <span role="status" aria-atomic="true">
+                            Lokale Modellrechnung · {legs.length} {legs.length === 1 ? "Leg" : "Legs"} ·{" "}
+                            {feedback?.text ?? "Keine Orderausführung."}
+                          </span>
+                          <Button type="button" className="insights-small-btn" onClick={() => {
+                            strategy.current?.focus({ preventScroll: true });
+                            strategy.current?.scrollIntoView({ block: "start" });
+                          }}>Zur Strategie</Button>
+                          <Button type="button" className="insights-small-btn" disabled={!feedback?.undo}
+                            onClick={undo}>Rückgängig</Button>
+                        </div>
                         <ChainMatrix
-                          key={chain.expiration}
+                          key={`${active}:${chain.expiration}`}
                           calls={calls}
                           puts={puts}
                           profile={profile}
@@ -1382,7 +1317,7 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                         />
                         <p className="insights-fineprint">
                           IV annualisiert in %; „—“ bedeutet fehlender Wert.
-                          Kauf zu Briefkurs (ersatzweise Mark), Verkauf nur zu
+                          Long zum Briefkurs (ersatzweise Mark), Short nur zu
                           positivem Geldkurs (kein Mark-Ersatz). Unplausible
                           oder unvollständige Geld-/Briefkurse werden nicht
                           angezeigt.
@@ -1419,12 +1354,15 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                     <section
                       className="insights-card insights-scenario-card"
                       aria-label="Strategie und Payoff"
+                      tabIndex={-1}
+                      ref={strategy}
                     >
                       <PanelHeader
                         title="Strategie & P&L"
-                        subtitle="Szenario bei Verfall · Modellrechnung"
+                        subtitle={`${active} · ${fmtDateOnly(chain.expiration, profile.locale)} · Modellrechnung`}
                       />
                       <div className="insights-card-body">
+                        <p className="insights-fineprint">ATM-Vorlagen ersetzen die Legs dieser Strategie.</p>
                         <div className="insights-btn-row">
                           <Button
                             type="button"
@@ -1451,15 +1389,19 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                             type="button"
                             className="insights-small-btn"
                             disabled={!legs.length}
-                            onClick={() => setLegs([])}
+                            onClick={() => changeLegs([], "Strategie geleert.")}
                           >
                             <Trash2 aria-hidden="true" /> Leeren
                           </Button>
                         </div>
-                        {scenarioError && (
-                          <p className="insights-inline-gap" role="alert">
-                            {scenarioError}
-                          </p>
+                        {feedback && (
+                          <div className="insights-btn-row">
+                            <span className={feedback.error ? "insights-inline-gap" : "insights-fineprint"}>
+                              {feedback.text}
+                            </span>
+                            {feedback.undo && <Button type="button" className="insights-small-btn"
+                              onClick={undo}>Rückgängig</Button>}
+                          </div>
                         )}
                         {legs.length === 0 ? (
                           <>
@@ -1467,14 +1409,11 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                               icon={<Calculator aria-hidden="true" />}
                               title="Noch keine Strategie gewählt."
                             >
-                              Kontrakt in der Kette über „Kaufen“ oder
-                              „Verkaufen“ hinzufügen oder eine ATM-Schnellauswahl
-                              starten.
+                              In der Kette ein Leg hinzufügen oder eine ATM-Vorlage wählen.
                             </EmptyState>
                             <ol className="insights-strategy-guide">
                               <li>
-                                Kontrakt in der Kette wählen: „Kaufen“ eröffnet
-                                eine Long-, „Verkaufen“ eine Short-Position.
+                                Richtung für die Modellrechnung wählen: Long oder Short.
                               </li>
                               <li>
                                 Menge und optional einen Zielkurs bei Verfall
@@ -1531,8 +1470,8 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                                           }
                                         >
                                           {leg.action === "buy"
-                                            ? "Kauf"
-                                            : "Verkauf"}
+                                            ? "Long"
+                                            : "Short"}
                                         </Badge>
                                         <small className="insights-cell-sub">
                                           {fmtDateOnly(
@@ -1595,10 +1534,18 @@ export function InsightsOptions({ p, symbol, go }: FeatureProps) {
                               </tbody>
                             </table>
                             {!pricedLegs && (
-                              <p className="insights-inline-gap" role="alert">
-                                Mindestens ein Leg hat keinen verwendbaren Preis
-                                mehr; Szenario nicht berechenbar.
-                              </p>
+                              <>
+                                <p className="insights-inline-gap" role="alert">
+                                  Mindestens ein Kontrakt oder Kurs fehlt. Entwurf erhalten,
+                                  Berechnung ausgesetzt. Erneut laden oder Leg entfernen.
+                                  {targetInput && ` Zielkurs: ${targetInput}.`}
+                                </p>
+                                {legs.map((leg) => (
+                                  <Button key={leg.id} onClick={() => removeLeg(leg.id)}>
+                                    {legLabel(leg)} entfernen
+                                  </Button>
+                                ))}
+                              </>
                             )}
                             {scenario && pricedLegs && (
                               <>

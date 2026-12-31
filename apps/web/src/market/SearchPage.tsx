@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Plus, Search } from "lucide-react";
-import { symbols as symbolList } from "@tapebell/contracts";
+import { tickerSymbol } from "@tapebell/contracts";
 import { Button, Panel } from "@tapebell/ui";
 import type { FeatureProps } from "../feature";
 import {
@@ -76,69 +76,67 @@ function sessionRange(value: string | null | undefined): string | null {
 export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
   const navigationSymbol = useNavigationSymbol(symbol, p);
   const initial = navigationSymbol || p.watchlist[0] || "";
-  const [selectedSymbol, setSelectedSymbol] = useState(initial);
-  const [picked, setPicked] = useState<SearchResult | null>(null);
-  const [meta, setMeta] = useState<InstrumentMeta | null>(null);
+  const [selection, setSelection] = useState<{
+    symbol: string;
+    picked?: SearchResult;
+    manual?: boolean;
+  }>({ symbol: initial });
+  const { symbol: selectedSymbol, picked } = selection;
+  const [lookup, setLookup] = useState<{
+    selection: typeof selection;
+    meta?: InstrumentMeta;
+    error?: string;
+  } | null>(null);
+  const current = lookup?.selection === selection ? lookup : null;
+  const meta = current?.meta;
+  const metaError = current?.error;
+  const loading = Boolean(selectedSymbol && !current);
   const [instruments, setInstruments] = useState<InstrumentRecord[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [metaError, setMetaError] = useState<string | null>(null);
+  const [recordsState, setRecordsState] = useState<"loading" | "ready" | "error">("loading");
+  const [saving, setSaving] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [manual, setManual] = useState("");
-  const [manualBusy, setManualBusy] = useState(false);
+  const [formatError, setFormatError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [instrumentsTick, setInstrumentsTick] = useState(0);
   const [justAdded, setJustAdded] = useState<string[]>([]);
-  const prefetched = useRef<{
-    symbol: string;
-    meta: InstrumentMeta;
-  } | null>(null);
 
   useEffect(() => {
     if (!selectedSymbol) return;
-    if (prefetched.current?.symbol === selectedSymbol) {
-      const cached = prefetched.current;
-      prefetched.current = null;
-      setMeta(cached.meta);
-      setMetaError(null);
-      setLoading(false);
-      return;
-    }
     const controller = new AbortController();
-    setLoading(true);
-    setMetaError(null);
-    void getMeta(selectedSymbol, undefined, controller.signal)
+    void getMeta(selectedSymbol, undefined, controller.signal, true)
       .then((metaResult) => {
         if (controller.signal.aborted) return;
-        setMeta(metaResult);
-        setMetaError(null);
+        if (metaResult?.symbol !== selectedSymbol || !Array.isArray(metaResult.missing))
+          throw new Error("Die Instrumentdaten sind unvollständig oder gehören zu einem anderen Symbol.");
+        setLookup({ selection, meta: metaResult });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
-        setMeta(null);
-        setMetaError(
-          error instanceof MarketError
+        setLookup({
+          selection,
+          error: error instanceof MarketError
             ? reasonLabel(error.reason) || error.message
             : describeMarketError(error),
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        });
       });
     return () => controller.abort();
-  }, [selectedSymbol]);
+  }, [selection, selectedSymbol]);
 
-  const watchlistKey = p.watchlist.join(",");
   useEffect(() => {
     const controller = new AbortController();
     void getInstruments()
       .then((result) => {
-        if (!controller.signal.aborted) setInstruments(result.instruments);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.instruments)) throw new Error("Fehlende Zuordnungen");
+        setInstruments(result.instruments);
+        setRecordsState("ready");
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setRecordsState("error");
+      });
     return () => controller.abort();
-  }, [instrumentsTick, watchlistKey]);
+  }, []);
 
   useEffect(() => {
     setJustAdded((previous) =>
@@ -160,49 +158,22 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
     [instruments, selectedSymbol],
   );
 
-  const merged = useMemo(() => {
-    return {
-      name: picked?.name ?? tracked?.name ?? meta?.name ?? null,
-      exchange: picked?.exchange ?? tracked?.exchange ?? meta?.exchange ?? null,
-      exchangeCode: picked?.exchangeCode ?? null,
-      currency: picked?.currency ?? tracked?.currency ?? meta?.currency ?? null,
-      assetClass:
-        picked?.quoteType ??
-        picked?.assetClass ??
-        tracked?.assetClass ??
-        meta?.assetClass ??
-        null,
-      source:
-        picked?.source ??
-        tracked?.provider ??
-        meta?.provider ??
-        null,
-    };
-  }, [instruments, meta, picked, tracked]);
+  // The quote endpoint resolves tickers, not venues. Never fill gaps in a
+  // selected search hit from a different venue or from a saved assignment.
+  const preview = picked ?? meta;
+  // The server keys assignments by exchange + ticker. A display name can
+  // describe several distinct exchange codes.
+  const venue = picked?.exchangeCode?.trim() || preview?.exchange?.trim() || null;
 
   const inWatchlist =
     selectedSymbol !== "" &&
     watchlistNow.includes(selectedSymbol.trim().toUpperCase());
-  const canAdd = useCallback(
-    (candidate: string) =>
-      symbolList.safeParse([...watchlistNow, candidate.trim().toUpperCase()])
-        .success,
-    [watchlistNow],
-  );
 
-  async function add(
-    symbolToAdd: string,
-    record: SearchResult | null = null,
-  ) {
+  async function add(symbolToAdd: string) {
+    if (busy) return;
     const clean = symbolToAdd.trim().toUpperCase();
     if (watchlistNow.includes(clean)) {
       setMessage(`${clean} ist bereits in der Watchlist.`);
-      return false;
-    }
-    if (!canAdd(clean)) {
-      setMessage(
-        "Symbol ungültig oder Liste voll (max. 100 Symbole je Liste).",
-      );
       return false;
     }
     const built = addSymbolToActive(p, clean);
@@ -212,7 +183,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
     }
     setBusy(true);
     try {
-      const ok = await commit(built.profile);
+      const ok = await commit(built.profile).catch(() => false);
       if (!ok) {
         setMessage("Lokales Speichern der Watchlist fehlgeschlagen.");
         return false;
@@ -220,107 +191,66 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
       setJustAdded((previous) =>
         previous.includes(clean) ? previous : [...previous, clean],
       );
-      const searchRecord =
-        record?.symbol.trim().toUpperCase() === clean
-          ? record
-          : picked?.symbol.trim().toUpperCase() === clean
-            ? picked
-            : null;
-      if (searchRecord) {
-        await saveInstrument({
-          symbol: clean,
-          name: searchRecord.name,
-          exchange: searchRecord.exchange,
-          currency: searchRecord.currency,
-          assetClass: searchRecord.assetClass,
-          provider: searchResultProvider(searchRecord),
-          providerSymbol: clean,
-          source: "search",
-        }).catch(() => undefined);
-      } else if (meta && selectedSymbol.trim().toUpperCase() === clean) {
-        await saveInstrument({
-          symbol: clean,
-          name: meta.name,
-          exchange: meta.exchange,
-          currency: meta.currency,
-          assetClass: meta.assetClass,
-          provider: meta.provider,
-          providerSymbol: clean,
-          source: "manual",
-        }).catch(() => undefined);
-      }
-      setInstrumentsTick((value) => value + 1);
-      setMessage(`${clean} zur Watchlist hinzugefügt.`);
+      setMessage(`${clean} zur lokalen Watchlist hinzugefügt.`);
       return true;
     } finally {
       setBusy(false);
     }
   }
 
-  async function pickResult(result: SearchResult) {
-    setSelectedSymbol(result.symbol);
-    setPicked(result);
+  function select(next: typeof selection) {
+    setSelection(next);
     setMessage(null);
-    await saveInstrument({
-      symbol: result.symbol,
-      name: result.name,
-      exchange: result.exchange,
-      currency: result.currency,
-      assetClass: result.assetClass,
-      provider: searchResultProvider(result),
-      providerSymbol: result.symbol,
-      source: "search",
-    }).catch(() => undefined);
-    setInstrumentsTick((value) => value + 1);
+    setFormatError(false);
+    setSaveNotice(null);
   }
 
-  async function manualCheck() {
+  function manualCheck() {
     const clean = manual.trim().toUpperCase();
-    if (!clean) return;
-    if (!symbolList.safeParse([...watchlistNow, clean]).success) {
-      setMessage(
-        "Symbol ungültig, bereits in der Watchlist oder Liste voll (100).",
-      );
+    if (!tickerSymbol.safeParse(clean).success) {
+      setFormatError(true);
       return;
     }
-    setManualBusy(true);
-    setMessage(null);
+    select({ symbol: clean, manual: true });
+  }
+
+  async function savePreview() {
+    if (!preview || !venue || saving || recordsState === "loading") return;
+    const label = `${selectedSymbol} · ${venue}`;
+    setSaving(label);
+    setSaveNotice(null);
     try {
-      const result = await getMeta(clean);
-      prefetched.current = { symbol: clean, meta: result };
-      setSelectedSymbol(clean);
-      setPicked(null);
-      setMeta(result);
-      setMetaError(null);
-      setLoading(false);
-      await saveInstrument({
-        symbol: clean,
-        name: result.name,
-        exchange: result.exchange,
-        currency: result.currency,
-        assetClass: result.assetClass,
-        provider: result.provider,
-        providerSymbol: clean,
-        source: "manual",
-      }).catch(() => undefined);
-      setInstrumentsTick((value) => value + 1);
-      setMessage(
-        `${clean} wurde mit Handelsplatz und Währung aufgelöst.`,
-      );
+      const { instrument } = await saveInstrument({
+        symbol: selectedSymbol,
+        name: preview.name,
+        exchange: venue,
+        currency: preview.currency,
+        assetClass: preview.assetClass ?? picked?.quoteType,
+        provider: picked ? searchResultProvider(picked) : meta?.provider,
+        providerSymbol: selectedSymbol,
+        source: picked ? "search" : "manual",
+      });
+      if (!instrument.instrumentId || instrument.symbol !== selectedSymbol ||
+          instrument.exchange !== venue || !Number.isFinite(instrument.selectedAt))
+        throw new Error("Der Server hat die Zuordnung nicht bestätigt.");
+      setInstruments((previous) => [
+        instrument,
+        ...previous.filter((item) => item.instrumentId !== instrument.instrumentId),
+      ]);
+      setSaveNotice({ text: `${label}: Zuordnung auf dem Server gespeichert.`, failed: false });
     } catch (error) {
-      setMessage(
-        error instanceof MarketError
-          ? `Prüfung fehlgeschlagen: ${reasonLabel(error.reason) || error.message}`
-          : `Prüfung fehlgeschlagen: ${describeMarketError(error)}`,
-      );
+      setSaveNotice({
+        text: `${label}: Speichern der Zuordnung fehlgeschlagen. ${describeMarketError(error)}`,
+        failed: true,
+      });
     } finally {
-      setManualBusy(false);
+      setSaving(null);
     }
   }
 
   const savedRows = useMemo(() => {
     const order = new Map(
-      [...p.watchlist, ...(selectedSymbol ? [selectedSymbol] : [])].map(
+      [...new Set([...p.watchlist, selectedSymbol])].map(
         (item, index) => [item.toUpperCase(), index],
       ),
     );
@@ -343,10 +273,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
         .join(" · ")
     : metaError
       ? "nicht verfügbar"
-      : sourceText(
-          picked?.source ?? tracked?.provider ?? null,
-          tracked?.provider ?? null,
-        );
+      : "—";
   const regularSession = sessionRange(meta?.session?.regular);
   const extendedSession = sessionRange(meta?.session?.extended);
   const sessionValue = meta
@@ -380,49 +307,76 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
         <div className="market-column">
           <Panel title="Instrumente suchen">
             <div className="market-panel-body">
+              <p className="market-muted market-small">
+                Auswahl und Prüfung zeigen eine Vorschau. „Zur Watchlist“ ergänzt
+                nur den Ticker in der lokalen Liste. Eine Zuordnung zum Handelsplatz
+                speicherst du separat auf dem Server.
+              </p>
               <SymbolSearchPanel
                 p={p}
-                selectedSymbol={selectedSymbol}
-                onPick={(result) => void pickResult(result)}
-                onAdd={(result) => void add(result.symbol, result)}
-                canAdd={(result) => canAdd(result.symbol)}
+                selectedResult={picked ?? null}
+                onPick={(result) => select({ symbol: result.symbol, picked: result })}
+                onAdd={(result) => void add(result.symbol)}
+                canAdd={() => !busy}
                 addLabel="Zur Watchlist"
                 watchlistSymbols={watchlistNow}
               />
               <div className="market-manual">
                 <h2>Symbol direkt prüfen</h2>
                 <p className="market-muted market-small">
-                  Exaktes Tickerkürzel (z. B. SAP.DE oder AAPL). Die Prüfung fragt die
-                  Instrumentdaten der Datenquelle ab; ohne Datenquelle wird
-                  nichts aufgenommen.
+                  Exaktes Tickerkürzel eingeben. Die Abfrage funktioniert auch
+                  für vorhandene Ticker und bei voller Watchlist.
                 </p>
                 <div className="market-row">
                   <input
                     aria-label="Symbol exakt eingeben"
+                    aria-invalid={formatError}
+                    aria-describedby={formatError ? "ticker-format-error" : undefined}
                     placeholder="z. B. SAP.DE"
-                    maxLength={31}
                     value={manual}
-                    onChange={(event) =>
-                      setManual(event.target.value.toUpperCase())
-                    }
+                    onChange={(event) => {
+                      setManual(event.target.value.toUpperCase());
+                      setFormatError(false);
+                      if (selection.manual) select({ symbol: "" });
+                    }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") void manualCheck();
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                        manualCheck();
                     }}
                   />
-                  <Button
-                    disabled={manualBusy || !manual.trim()}
-                    onClick={() => void manualCheck()}
-                  >
+                  <Button onClick={manualCheck}>
                     <Search />
                     Prüfen
                   </Button>
                 </div>
+                {formatError && (
+                  <p id="ticker-format-error" className="market-error" role="alert">
+                    Ungültiges Tickerformat. 1–31 Zeichen, zuerst Buchstabe oder
+                    Ziffer, danach auch Punkt, Doppelpunkt, ^, / oder Bindestrich.
+                  </p>
+                )}
+                {!formatError && selection.manual && manual.trim() === selectedSymbol && (
+                  <p role="status" className="market-small">
+                    {loading ? `Prüfe ${selectedSymbol} …` : meta
+                      ? `${selectedSymbol}: Instrumentdaten abgerufen. ${inWatchlist ? "Bereits in der aktiven Watchlist." : ""}`
+                      : `Prüfung für ${selectedSymbol} fehlgeschlagen.`}
+                  </p>
+                )}
               </div>
             </div>
           </Panel>
 
-          <Panel title="Ausgewähltes Instrument">
+          <Panel title="Instrumentvorschau">
             <div className="market-panel-body">
+              {saving && (
+                <p className="market-small" role="status">
+                  {saving}: Speichere Zuordnung auf dem Server …
+                </p>
+              )}
+              {saveNotice && (
+                <p className={saveNotice.failed ? "market-error" : "market-small"}
+                  role={saveNotice.failed ? "alert" : "status"}>{saveNotice.text}</p>
+              )}
               {!selectedSymbol && (
                 <p className="market-muted">
                   Wähle einen Suchtreffer oder ein Symbol aus der Watchlist.
@@ -434,7 +388,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                     <span className="market-symbol-badge market-symbol-badge-large">
                       {selectedSymbol}
                     </span>
-                    <strong>{merged.name ?? "Name unbekannt"}</strong>
+                    <strong>{preview?.name ?? "Name unbekannt"}</strong>
                     {loading && (
                       <span className="market-muted">
                         Instrumentdaten werden geladen …
@@ -445,21 +399,27 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                     <div>
                       <dt>Handelsplatz</dt>
                       <dd>
-                        {merged.exchange ?? "unbekannt"}
-                        {merged.exchangeCode ? ` (${merged.exchangeCode})` : ""}
+                        {preview?.exchange || venue || "unbekannt"}
+                        {preview?.exchange && venue !== preview.exchange ? ` (${venue})` : ""}
                       </dd>
                     </div>
                     <div>
                       <dt>Währung</dt>
-                      <dd>{merged.currency ?? "unbekannt"}</dd>
+                      <dd>{preview?.currency ?? "unbekannt"}</dd>
                     </div>
                     <div>
                       <dt>Anlageklasse</dt>
-                      <dd>{assetLabel(merged.assetClass)}</dd>
+                      <dd>{assetLabel(picked?.quoteType ?? preview?.assetClass ?? null)}</dd>
                     </div>
+                    {picked && (
+                      <div>
+                        <dt>Suchquelle</dt>
+                        <dd>{sourceText(picked.source)}</dd>
+                      </div>
+                    )}
                     <div>
-                      <dt>Datenquelle</dt>
-                      <dd title={dataSource}>{dataSource}</dd>
+                      <dt>Kursabfrage für {selectedSymbol}</dt>
+                      <dd>{dataSource}{meta && ` · ${meta.exchange ?? "Handelsplatz unbekannt"} · ${meta.currency ?? "Währung unbekannt"}`}</dd>
                     </div>
                     <div>
                       <dt>Verzögerung</dt>
@@ -494,19 +454,32 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                       Instrumentdaten nicht verfügbar: {metaError}
                     </p>
                   )}
-                  <div className="market-row">
+                  <p className="market-small">
+                    Zuletzt auf dem Server bestätigt für {selectedSymbol}:{" "}
+                    {tracked
+                      ? `${tracked.exchange ?? "Handelsplatz unbekannt"} · ${tracked.currency ?? "Währung unbekannt"} · ${providerLabel(tracked.provider)} · ${formatFullTimestamp(tracked.selectedAt, p)}`
+                      : recordsState === "loading" ? "wird geladen …"
+                        : recordsState === "error" ? "Abruf fehlgeschlagen"
+                          : "keine Zuordnung im abgerufenen Stand"}
+                  </p>
+                  <div className="market-row market-wrap">
                     <Button
                       className="primary"
-                      disabled={busy || inWatchlist}
-                      onClick={() =>
-                        void add(
-                          selectedSymbol,
-                          picked?.symbol === selectedSymbol ? picked : null,
-                        )
-                      }
+                      disabled={busy || inWatchlist || !preview}
+                      onClick={() => void add(selectedSymbol)}
                     >
                       {inWatchlist ? <CheckCircle2 /> : <Plus />}
                       {inWatchlist ? "In Watchlist" : "Zur Watchlist"}
+                    </Button>
+                    <Button disabled={!venue || saving !== null || recordsState === "loading"}
+                      onClick={() => void savePreview()}>
+                      Zuordnung auf Server speichern
+                    </Button>
+                    {preview && !venue && <span className="market-muted market-small">
+                      Ohne Handelsplatz kann keine Zuordnung gespeichert werden.
+                    </span>}
+                    <Button onClick={() => select({ symbol: "" })}>
+                      Vorschau schließen
                     </Button>
                     <Button
                       onClick={() => openMarketPage(go, "D01", selectedSymbol)}
@@ -537,11 +510,7 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                 commit={commit}
                 activeSymbol={selectedSymbol}
                 busy={busy}
-                onSelect={(item) => {
-                  setSelectedSymbol(item);
-                  setPicked(null);
-                  setMessage(null);
-                }}
+                onSelect={(item) => select({ symbol: item })}
                 onOpenChart={(item) => openMarketPage(go, "D01", item)}
               />
             </div>
@@ -580,9 +549,8 @@ export function SearchPage({ p, symbol, go, commit }: FeatureProps) {
                   </table>
                 </div>
                 <p className="market-muted market-small">
-                  Zuordnung der Watchlist-Symbole aus der letzten Auswahl oder
-                  Prüfung. Weitere Listen und ihre Reihenfolge werden lokal
-                  gespeichert.
+                  Bestätigte Serverdaten zur aktiven Watchlist und Vorschau.
+                  Die Watchlist speichert lokal nur Ticker und Reihenfolge.
                 </p>
               </div>
             </Panel>

@@ -30,6 +30,11 @@ export interface RankedCatalogResult {
   score: number;
 }
 
+export function listingKey(item: Pick<RankedCatalogResult, "symbol" | "exchange" | "exchangeCode">) {
+  const venue = item.exchangeCode?.trim() || item.exchange?.trim() || "";
+  return `${item.symbol}|${venue.toUpperCase()}`;
+}
+
 function normalize(value: string): string {
   return value
     .normalize("NFD")
@@ -135,12 +140,7 @@ export function rankCatalogEntries(
   for (const entry of entries) {
     const score = scoreCatalogEntry(query, entry);
     if (score <= 0) continue;
-    const venue = (
-      entry.exchangeCode ??
-      entry.exchange ??
-      ""
-    ).toUpperCase();
-    const key = `${entry.symbol}|${venue}`;
+    const key = listingKey(entry);
     if (seen.has(key)) continue;
     seen.add(key);
     ranked.push({

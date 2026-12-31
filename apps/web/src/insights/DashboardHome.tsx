@@ -57,6 +57,8 @@ import type {
 import "./dashboardHome.css";
 
 interface FinanceSummaryView {
+  portfolioCount?: number;
+  hasBookings?: boolean;
   value: number | null;
   day: number | null;
   currency: string;
@@ -178,7 +180,7 @@ function sourceLabel(source: string | null | undefined): string {
   if (/^INSIGHTS_/i.test(value)) return "Datenquelle";
   if (/^ALPACA_/i.test(value)) return "Marktdatenquelle";
   if (/^MARKET_/i.test(value)) return "Marktdatenquelle";
-  if (/finance\.summary|\/api\/finance/i.test(value)) return "Finanzdienst";
+  if (/finance\.|\/api\/finance/i.test(value)) return "Finanzdienst";
   if (/yfinance Companion \(news\)/i.test(value)) return "yfinance Companion";
   if (/yfinance Companion \(earnings\)/i.test(value)) return "yfinance Companion";
   if (/^Earnings heute$/i.test(value)) return "Earnings heute";
@@ -814,6 +816,16 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
   const finance = financeResource.data;
   const portfolio = dash?.portfolio;
   const portfolioValue = finance ? finance.value : (portfolio?.value ?? null);
+  const noDepot = !financeResource.error && finance?.portfolioCount === 0;
+  const depotStatus = financeResource.error
+    ? "Depotdienst nicht erreichbar"
+    : noDepot
+      ? "Noch kein Depot"
+      : finance?.hasBookings === false
+        ? "Depot ohne Buchungen"
+        : portfolioValue === null
+          ? financeResource.loading ? "Depot wird geladen …" : "Bewertung fehlt"
+          : null;
   const portfolioCurrency =
     finance?.currency ?? portfolio?.currency ?? p.currency;
   const portfolioDay = finance ? finance.day : (portfolio?.day ?? null);
@@ -1298,10 +1310,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           <button
             type="button"
             className="dh-depot-pill"
-            title={`Depotbasis ${portfolioCurrency} · Details anzeigen`}
-            onClick={() => setDepotOpen(true)}
+            title={noDepot ? "Manuelles Depot im Portfolio anlegen" : `Depotbasis ${portfolioCurrency} · Details anzeigen`}
+            onClick={() => noDepot ? go("D13") : setDepotOpen(true)}
           >
-            Mein Depot · {portfolioCurrency}
+            {noDepot ? "Depot anlegen" : `Mein Depot · ${portfolioCurrency}`}
           </button>
           <Button
             type="button"
@@ -1356,6 +1368,19 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
 
       {visibility.metrics && (
         <section className="dh-metrics" aria-label="Depotwert und Marktbreite">
+          {depotStatus ? (
+            <div className="dh-metric dh-depot-status" role="status">
+              <strong>{depotStatus}</strong>
+              <span>{noDepot
+                ? "Ein Depot ist optional. Markt und Watchlist kannst du auch ohne Depot nutzen."
+                : financeResource.error
+                  ? "Lade die Depotdaten erneut."
+                  : finance?.hasBookings === false
+                    ? "Erfasse die erste Buchung im Portfolio oder importiere eine CSV-Datei."
+                    : financeResource.loading ? "" : "Öffne „Mein Depot“ für Details zu Kursen und Bewertung."}</span>
+              {financeResource.error && <Button onClick={financeResource.reload}>Depot erneut laden</Button>}
+            </div>
+          ) : <>
           <div className="dh-metric dh-metric-wide">
             <span className="dh-metric-label">Depotwert</span>
             <strong className="dh-metric-value">
@@ -1432,6 +1457,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               </span>
             )}
           </div>
+          </>}
           {[firstBenchmark, secondBenchmark].map((quote, index) => {
             if (!quote) {
               return (
@@ -2495,10 +2521,10 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
           <div className="dh-more-modal">
             <p>
               Basiswährung {portfolioCurrency} · Quelle{" "}
-              {finance?.source ?? portfolio?.source ?? "unbekannt"}
+              {sourceLabel(finance?.source ?? portfolio?.source)}
               {finance?.stale ? " · gespeicherter Stand (nicht live)" : ""}
             </p>
-            <p>
+            {depotStatus ? <p>{depotStatus}</p> : <p>
               Depotwert:{" "}
               {portfolioValue !== null
                 ? fmtMoney(portfolioValue, portfolioCurrency, localeProfile)
@@ -2510,7 +2536,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               {dayBaseAsOf && dayBaseValue !== null
                 ? ` (Vorbewertung ${dayOfMonth(dayBaseAsOf < 1e12 ? dayBaseAsOf * 1000 : dayBaseAsOf, p)}: ${fmtMoney(dayBaseValue, portfolioCurrency, localeProfile)}; inkl. Zahlungsflüsse, keine Tagesrendite)`
                 : ""}
-            </p>
+            </p>}
             {depotLoading ? (
               <Loading label="Depot wird geladen …" />
             ) : portfolioPositions.length > 0 ? (
@@ -2646,7 +2672,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
               <h3>Depot</h3>
               <p>
                 Basiswährung {portfolioCurrency} · Quelle{" "}
-                {sourceLabel(finance?.source ?? portfolio?.source)}
+                {finance?.source ?? portfolio?.source ?? "unbekannt"}
                 {finance?.stale ? " · gespeicherter Stand" : ""}
               </p>
               {missingPortfolio.length > 0 && (

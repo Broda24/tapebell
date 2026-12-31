@@ -58,6 +58,9 @@ test(
   async () => {
     await cleanup();
     await seedOwner();
+    const first = await summaryDataDirect(baseContext()) as {portfolioCount:number;hasBookings:boolean};
+    assert.equal(first.portfolioCount, 0);
+    assert.equal(first.hasBookings, false);
     const today = dayStart(Math.floor(Date.now() / 1000));
     await db
       .prepare(
@@ -72,10 +75,14 @@ test(
       .bind(OWNER, today - 86_400, "EUR", "1234.56", today)
       .run();
     const summary = (await summaryDataDirect(baseContext())) as {
+      portfolioCount: number;
+      hasBookings: boolean;
       value: number | null;
       day: number | null;
       notes: string[];
     };
+    assert.equal(summary.portfolioCount, 1);
+    assert.equal(summary.hasBookings, false);
     assert.equal(summary.value, null);
     assert.equal(summary.day, null);
     assert.ok(summary.notes.some((note) => note.includes("Keine Buchungen")));

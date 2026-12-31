@@ -135,9 +135,11 @@ export function getMeta(
   symbol: string,
   provider?: string,
   signal?: AbortSignal,
+  preview = false,
 ) {
   const params = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
   if (provider) params.set("provider", provider);
+  if (preview) params.set("preview", "1");
   return marketRequest<InstrumentMeta>(
     `market/meta?${params.toString()}`,
     undefined,

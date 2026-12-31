@@ -1,6 +1,21 @@
-# Oberfläche, Routen und Datenwelle 0.9.12
+# Oberfläche, Routen und Datenwelle 0.9.13
 
-Stand: 30.12.2026. Implementierungsstand 0.9.12.
+Stand: 31.12.2026. Implementierungsstand 0.9.13.
+
+## Änderungen in 0.9.13
+
+- Die Symbolsuche trennt Vorschau, lokale Watchlist und Serverzuordnung.
+  Der Routingstatus gilt jeweils für Symbol, Intervall und Anbieter.
+- Die Optionsanalyse hält Modellstrategien je Symbol und Verfall im Tab.
+  Änderungen lassen sich direkt rückgängig machen.
+- Orderprüfung und Orderbuch unterscheiden Ausgangszustand, Abruf und Ergebnis.
+  Die Kontoanlage zeigt Replay-Felder nur für Replay und weist auf abweichende
+  Instrumentwährung sowie verzögerte Kurse hin.
+- Das Dashboard unterscheidet fehlende und leere Depots, fehlende Bewertung
+  und Dienstfehler. „Depot anlegen“ öffnet bei leerer Depotliste das Formular.
+- „Seiten“ öffnet die Navigation mit dem aktuellen Bereich zuerst. Die Palette
+  akzeptiert Schreibvarianten und D-IDs. In den Einstellungen setzt ein Sprung
+  den Fokus auf die Überschrift. Schmale Fenster nutzen kompaktere Bedienelemente.
 
 ## Änderungen in 0.9.12
 
@@ -167,6 +182,24 @@ Debounce, AbortController/Sequenzschutz gegen Races, Pfeiltasten/Home/End/Enter
 und sichtbarem Fehler-/Retry-Zustand. Das aktiv gewählte Chart-Symbol wird über
 `onActiveSymbol` an die Kopfpalette und als `selectedSymbol` an die Suchdialoge
 weitergegeben.
+
+Die Suchfelder und die Direktprüfung auf der Symbolseite setzen `preview=1`
+für `market/search` bzw. `market/meta`. Dabei bleibt auch der Suchkatalog
+unverändert. Treffer mit gleichem Ticker bleiben je Börsencode getrennt.
+Nur „Zuordnung auf Server speichern“ übernimmt die angezeigte Zuordnung.
+„Zur Watchlist“ ergänzt lokal den Ticker. Der Chart lädt Kurse nach den
+Routingregeln für den Ticker; die Börse eines Suchtreffers bindet den Feed nicht.
+
+## Optionsanalyse
+
+„Laden“ übernimmt Symbol und Verfall gemeinsam. Während des Abrufs und bei
+Fehlern bleibt die angezeigte Kette mit ihrem Entwurf verfügbar. „Abbrechen“
+stellt die Auswahl der angezeigten Kette wieder her. Der Tab hält pro Symbol
+und Verfall Kontraktmerkmale, Richtung, Menge und Zielkurs im `sessionStorage`.
+Beim erneuten Laden gelten die Kurse der geladenen Kette. Fehlt ein passender
+Kontrakt oder sein Preis, pausiert die Berechnung für die gesamte Strategie.
+„Rückgängig“ stellt die Legs vor der letzten Änderung wieder her, auch nach
+einer ATM-Vorlage. Alle Änderungen an der Modellrechnung bleiben lokal.
 
 ## Kurshistorie in PostgreSQL
 

@@ -1,7 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { tickerSymbol } from "@tapebell/contracts";
 import { Button, Field } from "@tapebell/ui";
 import {
   fin,
+  loadQuote,
+  type Quote,
   type AccountMode,
   type AccountSettings,
   type AccountSnapshot,
@@ -19,11 +22,13 @@ export function toMs(value: string): number | null {
 
 export function AccountCreator({
   start,
+  symbol,
   defaultCapital,
   defaultCurrency,
   onCreated,
 }: {
   start?: number;
+  symbol: string;
   defaultCapital: number;
   defaultCurrency: string;
   onCreated: (snapshot: AccountSnapshot) => void;
@@ -47,25 +52,96 @@ export function AccountCreator({
   const [replayEnd, setReplayEnd] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const instrument = symbol.trim().toUpperCase();
+  useEffect(() => {
+    setQuote(null);
+    if (!tickerSymbol.safeParse(instrument).success) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      loadQuote(instrument, controller.signal)
+        .then((value) => {
+          if (!controller.signal.aborted && value.symbol === instrument)
+            setQuote(value);
+        })
+        .catch(() => {
+          /* An optional hint never blocks account creation. */
+        });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [instrument]);
+  const currentQuote = quote?.symbol === instrument ? quote : null;
+  const capitalText = parseLocalDecimal(capital, "money");
+  const feeText = parseLocalDecimal(feeBps || "0", "price");
+  const slipText = parseLocalDecimal(slippageBps || "0", "price");
+  const participationText = parseLocalDecimal(
+    participationBps || "1000",
+    "price",
+  );
+  const startTime = toMs(replayStart);
+  const endTime = toMs(replayEnd);
+  const problems: Record<string, string> = {};
+  function checkNumber(
+    key: string,
+    value: string | null,
+    min: number,
+    max: number,
+  ) {
+    if (
+      !value ||
+      Number(value) < min ||
+      Number(value) > max ||
+      (value.split(".")[1]?.length ?? 0) > 2
+    )
+      problems[key] =
+        `Zahl von ${min.toLocaleString("de-DE")} bis ${max.toLocaleString("de-DE")} mit höchstens zwei Nachkommastellen eingeben.`;
+  }
+  checkNumber("capital", capitalText, 0.01, 1e12);
+  checkNumber("fee", feeText, 0, 500);
+  checkNumber("slip", slipText, 0, 500);
+  if (mode === "replay") {
+    checkNumber("participation", participationText, 1, 10000);
+    if (
+      !startTime ||
+      startTime < Date.UTC(2000, 0, 1) ||
+      startTime > Date.now() + 60000
+    )
+      problems.start =
+        "Startzeit zwischen dem 01.01.2000 (UTC) und jetzt wählen.";
+    if (
+      replayEnd &&
+      (!endTime ||
+        endTime <= (startTime ?? 0) ||
+        endTime > Date.now() + 86400000)
+    )
+      problems.end =
+        "Endzeit nach dem Start und höchstens 24 Stunden ab jetzt wählen.";
+  }
+  function validation(key: string) {
+    return submitted && problems[key]
+      ? { "aria-invalid": true, "aria-describedby": `account-${key}` }
+      : {};
+  }
+  function feedback(key: string) {
+    return (
+      submitted &&
+      problems[key] && (
+        <small role="alert" id={`account-${key}`}>
+          {problems[key]}
+        </small>
+      )
+    );
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    const capitalText = parseLocalDecimal(capital, "money");
-    if (!capitalText) {
-      setError("Startkapital ist keine gültige Dezimalzahl.");
-      return;
-    }
-    const feeText = parseLocalDecimal(feeBps || "0", "price");
-    const slipText = parseLocalDecimal(slippageBps || "0", "price");
-    const participationText = parseLocalDecimal(
-      participationBps || "1000",
-      "price",
-    );
-    if (!feeText || !slipText || !participationText) {
-      setError("Gebühren, Slippage und Liquiditätsanteil müssen Zahlen sein.");
-      return;
-    }
+    setSubmitted(true);
+    if (busy || Object.keys(problems).length) return;
     const body: Record<string, unknown> = {
       mode,
       name: name.trim() || undefined,
@@ -73,17 +149,11 @@ export function AccountCreator({
       currency,
       feeBps: feeText,
       slippageBps: slipText,
-      participationBps: participationText,
     };
     if (mode === "replay") {
-      const start = toMs(replayStart);
-      if (!start) {
-        setError("Für ein Replay-Konto ist eine Startzeit erforderlich.");
-        return;
-      }
-      body.replayStart = start;
-      const end = toMs(replayEnd);
-      if (end !== null) body.replayEnd = end;
+      body.participationBps = participationText;
+      body.replayStart = startTime;
+      if (endTime !== null) body.replayEnd = endTime;
     }
     setBusy(true);
     try {
@@ -106,22 +176,29 @@ export function AccountCreator({
   }
 
   return (
-    <form className="fin-form fin-creator" onSubmit={submit}>
+    <form className="fin-form fin-creator" onSubmit={submit} noValidate>
       <h2>Neues Paper- oder Replay-Konto</h2>
       <p>
-        Interne Paper-Simulation ohne Broker. Paper-Konten nutzen aktuelle
-        Kurse (unverzögert), Replay-Konten ausschließlich historische Kurse bis
-        zur Replay-Uhrzeit. Gebühren und Slippage werden je Ausführung
-        angewendet.
+        Interne Simulation ohne Broker.{" "}
+        {mode === "paper"
+          ? "Die Paper-Prüfung benötigt aktuelle, unverzögerte Geld- und Briefkurse aus der Originalquelle. Eine Ausführung ist nicht garantiert."
+          : "Replay nutzt historische Kurse bis zur Replay-Uhrzeit. Das verfügbare Bar-Volumen begrenzt die Ausführung."}
+        {mode === "paper" &&
+          currentQuote?.delayed &&
+          ` Der Kurs für ${instrument} ist verzögert.`}
       </p>
       <div className="fin-grid">
         <Field label="Kontotyp">
           <select
             value={mode}
-            onChange={(e) => setMode(e.target.value as AccountMode)}
+            onChange={(e) => {
+              setMode(e.target.value as AccountMode);
+              setError("");
+              setSubmitted(false);
+            }}
           >
-            <option value="paper">Paper-Konto (Live-Kurse)</option>
-            <option value="replay">Replay (eigene Uhr)</option>
+            <option value="paper">Paper-Konto</option>
+            <option value="replay">Replay-Konto</option>
           </select>
         </Field>
         <Field label="Name (optional)">
@@ -137,12 +214,15 @@ export function AccountCreator({
             inputMode="decimal"
             required
             value={capital}
+            {...validation("capital")}
             onChange={(e) => setCapital(e.target.value)}
           />
+          {feedback("capital")}
         </Field>
         <Field label="Kontowährung">
           <select
             value={currency}
+            aria-describedby="account-currency"
             onChange={(e) => setCurrency(e.target.value)}
           >
             {currencies.map((item) => (
@@ -151,57 +231,75 @@ export function AccountCreator({
               </option>
             ))}
           </select>
+          <small id="account-currency" role="status">
+            {currentQuote?.currency && currentQuote.currency !== currency
+              ? `${instrument} handelt in ${currentQuote.currency}. Für dieses Instrument brauchst du ein Konto in ${currentQuote.currency}.`
+              : "Konto und Instrument müssen dieselbe Währung haben. Keine FX-Umrechnung."}
+          </small>
         </Field>
+      </div>
+      <h3>Kosten je Ausführung</h3>
+      <div className="fin-grid">
         <Field label="Gebühren (Basispunkte, 100 = 1 %)">
           <input
             inputMode="decimal"
             value={feeBps}
+            {...validation("fee")}
             onChange={(e) => setFeeBps(e.target.value)}
           />
+          {feedback("fee")}
         </Field>
         <Field label="Slippage (Basispunkte)">
           <input
             inputMode="decimal"
             value={slippageBps}
+            {...validation("slip")}
             onChange={(e) => setSlippageBps(e.target.value)}
           />
+          {feedback("slip")}
         </Field>
-        <Field label="Liquiditätsanteil je Bar (Basispunkte, 10000 = 100 %)">
-          <input
-            inputMode="decimal"
-            value={participationBps}
-            onChange={(e) => setParticipationBps(e.target.value)}
-          />
-        </Field>
-        {mode === "replay" && (
-          <>
+      </div>
+      {mode === "replay" && (
+        <>
+          <h3>Replay-Zeitraum und Liquidität</h3>
+          <div className="fin-grid">
+            <Field label="Liquiditätsanteil je Bar (Basispunkte, 10000 = 100 %)">
+              <input
+                inputMode="decimal"
+                value={participationBps}
+                {...validation("participation")}
+                onChange={(e) => setParticipationBps(e.target.value)}
+              />
+              {feedback("participation")}
+            </Field>
             <Field label="Replay-Start (lokale Zeit)">
               <input
                 type="datetime-local"
                 step={60}
                 required
                 value={replayStart}
+                {...validation("start")}
                 onChange={(e) => setReplayStart(e.target.value)}
               />
+              {feedback("start")}
             </Field>
             <Field label="Replay-Ende (optional, lokale Zeit)">
               <input
                 type="datetime-local"
                 step={60}
                 value={replayEnd}
+                {...validation("end")}
                 onChange={(e) => setReplayEnd(e.target.value)}
               />
+              {feedback("end")}
             </Field>
-          </>
-        )}
-      </div>
-      <p className="fin-hint">
-        Der Liquiditätsanteil begrenzt Ausführungen (inkl. Teilausführungen) im
-        Replay auf Anteil × Bar-Volumen und erzeugt damit Teilausführungen über
-        mehrere Bars. Im Paper-Konto werden Ausführungen durch verfügbares
-        Guthaben bzw. Stückzahl begrenzt. FX wird nicht unterstützt: Konto- und
-        Instrumentwährung müssen übereinstimmen.
-      </p>
+          </div>
+          <p className="fin-hint">
+            Pro Bar kann höchstens der eingestellte Anteil am Volumen ausgeführt
+            werden. Beispiel: 1.000 Basispunkte entsprechen 10 %.
+          </p>
+        </>
+      )}
       {error && <FinNotice tone="danger">{error}</FinNotice>}
       <div className="fin-row">
         <Button type="submit" className="primary" disabled={busy}>

@@ -17,6 +17,7 @@ import {
 } from "./routing";
 import type { HistoryInterval } from "./history";
 import {
+  listingKey,
   searchLocalCatalog,
   upsertCatalogEntries,
   type CatalogEntry,
@@ -232,6 +233,7 @@ async function meta(ctx: Context): Promise<Response> {
   if (!outcome.ok) {
     return fail(outcome.error, outcome.status, { reason: outcome.reason });
   }
+  if (params.get("preview") === "1") return json(outcome.meta);
   await upsertCatalogEntries(ctx, [
     {
       symbol,
@@ -285,7 +287,7 @@ async function search(ctx: Context): Promise<Response> {
         source: "yfinance",
       }))
     : [];
-  if (result.ok && externalResults.length) {
+  if (result.ok && externalResults.length && params.get("preview") !== "1") {
     const catalogEntries: CatalogEntry[] = externalResults.map((item) => ({
       symbol: item.symbol,
       exchange: item.exchange ?? "",
@@ -303,9 +305,9 @@ async function search(ctx: Context): Promise<Response> {
   if (!result.ok && local.entries.length === 0) {
     return companionFailureResponse(result.reason);
   }
-  const externalSymbols = new Set(externalResults.map((item) => item.symbol));
+  const externalListings = new Set(externalResults.map(listingKey));
   const localOnly = local.entries
-    .filter((item) => !externalSymbols.has(item.symbol))
+    .filter((item) => !externalListings.has(listingKey(item)))
     .map((item) => ({
       symbol: item.symbol,
       name: item.name,

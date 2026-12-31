@@ -249,7 +249,7 @@ body {
     display: grid;
     grid-template-rows: var(--top-h) minmax(0, 1fr) var(--status-h);
     height: 100dvh;
-    min-width: 880px;
+    grid-template-columns: minmax(0, 1fr);
     --pad: 24px;
     background: var(--canvas);
   }
@@ -1280,7 +1280,21 @@ body {
       padding: 0 12px;
     }
   }
-  @media (max-width: 1160px) {
+  #page-menu .menu-item {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  #page-menu [aria-current] {
+    background: var(--hover);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  @media (max-width: 1520px) {
+    .asset-switch:not(.page-switch) span, .search kbd { display: none; }
+    .top nav a { padding-inline: 8px; }
+  }
+  @media (max-width: 1270px) {
     .search {
       width: 34px;
       flex-basis: 34px;
@@ -1296,5 +1310,24 @@ body {
     .asset-switch {
       padding: 0 6px;
     }
+  }
+  @media (max-width: 1110px) {
+    .top nav { display: none; }
+  }
+  @media (max-width: 740px) {
+    .shell { --pad: 12px; }
+    .top, .statusbar { padding-inline: 6px; }
+    .top-end { gap: 2px; }
+    .brand span, .copilot-btn span, .top-divider,
+    .asset-switch .chevron, .status-item, .status-sep, .status-time { display: none; }
+    .top .copilot-btn { padding: 0; width: 32px; justify-content: center; }
+    .top .menu-pop { position: fixed; top: var(--top-h); left: 6px; }
+    .top .menu-pop.align-end { left: auto; right: 6px; }
+    .result-symbol { flex-wrap: wrap; min-width: 0; gap: 2px 6px; overflow-wrap: anywhere; }
+    .results .result-symbol small { flex-basis: 100%; }
+    .results button:has(.result-symbol) { height: auto; padding-block: 6px; }
+  }
+  @media (max-width: 365px) {
+    .page-switch span { display: none; }
   }
 }

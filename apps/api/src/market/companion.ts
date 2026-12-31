@@ -1,6 +1,7 @@
 import type { Context } from "../context";
 import { envValue, fetchJson, objectBody } from "./http";
 import { normalizeBars } from "./bars";
+import { listingKey } from "./search";
 import type { Bar, SessionWindow } from "./types";
 import { SYMBOL_RE } from "./validate";
 
@@ -312,13 +313,17 @@ export async function companionSearch(
     const raw = objectBody(entry);
     if (!raw) continue;
     const symbol = text(raw.symbol, 31)?.toUpperCase();
-    if (!symbol || !SYMBOL_RE.test(symbol) || seen.has(symbol)) continue;
-    seen.add(symbol);
+    if (!symbol || !SYMBOL_RE.test(symbol)) continue;
+    const exchange = text(raw.exchange, 80);
+    const exchangeCode = text(raw.exchangeCode, 40);
+    const key = listingKey({ symbol, exchange, exchangeCode });
+    if (seen.has(key)) continue;
+    seen.add(key);
     items.push({
       symbol,
       name: text(raw.name, 200),
-      exchange: text(raw.exchange, 80),
-      exchangeCode: text(raw.exchangeCode, 40),
+      exchange,
+      exchangeCode,
       currency: text(raw.currency, 12)?.toUpperCase() ?? null,
       assetClass: text(raw.assetClass, 40),
       quoteType: text(raw.quoteType, 40),

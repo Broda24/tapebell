@@ -30,7 +30,7 @@ import {
   getTemplates,
   saveTemplate,
 } from "./client";
-import { useSymbolSearch } from "../symbolSearch";
+import { exchangeLabel, uniqueSymbolHit, useSymbolSearch } from "../symbolSearch";
 export { useSymbolSearch };
 import type { MarketStatusStore, TickerFeedState } from "./status";
 import type { SearchResult, TemplateRecord } from "./types";
@@ -199,6 +199,7 @@ const SEARCH_FILTERS: Array<{
 export function SymbolSearchPanel({
   p,
   selectedSymbol,
+  selectedResult,
   onPick,
   onOpenChart,
   onAdd,
@@ -209,6 +210,7 @@ export function SymbolSearchPanel({
 }: {
   p: Profile;
   selectedSymbol?: string | null;
+  selectedResult?: SearchResult | null;
   onPick?: (result: SearchResult) => void;
   onOpenChart?: (result: SearchResult) => void;
   onAdd?: (result: SearchResult) => void;
@@ -223,6 +225,7 @@ export function SymbolSearchPanel({
   const [active, setActive] = useState(0);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const search = useSymbolSearch(query, 12);
+  const chartHit = uniqueSymbolHit(search.results, selectedSymbol);
   const { loading, error, fetchedAt } = search;
   const filtered = useMemo(() => {
     const spec = SEARCH_FILTERS.find((entry) => entry.id === filter);
@@ -366,7 +369,12 @@ export function SymbolSearchPanel({
           aria-label="Suchergebnisse"
         >
           {filtered.map((result, index) => {
-            const selected = selectedSymbol === result.symbol;
+            const selected = selectedResult === undefined
+              ? chartHit === result
+              : selectedResult?.symbol === result.symbol &&
+                selectedResult.exchange === result.exchange &&
+                selectedResult.exchangeCode === result.exchangeCode &&
+                selectedResult.source === result.source;
             const currentWatchlist = watchlistSymbols ?? p.watchlist;
             const inWatchlist = currentWatchlist.includes(
               result.symbol.trim().toUpperCase(),
@@ -374,8 +382,7 @@ export function SymbolSearchPanel({
             const addAllowed =
               !inWatchlist && (canAdd ? canAdd(result) : true);
             const activeOption = index === activeIndex;
-            const exchangeLabel =
-              result.exchange ?? result.exchangeCode ?? "Handelsplatz unbekannt";
+            const venue = exchangeLabel(result);
             const currencyLabel = result.currency ?? "Währung unbekannt";
             const assetText = assetLabel(
               result.quoteType ?? result.assetClass,
@@ -388,7 +395,7 @@ export function SymbolSearchPanel({
                   : result.source === "alpaca"
                     ? "Alpaca"
                     : result.source;
-            const metaTitle = `${exchangeLabel} · ${currencyLabel} · ${assetText} · Quelle ${sourceLabel}`;
+            const metaTitle = `${venue} · ${currencyLabel} · ${assetText} · Quelle ${sourceLabel}`;
             return (
               <li
                 key={`${result.exchangeCode ?? result.exchange ?? ""}:${result.symbol}:${index}`}
@@ -426,7 +433,7 @@ export function SymbolSearchPanel({
                     </span>
                   </span>
                   <span className="market-result-meta" title={metaTitle}>
-                    <span>{exchangeLabel}</span>
+                    <span>{venue}</span>
                     <span aria-hidden="true">·</span>
                     <span>{currencyLabel}</span>
                     <span aria-hidden="true">·</span>
@@ -454,7 +461,7 @@ export function SymbolSearchPanel({
                             ? "Bereits in der Watchlist"
                             : addAllowed
                               ? "In Watchlist aufnehmen"
-                              : "Watchlist voll oder Symbol nicht verfügbar"
+                              : "Aufnahme derzeit nicht möglich"
                         }
                         onClick={() => onAdd(result)}
                       >

@@ -15,6 +15,18 @@ export interface SymbolSearchResponse {
   catalogSize?: number;
 }
 
+export function exchangeLabel({ exchange, exchangeCode }: SearchResult) {
+  return exchange && exchangeCode && exchange !== exchangeCode
+    ? `${exchange} (${exchangeCode})`
+    : exchange || exchangeCode || "Handelsplatz unbekannt";
+}
+
+// A chart supplies a ticker only. It cannot identify one of several venues.
+export function uniqueSymbolHit(results: SearchResult[], symbol?: string | null) {
+  const hits = results.filter((result) => result.symbol === symbol);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 /** Map a search hit's origin to the instrument provider saved with it. */
 export function searchResultProvider(
   result: Pick<SearchResult, "source">,
@@ -67,7 +79,7 @@ export async function fetchSymbolSearch(
   limit: number,
   signal?: AbortSignal,
 ): Promise<SymbolSearchResponse> {
-  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const params = new URLSearchParams({ q: query, limit: String(limit), preview: "1" });
   let response: Response;
   try {
     response = await fetch(`/api/market/search?${params.toString()}`, {

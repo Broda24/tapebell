@@ -102,6 +102,7 @@ export function ProfilePage({
   >("checking");
   const [syncCheck, setSyncCheck] = useState(0);
   const overviewRef = useRef<HTMLElement>(null);
+  const jumpPosition = useRef<number | null>(null);
   const submitting = useRef(false);
   useEffect(() => {
     if (setup) return;
@@ -136,25 +137,48 @@ export function ProfilePage({
   useEffect(() => {
     if (setup) return;
     const root = overviewRef.current?.closest("main");
-    if (!root) return;
+    const toolbar = overviewRef.current?.querySelector(".profile-toolbar");
+    if (!root || !toolbar) return;
     const update = () => {
+      if (jumpPosition.current === root.scrollTop) return;
+      jumpPosition.current = null;
+      const edge = toolbar.getBoundingClientRect().bottom + 14;
       let current: CategoryId = categories[0].id;
       let bestTop = -Infinity;
       for (const category of categories) {
         const section = document.getElementById(`profile-${category.id}`);
         if (!section) continue;
         const top = section.getBoundingClientRect().top;
-        if (top <= 150 && top > bestTop) {
+        if (top <= edge && top > bestTop) {
           bestTop = top;
           current = category.id;
         }
       }
-      setActiveCategory(current);
+      const atEnd = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 1;
+      setActiveCategory(atEnd ? categories[categories.length - 1].id : current);
     };
+    const observer = new ResizeObserver(() => {
+      root.style.scrollPaddingTop = `${toolbar.getBoundingClientRect().height + 12}px`;
+      update();
+    });
+    observer.observe(toolbar);
     root.addEventListener("scroll", update, { passive: true });
     update();
-    return () => root.removeEventListener("scroll", update);
+    return () => {
+      observer.disconnect();
+      root.style.scrollPaddingTop = "";
+      root.removeEventListener("scroll", update);
+    };
   }, [setup]);
+  useLayoutEffect(() => {
+    const button = overviewRef.current?.querySelector<HTMLElement>(".profile-cats [aria-current]");
+    const nav = button?.parentElement;
+    if (nav && button) {
+      const box = button.getBoundingClientRect();
+      const bounds = nav.getBoundingClientRect();
+      nav.scrollLeft += Math.min(0, box.left - bounds.left) + Math.max(0, box.right - bounds.right);
+    }
+  }, [activeCategory, setup]);
   const editable: (keyof Profile)[] = [
     "locale",
     "zone",
@@ -275,10 +299,15 @@ export function ProfilePage({
     }
   }
   function jumpTo(id: CategoryId) {
+    const root = overviewRef.current?.closest("main");
+    const section = document.getElementById(`profile-${id}`);
+    const heading = document.getElementById(`profile-${id}-title`);
+    if (!root || !section || !heading) return;
     setActiveCategory(id);
-    document
-      .getElementById(`profile-${id}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    section.scrollIntoView({ behavior: "instant", block: "start" });
+    jumpPosition.current = root.scrollTop;
   }
 
   const general = (
@@ -573,6 +602,7 @@ export function ProfilePage({
 
   return (
     <article className="profile profile-overview" ref={overviewRef}>
+      <div className="profile-toolbar">
       <header className="profile-top">
         <div>
           <p className="profile-eyebrow">Profil · dieses Gerät</p>
@@ -620,6 +650,7 @@ export function ProfilePage({
           </button>
         ))}
       </nav>
+      </div>
 
       {(error || saveError) && (
         <p role="alert" className="profile-alert">
@@ -985,7 +1016,7 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/blob/v0.9.12/LICENSE"
+                href="https://github.com/Broda24/tapebell/blob/v0.9.13/LICENSE"
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -996,13 +1027,13 @@ export function ProfilePage({
                 <ExternalLink />
               </a>
               <a
-                href="https://github.com/Broda24/tapebell/tree/v0.9.12"
+                href="https://github.com/Broda24/tapebell/tree/v0.9.13"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 <span>
                   <strong>Quellcode</strong>
-                  <small>Version 0.9.12</small>
+                  <small>Version 0.9.13</small>
                 </span>
                 <ExternalLink />
               </a>

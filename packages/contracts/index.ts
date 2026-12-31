@@ -33,8 +33,9 @@ export const screens = {
 } as const;
 export type Screen = keyof typeof screens;
 export const screenIds = Object.keys(screens) as Screen[];
+export const tickerSymbol = z.string().regex(/^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/);
 export const symbols = z
-  .array(z.string().regex(/^[A-Z0-9][A-Z0-9.:^/-]{0,30}$/))
+  .array(tickerSymbol)
   .max(100)
   .refine((a) => new Set(a).size === a.length);
 /** Name einer Watchlist: 1–32 Zeichen, keine Quotes/Steuerzeichen (JSON-größenstabil). */

@@ -3,7 +3,13 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.12
+## Regressionstests 0.9.9 bis 0.9.13
+
+Für 0.9.13 prüfen `market-search` und `option-draft` die Instrument- und
+Kontraktidentität. Die Browser-Tests `market-routing`, `symbol-preview`,
+`options-model`, `finance-states`, `dashboard`, `navigation`, `help-palette`
+und `chart-workspace` simulieren auch verzögerte Antworten und Dienstfehler.
+Kontoformulare verwenden ausschließlich abgefangene Requests.
 
 Für 0.9.12 prüfen `dashboard-localization.test.ts` und die Browser-Tests
 `dashboard-localization`, `charts-localization`, `copilot-quota` und

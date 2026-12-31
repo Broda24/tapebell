@@ -1247,6 +1247,7 @@ export function SimPage({ p, go, symbol, simulation }: FeatureProps) {
 
       {creating && (
         <AccountCreator
+          symbol={symbol}
           start={simulation?.start}
           defaultCapital={p.capital}
           defaultCurrency={p.currency}

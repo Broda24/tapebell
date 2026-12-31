@@ -356,7 +356,7 @@ function AccountDetailsContent({
   );
 }
 
-export function OrdersPage({ p, go }: FeatureProps) {
+export function OrdersPage({ p, go, symbol }: FeatureProps) {
   const accountsState = useLoad(
     (signal) =>
       fin<{ accounts: AccountSettings[] }>("paper/accounts", undefined, signal),
@@ -427,6 +427,7 @@ export function OrdersPage({ p, go }: FeatureProps) {
 
       {creating && (
         <AccountCreator
+          symbol={symbol}
           defaultCapital={p.capital}
           defaultCurrency={p.currency}
           onCreated={(snapshot: AccountSnapshot) => {
