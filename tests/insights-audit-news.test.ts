@@ -94,6 +94,39 @@ test("personal news still requests watchlist and portfolio symbols", async () =>
   );
 });
 
+test("Alpaca News requests headlines with include_content=false", async () => {
+  const requests: { url: URL; headers: Headers }[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    requests.push({ url, headers: new Headers(init?.headers) });
+    if (url.searchParams.get("include_content") !== "false" ||
+        url.searchParams.has("exclude_content") ||
+        url.searchParams.has("exclude_contentless")) {
+      return Response.json({ message: "Invalid news parameters" }, { status: 400 });
+    }
+    return Response.json({
+      news: [{ headline: "Synthetic Alpaca headline", symbols: ["AAPL"] }],
+    });
+  };
+  const response = await handle(makeContext("/api/insights/news?watchlist=AAPL", {
+    ALPACA_API_KEY: "fixture-key",
+    ALPACA_API_SECRET: "fixture-secret",
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(requests.length, 1);
+  const request = requests[0]!;
+  assert.equal(request.url.origin, "https://data.alpaca.markets");
+  assert.equal(request.url.pathname, "/v1beta1/news");
+  assert.equal(request.url.searchParams.get("symbols"), "AAPL");
+  assert.equal(request.headers.get("APCA-Api-Key-Id"), "fixture-key");
+  assert.equal(request.headers.get("APCA-Api-Secret-Key"), "fixture-secret");
+  const body = await response.json();
+  assert.equal(body.source.name, "Alpaca News");
+  assert.equal(body.source.ok, true);
+  assert.equal(body.items[0]?.title, "Synthetic Alpaca headline");
+  assert.deepEqual(body.gaps, []);
+});
+
 test("scope=market companion fallback uses only the configured universe", async () => {
   const requests: string[] = [];
   globalThis.fetch = async (input) => {
@@ -154,6 +187,23 @@ test("Companion news distinguishes malformed items from a confirmed empty list",
     assert.equal(body.source.ok, true);
     assert.deepEqual(body.gaps.map((gap: {code: string}) => gap.code), news.length ? ["partial"] : []);
   }
+});
+
+test("Companion news preserves coverage gaps from envelopes and older responses", async () => {
+  globalThis.fetch = async () => Response.json({
+    data: { items: [], gaps: ["news:no_items"] },
+    missing: ["news:no_items", "news:published_at_missing_partial"],
+  });
+  const ctx = makeContext("/api/insights/news?watchlist=AAPL", {
+    MARKET_COMPANION_TOKEN: "fixture",
+  });
+  const body = await (await handle(ctx)).json();
+  assert.deepEqual(body.items, []);
+  assert.equal(body.source.ok, true);
+  assert.deepEqual(body.gaps, [
+    { area: "news", code: "partial", message: "Die Quelle hat eine leere Nachrichtenliste nicht verlässlich bestätigt.", symbols: ["AAPL"] },
+    { area: "news", code: "partial", message: "Bei einigen Nachrichten fehlt der Veröffentlichungszeitpunkt.", symbols: ["AAPL"] },
+  ]);
 });
 
 test("scope=market without source or universe returns a friendly gap", async () => {

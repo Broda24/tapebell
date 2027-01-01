@@ -73,7 +73,14 @@ export type DailyBar = {
 };
 
 export type ResearchResult =
-  | { ok: true; data: unknown; fetchedAt: number; source: string; url: string }
+  | {
+      ok: true;
+      data: unknown;
+      gaps: string[];
+      fetchedAt: number;
+      source: string;
+      url: string;
+    }
   | {
       ok: false;
       configured: boolean;

@@ -3,7 +3,16 @@
 Fälle und Nachweise siehe `../testplan.md`. Ausschließlich synthetische Testdepots
 verwenden. Private Testdaten und Aufzeichnungen nicht einchecken.
 
-## Regressionstests 0.9.9 bis 0.9.16
+## Regressionstests 0.9.9 bis 0.9.17
+
+Für 0.9.17 erzeugt `fixtures/market-research.py` aus synthetischen
+yfinance-Rohdaten die Antworten des Python-Companions. Dafür benötigt
+`python3` die Companion-Pakete `pandas` und `yfinance`.
+`insights-companion-research.test.ts` prüft über die Node-API leere,
+fehlerhafte und gemischte Antworten, die Nachrichtenabdeckung, die
+erfolgreich geprüften Optionsketten und den Wechsel des Verfalls.
+`insights-audit-news` prüft die Alpaca-Parameter mit einem Fetch-Stub.
+`dashboard-coverage` prüft den Hinweis auf unvollständige Optionsdaten.
 
 Für 0.9.16 prüfen `chart-grid` die getrennten Kopplungsgruppen und den Wechsel
 zum Vela-Objektbaum, `guide-screener` die Zuordnung von Time & Sales und

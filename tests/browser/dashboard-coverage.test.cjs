@@ -41,7 +41,8 @@ async function dashboard(t, mode, hidden = {}) {
       const covered = !absent && !failed;
       if (name === "options-activity") return Response.json({...base,items:[],
         successfulSymbols:mode==="failedOptions"?[]:["ABC"],
-        gaps:mode==="failedOptions"?[{area:"options",code:"unavailable",message:"HTTP 503"}]:[]});
+        gaps:mode==="failedOptions" || mode==="partialOptions" ?
+          [{area:"options",code:"unavailable",message:"Put-Tabelle fehlt.",symbols:["ABC"]}]:[]});
       const source = {name:"Testquelle",configured:!absent,ok:covered,asOf:covered ? time : null};
       const gaps = area => absent || failed || partial ? [{
         area,code:absent ? "unconfigured" : failed ? "timeout" : "omitted", message:"INSIGHTS_FIXTURE"
@@ -103,6 +104,9 @@ test("D00: unknown totals and failed option requests are not reported as full co
   assert.doesNotMatch(await heat.innerText(), /3\/3/);
   const options = card(page,"Optionsaktivität (geschätzt)");
   await options.getByText(/Keine Treffer für die geprüften Basiswerte: ABC/).waitFor();
+  assert.doesNotMatch(await options.innerText(), /Abdeckung unvollständig/);
+  await page.evaluate(()=>window.show("partialOptions"));
+  await options.getByText(/Keine Treffer für die geprüften Basiswerte: ABC\. Abdeckung unvollständig/).waitFor();
   await page.evaluate(()=>window.show("failedOptions"));
   await options.getByText(/Keine Optionskette konnte geprüft werden/).waitFor();
   assert.doesNotMatch(await options.innerText(), /keine Treffer/i);

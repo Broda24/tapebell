@@ -777,6 +777,11 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
     35_000,
   );
   const checkedOptions = optionsResource.data?.successfulSymbols;
+  const optionsPartial = !!checkedOptions?.length && (
+    checkedOptions.length < optionsSymbols.length ||
+    optionsResource.data?.gaps.some(gap =>
+      ["unavailable", "invalid_response", "omitted"].includes(gap.code))
+  );
   const optionsEmpty = !optionsSymbols.length
     ? "Keine Basiswerte in Watchlist oder Depot."
     : !checkedOptions
@@ -784,7 +789,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
       : !checkedOptions.length
         ? "Keine Optionskette konnte geprüft werden."
         : `Keine Treffer für die geprüften Basiswerte: ${checkedOptions.join(", ")}.${
-          checkedOptions.length < optionsSymbols.length ? " Abdeckung unvollständig." : ""}`;
+          optionsPartial ? " Abdeckung unvollständig." : ""}`;
 
   const benchmark = dash?.benchmark ?? "SPY";
   const performanceResource = useResource<PerformanceResponse>(
@@ -2449,6 +2454,7 @@ export function DashboardHome({ p, go, commit }: FeatureProps) {
                       (optionsResource.data.successfulSymbols || !optionsSymbols.length ? "keine" : "unbekannt")} ·
                     Angezeigt: {optionsResource.data.items.length} Kontrakte
                     {optionsResource.data.items.length > 0 && ` (${[...new Set(optionsResource.data.items.map(item => item.symbol))].join(", ")})`}
+                    {optionsResource.data.items.length > 0 && optionsPartial && " · Abdeckung unvollständig"}
                     {optionsResource.data.gaps.length
                       ? ` · ${fmtCount(optionsResource.data.gaps.length, "Hinweis", "Hinweise")}`
                       : ""}

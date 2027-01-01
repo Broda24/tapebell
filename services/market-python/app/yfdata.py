@@ -846,9 +846,11 @@ def _earnings(sym: str, ticker: Any, fetched_at: int) -> dict[str, Any]:
     }
 
 
-def _option_rows(frame: Any, expiration: str, currency: str | None) -> tuple[list[dict[str, Any]], bool]:
-    if not isinstance(frame, pd.DataFrame) or frame.empty:
-        return [], False
+def _option_rows(
+    frame: Any, expiration: str, currency: str | None
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    if not isinstance(frame, pd.DataFrame):
+        return [], False, "options:chain_side_unavailable"
     truncated = len(frame) > 300
     rows: list[dict[str, Any]] = []
     for record in frame.head(300).to_dict("records"):
@@ -875,7 +877,8 @@ def _option_rows(frame: Any, expiration: str, currency: str | None) -> tuple[lis
             }
         )
     rows.sort(key=lambda item: item["strike"])
-    return rows, truncated
+    gap = "options:invalid_contracts" if len(rows) < min(len(frame), 300) else None
+    return rows, truncated, gap
 
 
 def _options(sym: str, ticker: Any, expiration: str | None, fetched_at: int) -> dict[str, Any]:
@@ -907,20 +910,27 @@ def _options(sym: str, ticker: Any, expiration: str | None, fetched_at: int) -> 
     if chosen is not None:
         try:
             raw_chain = ticker.option_chain(chosen)
-            calls, calls_truncated = _option_rows(getattr(raw_chain, "calls", None), chosen, currency)
-            puts, puts_truncated = _option_rows(getattr(raw_chain, "puts", None), chosen, currency)
-            chain = {
-                "expiration": chosen,
-                "asOf": fetched_at,
-                "delayed": True,
-                "feed": "yfinance",
-                "source": "yfinance",
-                "calls": calls,
-                "puts": puts,
-                "truncated": calls_truncated or puts_truncated,
-            }
-            if not calls and not puts:
-                missing.append("options:empty_chain")
+            calls, calls_truncated, calls_gap = _option_rows(
+                getattr(raw_chain, "calls", None), chosen, currency
+            )
+            puts, puts_truncated, puts_gap = _option_rows(
+                getattr(raw_chain, "puts", None), chosen, currency
+            )
+            chain_gaps = dict.fromkeys(
+                gap for gap in (calls_gap, puts_gap) if gap is not None
+            )
+            missing.extend(chain_gaps)
+            if calls or puts or not chain_gaps:
+                chain = {
+                    "expiration": chosen,
+                    "asOf": fetched_at,
+                    "delayed": True,
+                    "feed": "yfinance",
+                    "source": "yfinance",
+                    "calls": calls,
+                    "puts": puts,
+                    "truncated": calls_truncated or puts_truncated,
+                }
         except Exception:
             missing.append("options:chain_unavailable")
     if quote.get("price") is None:
@@ -993,17 +1003,18 @@ def _news(sym: str, ticker: Any, fetched_at: int) -> dict[str, Any]:
     except Exception as exc:
         raise HttpFailure(502, "upstream") from exc
     items: list[dict[str, Any]] = []
-    for raw in raw_items if isinstance(raw_items, list) else []:
-        if not isinstance(raw, dict):
-            continue
-        item = _news_item(raw, sym)
-        if item is not None:
-            items.append(item)
+    missing: list[str] = []
+    if isinstance(raw_items, list):
+        for raw in raw_items:
+            item = _news_item(raw, sym) if isinstance(raw, dict) else None
+            if item is not None:
+                items.append(item)
+        if len(items) < len(raw_items):
+            missing.append("news:invalid_items")
+    else:
+        missing.append("news:invalid_response")
     items.sort(key=lambda item: item["publishedAt"] or 0, reverse=True)
     limited = items[:30]
-    missing: list[str] = []
-    if not limited:
-        missing.append("news:no_items")
     if any(item["link"] is None for item in limited):
         missing.append("news:link_missing_partial")
     if any(item["publishedAt"] is None for item in limited):

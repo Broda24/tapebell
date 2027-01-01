@@ -1,6 +1,16 @@
-# Oberfläche, Routen und Datenwelle 0.9.16
+# Oberfläche, Routen und Datenwelle 0.9.17
 
-Stand: 01.01.2027. Implementierungsstand 0.9.16.
+Stand: 01.01.2027. Implementierungsstand 0.9.17.
+
+## Änderungen in 0.9.17
+
+- Nachrichten: Verwirft der Python-Companion fehlerhafte Meldungen, bleibt
+  die Datenlücke bis ins Dashboard erkennbar. Eine gültige leere Liste
+  bedeutet weiterhin, dass die Quelle keine Meldungen geliefert hat.
+- Optionsaktivität: Ein Basiswert mit einer gültigen leeren Kette zählt als
+  geprüft. Fehlen die Tabellen oder sind alle gelieferten Kontrakte ungültig,
+  zählt der Basiswert nicht zu den erfolgreichen Abfragen.
+- Für Alpaca News fordert die API die Artikel ohne Volltext an.
 
 ## Änderungen in 0.9.16
 

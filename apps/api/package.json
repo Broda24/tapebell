@@ -1,14 +1,14 @@
 {
   "name": "@tapebell/api",
   "private": true,
-  "version": "0.9.16",
+  "version": "0.9.17",
   "type": "module",
   "scripts": {
     "build": "esbuild src/server.ts --bundle --platform=node --target=node26 --external:pg --external:@hono/node-server --format=esm --outfile=dist/server.mjs"
   },
   "dependencies": {
     "@hono/node-server": "2.2.0",
-    "@tapebell/contracts": "0.9.16",
+    "@tapebell/contracts": "0.9.17",
     "decimal.js": "^10.6.0",
     "hono": "5.0.6",
     "pg": "8.23.1"

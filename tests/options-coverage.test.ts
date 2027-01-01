@@ -34,7 +34,11 @@ test("D00: successful option chains include zero-volume results but exclude fail
   assert.deepEqual(data.items.map((row: {symbol:string}) => row.symbol), ["CCC"]);
   globalThis.fetch = async input => {
     const symbol = new URL(String(input)).searchParams.get("symbol");
-    if (symbol === "BBB") return Response.json({}, {status:503});
+    if (symbol === "BBB") return Response.json({
+      symbol,
+      chain: { expiration: "2030-01-18", calls: [], puts: [] },
+      gaps: ["options:empty_chain"],
+    });
     return Response.json({symbol, chain:{
       expiration:"2030-01-18",calls:symbol === "AAA" ? [] : [{}],puts:[],
     }});
@@ -43,4 +47,5 @@ test("D00: successful option chains include zero-volume results but exclude fail
   assert.deepEqual(mixed.successfulSymbols, ["AAA"]);
   assert.deepEqual(mixed.items, []);
   assert.equal(mixed.sources[0].ok, true);
+  assert.ok(mixed.gaps.some((gap: { code: string }) => gap.code === "invalid_response"));
 });

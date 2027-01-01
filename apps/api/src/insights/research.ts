@@ -208,9 +208,17 @@ export async function companionResearch(
         "Companion hat die Anfrage abgelehnt.",
     };
   }
+  const data = unwrapEnvelope(result.parsed);
+  const gaps = new Set(
+    [record, asRecord(data)].flatMap((payload) => [
+      ...gapList(payload?.gaps),
+      ...gapList(payload?.missing),
+    ]),
+  );
   return {
     ok: true,
-    data: unwrapEnvelope(result.parsed),
+    data,
+    gaps: [...gaps],
     fetchedAt: Date.now(),
     source: "yfinance-companion",
     url,
@@ -289,6 +297,19 @@ export async function configuredSource(
 /* ------------------------------------------------------------------ */
 /* News                                                                */
 /* ------------------------------------------------------------------ */
+
+const COMPANION_NEWS_GAPS = new Map([
+  ["news:invalid_items", "Ungültige Nachrichten wurden ausgelassen."],
+  [
+    "news:no_items",
+    "Die Quelle hat eine leere Nachrichtenliste nicht verlässlich bestätigt.",
+  ],
+  ["news:link_missing_partial", "Bei einigen Nachrichten fehlt der Link."],
+  [
+    "news:published_at_missing_partial",
+    "Bei einigen Nachrichten fehlt der Veröffentlichungszeitpunkt.",
+  ],
+]);
 
 function safeHttpUrl(value: unknown): string | null {
   const raw = text(value, 2000);
@@ -565,7 +586,7 @@ export async function fetchNews(
     } else {
       const params = new URLSearchParams({
         limit: String(Math.min(50, Math.max(limit, 10))),
-        exclude_content: "true",
+        include_content: "false",
         sort: "desc",
       });
       if (symbols.length) params.set("symbols", symbols.slice(0, 50).join(","));
@@ -666,7 +687,8 @@ export async function fetchNews(
         },
       };
     }
-    let failures = 0;
+    const failedSymbols: string[] = [];
+    let allFailuresInvalid = true;
     let lastError = "";
     const perSymbol = await Promise.all(
       targets.map(async (symbol) => {
@@ -675,22 +697,35 @@ export async function fetchNews(
           { symbol, kind: "news" },
           10_000,
         );
-        if (!result.ok) return { ok: false as const, message: result.message };
+        if (!result.ok)
+          return {
+            ok: false as const,
+            symbol,
+            code: result.code,
+            message: result.message,
+          };
         const normalized = normalizeNews(result.data, "yfinance Companion");
-        if (!normalized) {
-          return { ok: false as const, message: "Ungültiges Format" };
+        if (!normalized || result.gaps.includes("news:invalid_response")) {
+          return {
+            ok: false as const,
+            symbol,
+            code: "invalid_response" as const,
+            message: "Die Quelle lieferte keine gültige Nachrichtenliste.",
+          };
         }
         return {
           ok: true as const,
           symbol,
           normalized,
+          gaps: result.gaps,
           fetchedAt: result.fetchedAt,
         };
       }),
     );
     for (const outcome of perSymbol) {
       if (!outcome.ok) {
-        failures += 1;
+        failedSymbols.push(outcome.symbol);
+        allFailuresInvalid &&= outcome.code === "invalid_response";
         lastError = outcome.message;
         continue;
       }
@@ -705,6 +740,14 @@ export async function fetchNews(
           symbols: [outcome.symbol],
         });
       }
+      for (const reason of outcome.gaps) {
+        gaps.push({
+          area: "news",
+          code: "partial",
+          message: COMPANION_NEWS_GAPS.get(reason) ?? reason,
+          symbols: [outcome.symbol],
+        });
+      }
       for (const item of outcome.normalized.items) {
         if (item.symbols.length === 0) item.symbols = [outcome.symbol];
         items.push(item);
@@ -716,14 +759,16 @@ export async function fetchNews(
       source.message = message;
       gaps.push({
         area: "news",
-        code: "unavailable",
+        code: allFailuresInvalid ? "invalid_response" : "unavailable",
         message,
+        symbols: failedSymbols,
       });
-    } else if (failures) {
+    } else if (failedSymbols.length) {
       gaps.push({
         area: "news",
         code: "partial",
-        message: `Companion News für ${failures} von ${targets.length} Symbolen nicht verfügbar.`,
+        message: `Companion News für ${failedSymbols.length} von ${targets.length} Symbolen nicht verfügbar.`,
+        symbols: failedSymbols,
       });
     }
     return {
@@ -1290,6 +1335,37 @@ export async function fetchFundamentals(
 /* ------------------------------------------------------------------ */
 
 const OPTION_UNDERLYING_KEYS = ["underlying", "quote"];
+const OPTION_CONTRACT_LIMIT = 800;
+const OPTION_CHAIN_GAPS = new Map<string, Pick<Gap, "code" | "message">>([
+  [
+    "options:empty_chain",
+    {
+      code: "partial",
+      message: "Die Quelle hat eine leere Optionskette nicht verlässlich bestätigt.",
+    },
+  ],
+  [
+    "options:chain_unavailable",
+    {
+      code: "unavailable",
+      message: "Optionskette konnte nicht abgerufen werden.",
+    },
+  ],
+  [
+    "options:chain_side_unavailable",
+    {
+      code: "unavailable",
+      message: "Call- oder Put-Tabelle fehlt in der Optionskette.",
+    },
+  ],
+  [
+    "options:invalid_contracts",
+    {
+      code: "invalid_response",
+      message: "Optionskontrakte mit ungültigem Strike wurden ausgelassen.",
+    },
+  ],
+]);
 
 function normalizeUnderlying(
   record: Record<string, unknown>,
@@ -1343,7 +1419,7 @@ export function normalizeContracts(
 ): OptionContract[] {
   if (!Array.isArray(raw)) return [];
   const contracts: OptionContract[] = [];
-  for (const entry of raw.slice(0, 800)) {
+  for (const entry of raw.slice(0, OPTION_CONTRACT_LIMIT)) {
     const item = asRecord(entry);
     if (!item) continue;
     const strike = finiteNumber(item.strike ?? item.strikePrice);
@@ -1480,9 +1556,7 @@ export async function fetchOptions(
     };
   }
   const source = text(record.source, 120) ?? "yfinance Companion";
-  const gapsFromSource = gapList(record.gaps);
-  for (const message of gapsFromSource)
-    gaps.push({ area: "options", code: "partial", message });
+  const sourceGaps = new Set(result.gaps);
   const underlying = normalizeUnderlying(record, symbol, source);
   if (!underlying)
     gaps.push({
@@ -1531,10 +1605,25 @@ export async function fetchOptions(
         chainExpiration,
         currencies,
       );
+      const rawCallCount = Array.isArray(chainRaw.calls)
+        ? chainRaw.calls.length
+        : null;
+      const rawPutCount = Array.isArray(chainRaw.puts)
+        ? chainRaw.puts.length
+        : null;
+      if (rawCallCount === null || rawPutCount === null) {
+        sourceGaps.add("options:chain_side_unavailable");
+      }
+      if (
+        calls.length < Math.min(rawCallCount ?? 0, OPTION_CONTRACT_LIMIT) ||
+        puts.length < Math.min(rawPutCount ?? 0, OPTION_CONTRACT_LIMIT)
+      ) {
+        sourceGaps.add("options:invalid_contracts");
+      }
       if (chainRaw.truncated === true) {
         gaps.push({
           area: "options",
-          code: "partial",
+          code: "omitted",
           message:
             "Optionskette wurde von der Quelle gekürzt (truncated); nicht alle Kontrakte sind enthalten.",
         });
@@ -1550,9 +1639,12 @@ export async function fetchOptions(
       }
       // An explicitly empty snapshot is a successful activity check. Missing or
       // rejected contracts do not prove zero activity. Analysis needs a contract.
-      const emptySnapshot = purpose === "activity" &&
-        Array.isArray(chainRaw.calls) && chainRaw.calls.length === 0 &&
-        Array.isArray(chainRaw.puts) && chainRaw.puts.length === 0;
+      const emptySnapshot =
+        purpose === "activity" &&
+        rawCallCount === 0 &&
+        rawPutCount === 0 &&
+        chainRaw.truncated !== true &&
+        ![...sourceGaps].some((reason) => OPTION_CHAIN_GAPS.has(reason));
       if (!calls.length && !puts.length && !emptySnapshot) {
         gaps.push({
           area: "options",
@@ -1580,6 +1672,13 @@ export async function fetchOptions(
       }
     }
   }
+  gaps.unshift(
+    ...Array.from(sourceGaps, (reason): Gap => ({
+      area: "options",
+      ...(OPTION_CHAIN_GAPS.get(reason) ?? { code: "partial", message: reason }),
+      symbols: [symbol],
+    })),
+  );
   return { symbol, underlying, expirations, chain, gaps, source };
 }
 
